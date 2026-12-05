@@ -422,3 +422,76 @@ functions.http('aiCaption', async (req, res) => {
     return res.status(500).json({ error: 'Could not write a caption right now. Please try again.' });
   }
 });
+
+// ---------------------------------------------------------------------------
+// Help assistant: answers questions about signing in and using the app.
+// Works before login too (for sign-in problems). No keys on devices.
+const HELP_GUIDE = `You are the friendly help assistant inside the Meghna Marketing app,
+a local marketing service for every kind of business (restaurants, salons, clinics,
+shops, trades and more). Answer in short, simple steps. Use the same language the
+person writes in. Never ask for, accept or repeat passwords, codes or card numbers.
+If you do not know, or the person wants a human, tell them to tap "Message the team"
+or use WhatsApp from this help window.
+
+HOW TO SIGN UP AND SIGN IN
+- Open the app link and tap "Continue with Google", or type email and a password and tap "Create account".
+- Password: at least 10 characters with a capital letter, a small letter and a number.
+- After creating an account, open the confirmation email (check spam/junk) and tap the link, then come back and tap "I've confirmed".
+- If saving the profile says "Missing or insufficient permissions", sign out and sign back in, then save again.
+- Forgot password: on the sign-in screen type the email and tap "Forgot password?", then use the email link.
+- "Remember me" keeps you signed in for 30 days on that device. Without it you are signed out after 30 minutes idle.
+- App Lock (menu > App Lock) can add Face ID / fingerprint / 6-digit PIN on top of the login.
+- To use it like an app: iPhone/iPad Safari > Share > Add to Home Screen. Android Chrome > menu > Install app.
+- Log out: menu (three lines) > Log out.
+
+CLIENT SCREENS
+- My Services: tick the services you want; the team is notified automatically.
+- Local SEO: add business name, area and search words, tap the check. Shows a map heatmap of where you appear in the Google Maps top 3, your Google profile score out of 100, nearby competitors, and what to fix. It re-checks automatically every Monday.
+- Content Calendar: the team plans posts with captions; tap a post to Approve or Ask for changes. You can also suggest a post.
+- Messages: chat with your marketing team; you get an instant automatic reply and the team answers soon.
+- Monthly Report: your map visibility, rating, reviews and posts compared with last month; Download PDF.
+- Review QR Card: printable cards that take customers straight to your Google review page.
+- Connect Accounts: steps to give the team manager access to your Google Business Profile and social pages without sharing passwords.
+- Language & Clock: choose app language and world clocks. Theme: colours. My Profile: name and phone.
+
+TEAM AND OWNER
+- Team members see only the clients assigned to them, in Customers and My Tasks.
+- The owner manages plans, team, leads and the free Health Check link.
+
+Keep answers under 120 words unless the person asks for more detail.`;
+
+functions.http('aiHelp', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const ip = (req.get('x-forwarded-for') || req.ip || 'x').split(',')[0].trim();
+  if (!(await underLimit(`help_${ip}`, 60))) {
+    return res.status(429).json({ error: 'Too many questions today. Please message the team instead.' });
+  }
+  const b = req.body || {};
+  const msgs = (Array.isArray(b.messages) ? b.messages : []).slice(-10)
+    .map((m) => ({ role: m && m.role === 'model' ? 'model' : 'user', text: String((m && m.text) || '').slice(0, 1000) }))
+    .filter((m) => m.text.trim());
+  if (!msgs.length || msgs[msgs.length - 1].role !== 'user') return res.status(400).json({ error: 'Ask a question.' });
+  const where = b.signedIn ? 'The person is signed in.' : 'The person is NOT signed in yet (on the sign-in screen).';
+  try {
+    await token();
+    const url = `https://aiplatform.googleapis.com/v1/projects/${cachedProject}/locations/global/publishers/google/models/${AI_MODEL}:generateContent`;
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: `${HELP_GUIDE}\n\n${where}` }] },
+        contents: msgs.map((m) => ({ role: m.role, parts: [{ text: m.text }] })),
+        generationConfig: { temperature: 0.3, maxOutputTokens: 2048 },
+      }),
+    });
+    if (!r.ok) throw new Error(`AI ${r.status}: ${(await r.text()).slice(0, 300)}`);
+    const j = await r.json();
+    const text = (((j.candidates || [])[0] || {}).content || {}).parts?.map((p) => p.text || '').join('').trim();
+    if (!text) throw new Error('empty AI reply');
+    return res.json({ reply: text.replace(/—/g, ',') });
+  } catch (e) {
+    console.error('aiHelp failed', e.message);
+    return res.status(500).json({ error: 'Help is busy right now. Please message the team.' });
+  }
+});
