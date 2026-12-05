@@ -284,6 +284,25 @@ class _HomeShellState extends State<HomeShell> {
     ];
   }
 
+  Future<void> _logout(BuildContext context) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Log out?'),
+        content: const Text('You will need to sign in again next time.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Log out')),
+        ],
+      ),
+    );
+    if (ok == true) await FirebaseAuth.instance.signOut();
+  }
+
   /// Centres content on big screens so lines don't get too long.
   Widget _fit(Widget child) => Align(
         alignment: Alignment.topCenter,
@@ -337,6 +356,15 @@ class _HomeShellState extends State<HomeShell> {
                             .secondaryContainer,
                         onTap: () => _open(i),
                       ),
+                    const Divider(),
+                    ListTile(
+                      leading: const Icon(Icons.logout),
+                      title: const Text('Log out'),
+                      dense: width < 1100,
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(24)),
+                      onTap: () => _logout(context),
+                    ),
                   ],
                 ),
               ),
@@ -379,6 +407,21 @@ class _HomeShellState extends State<HomeShell> {
               icon: Icon(sections[i].icon),
               label: Text(tr(sections[i].title)),
             ),
+          const Divider(indent: 28, endIndent: 28),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: ListTile(
+              leading: const Icon(Icons.logout),
+              title: const Text('Log out'),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(28)),
+              onTap: () {
+                Navigator.pop(context);
+                _logout(context);
+              },
+            ),
+          ),
+          const SizedBox(height: 16),
         ],
       ),
       body: SafeArea(top: false, bottom: false, child: body),
