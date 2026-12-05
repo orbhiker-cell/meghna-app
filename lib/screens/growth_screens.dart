@@ -4,7 +4,9 @@ import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:firebase_storage/firebase_storage.dart';
 import 'package:http/http.dart' as http;
+import 'package:image_picker/image_picker.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -300,6 +302,12 @@ class ClientToolsRow extends StatelessWidget {
             label: const Text('Review QR card'),
             onPressed: () => openPage(
                 context, 'Review QR Card · $name', ReviewCardScreen(uid: uid)),
+          ),
+          ActionChip(
+            avatar: const Icon(Icons.list_alt, size: 18),
+            label: const Text('Listings'),
+            onPressed: () =>
+                openPage(context, 'Listings · $name', ListingsScreen(uid: uid)),
           ),
           ActionChip(
             avatar: const Icon(Icons.history, size: 18),
@@ -601,6 +609,7 @@ class ContentCalendarScreen extends StatelessWidget {
                           'or ask for changes. You can also suggest a post.'),
                 ),
               ),
+              _AiPlanCard(uid: _uid),
               if (docs.isEmpty)
                 const Padding(
                   padding: EdgeInsets.all(32),
@@ -620,7 +629,8 @@ class ContentCalendarScreen extends StatelessWidget {
                               color: _statusColor('${d.data()['status']}'),
                               fontWeight: FontWeight.bold)),
                     ),
-                    title: Text('${d.data()['topic'] ?? ''}',
+                    title: Text(
+                        '${d.data()['photoUrl'] != null ? '📷 ' : ''}${d.data()['createdBy'] == 'ai' ? '✨ ' : ''}${d.data()['topic'] ?? ''}',
                         maxLines: 1, overflow: TextOverflow.ellipsis),
                     subtitle: Text(
                         '${d.data()['date']} · ${_statusText[d.data()['status']] ?? ''}\n'
@@ -692,6 +702,27 @@ class _PostEditorState extends State<_PostEditor> {
       : DateTime.now().add(const Duration(days: 1)).toIso8601String().substring(0, 10);
   String _tone = 'friendly';
   bool _busy = false;
+  late String _photo = '${widget.data?['photoUrl'] ?? ''}';
+
+  /// Picks a photo and uploads it to private storage for this post.
+  Future<void> _pickPhoto() async {
+    try {
+      final f = await ImagePicker().pickImage(
+          source: ImageSource.gallery, maxWidth: 1600, imageQuality: 85);
+      if (f == null) return;
+      setState(() => _busy = true);
+      final bytes = await f.readAsBytes();
+      final ref = FirebaseStorage.instance.ref(
+          'posts/${widget.uid}/${DateTime.now().millisecondsSinceEpoch}.jpg');
+      await ref.putData(bytes, SettableMetadata(contentType: 'image/jpeg'));
+      final url = await ref.getDownloadURL();
+      setState(() => _photo = url);
+    } catch (e) {
+      if (mounted) _toast(context, 'Could not add photo: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   String get _status => '${widget.data?['status'] ?? 'draft'}';
   bool get _clientView => !_isStaffSide;
@@ -730,6 +761,7 @@ class _PostEditorState extends State<_PostEditor> {
           'caption': _caption.text.trim(),
           'date': _date,
           'status': status,
+          if (_photo.isNotEmpty) 'photoUrl': _photo,
           'createdBy': _myEmail(),
           'createdAt': FieldValue.serverTimestamp(),
         });
@@ -737,6 +769,7 @@ class _PostEditorState extends State<_PostEditor> {
         await col.doc(widget.id).update({
           'status': status,
           'clientNote': _note.text.trim(),
+          if (_photo.isNotEmpty) 'photoUrl': _photo,
           'updatedAt': FieldValue.serverTimestamp(),
           if (status == 'approved') 'approvedAt': FieldValue.serverTimestamp(),
         });
@@ -746,6 +779,7 @@ class _PostEditorState extends State<_PostEditor> {
           'caption': _caption.text.trim(),
           'date': _date,
           'status': status,
+          if (_photo.isNotEmpty) 'photoUrl': _photo,
           'updatedAt': FieldValue.serverTimestamp(),
         });
       }
@@ -834,6 +868,21 @@ class _PostEditorState extends State<_PostEditor> {
               ),
             ]),
           const SizedBox(height: 12),
+          // Photo for the post (shown on Google and social).
+          if (_photo.isNotEmpty)
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Image.network(_photo, height: 180, fit: BoxFit.cover),
+            ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: _busy ? null : _pickPhoto,
+              icon: const Icon(Icons.add_photo_alternate_outlined),
+              label: Text(_photo.isEmpty ? 'Add photo' : 'Change photo'),
+            ),
+          ),
+          const SizedBox(height: 8),
           TextField(
             controller: _caption,
             enabled: _canEditText,
@@ -2020,4 +2069,244 @@ class _Note extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       Text(text, style: Theme.of(context).textTheme.bodySmall);
+}
+
+
+// ======================================================= AI posting agent
+
+class _AiPlanCard extends StatefulWidget {
+  const _AiPlanCard({required this.uid});
+  final String uid;
+
+  @override
+  State<_AiPlanCard> createState() => _AiPlanCardState();
+}
+
+class _AiPlanCardState extends State<_AiPlanCard> {
+  int _every = 3;
+  bool _busy = false;
+  final _notes = TextEditingController();
+
+  @override
+  void dispose() {
+    _notes.dispose();
+    super.dispose();
+  }
+
+  Future<void> _plan() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    setState(() => _busy = true);
+    try {
+      final res = await http
+          .post(Uri.parse('$_api/aiPlan'),
+              headers: {
+                'Authorization': 'Bearer ${await user.getIdToken()}',
+                'Content-Type': 'application/json',
+              },
+              body: jsonEncode({
+                'uid': widget.uid,
+                'every': _every,
+                'days': 30,
+                'notes': _notes.text.trim(),
+              }))
+          .timeout(const Duration(minutes: 2));
+      final j = jsonDecode(res.body);
+      if (res.statusCode != 200) throw Exception(j is Map ? j['error'] : 'Failed');
+      if (mounted) {
+        _toast(
+            context,
+            j['created'] == 0
+                ? 'Your next 30 days already have posts.'
+                : '${j['created']} posts planned. Check them below and approve.');
+      }
+    } catch (e) {
+      if (mounted) _toast(context, '$e'.replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final t = Theme.of(context).textTheme;
+    return Card(
+      color: scheme.secondaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Icon(Icons.auto_awesome, color: scheme.onSecondaryContainer),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text('AI posting agent',
+                    style: t.titleMedium?.copyWith(color: scheme.onSecondaryContainer)),
+              ),
+            ]),
+            const SizedBox(height: 6),
+            Text(
+                'Plans the next 30 days of Google and social posts with captions '
+                'and photo ideas. Approve them, add your photo, and approved posts '
+                'go out on their date once Google is connected.',
+                style: TextStyle(color: scheme.onSecondaryContainer)),
+            const SizedBox(height: 10),
+            Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text('Post every', style: TextStyle(color: scheme.onSecondaryContainer)),
+              ChoiceChip(
+                  label: const Text('2 days'),
+                  selected: _every == 2,
+                  onSelected: (_) => setState(() => _every = 2)),
+              ChoiceChip(
+                  label: const Text('3 days'),
+                  selected: _every == 3,
+                  onSelected: (_) => setState(() => _every = 3)),
+            ]),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _notes,
+              maxLength: 300,
+              decoration: const InputDecoration(
+                  labelText: 'Anything to mention? (optional)',
+                  hintText: 'e.g. new winter menu, Christmas bookings open',
+                  border: OutlineInputBorder(),
+                  filled: true),
+            ),
+            FilledButton.icon(
+              onPressed: _busy ? null : _plan,
+              icon: _busy
+                  ? const SizedBox(
+                      width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.event_repeat),
+              label: Text(_busy ? 'Planning…' : 'Plan next 30 days'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ============================================================== Listings
+
+/// Directories where a local business should be listed (like Semrush
+/// Listing Management). Status is kept per client.
+const _directories = <(String, String, String, bool)>[
+  // id, name, domain, restaurantsOnly
+  ('google', 'Google Business Profile', 'google.com/maps', false),
+  ('apple', 'Apple Business Connect (Apple Maps)', 'maps.apple.com', false),
+  ('bing', 'Bing Places', 'bing.com/maps', false),
+  ('facebook', 'Facebook', 'facebook.com', false),
+  ('instagram', 'Instagram', 'instagram.com', false),
+  ('yelp', 'Yelp', 'yelp.co.uk', false),
+  ('tripadvisor', 'Tripadvisor', 'tripadvisor.co.uk', true),
+  ('yell', 'Yell', 'yell.com', false),
+  ('thomson', 'Thomson Local', 'thomsonlocal.com', false),
+  ('foursquare', 'Foursquare', 'foursquare.com', false),
+  ('trustpilot', 'Trustpilot', 'trustpilot.com', false),
+  ('nextdoor', 'Nextdoor', 'nextdoor.co.uk', false),
+  ('cylex', 'Cylex UK', 'cylex-uk.co.uk', false),
+  ('hotfrog', 'Hotfrog', 'hotfrog.co.uk', false),
+  ('freeindex', 'FreeIndex', 'freeindex.co.uk', false),
+  ('scoot', 'Scoot', 'scoot.co.uk', false),
+  ('192', '192.com', '192.com', false),
+  ('ubereats', 'Uber Eats', 'ubereats.com', true),
+  ('deliveroo', 'Deliveroo', 'deliveroo.co.uk', true),
+  ('justeat', 'Just Eat', 'just-eat.co.uk', true),
+];
+
+const _listingStatus = {
+  'listed': ('Listed', Colors.green, Icons.check_circle),
+  'fix': ('Needs update', Colors.orange, Icons.error_outline),
+  'missing': ('Not listed', Colors.red, Icons.cancel_outlined),
+  'unknown': ('Not checked', Colors.grey, Icons.help_outline),
+};
+
+class ListingsScreen extends StatelessWidget {
+  const ListingsScreen({super.key, this.uid});
+  final String? uid;
+
+  @override
+  Widget build(BuildContext context) {
+    final id = uid ?? _me();
+    final t = Theme.of(context).textTheme;
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(id).snapshots(),
+      builder: (context, uSnap) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: _user(id).collection('listings').snapshots(),
+        builder: (context, lSnap) {
+          final u = uSnap.data?.data() ?? {};
+          final name = '${u['seoBusiness'] ?? u['name'] ?? ''}';
+          final area = '${u['seoArea'] ?? ''}';
+          final type = '${u['businessType'] ?? (u['seoData'] as Map?)?['kind'] ?? ''}'.toLowerCase();
+          final food = type.contains('restaurant') || type.contains('takeaway') ||
+              type.contains('cafe') || type.contains('food');
+          final st = {
+            for (final d in lSnap.data?.docs ?? const []) d.id: d.data()
+          };
+          final dirs = _directories.where((d) => !d.$4 || food).toList();
+          String status(String did) {
+            if (did == 'google' && (u['seoData'] as Map?)?['placeId'] != null &&
+                st['google'] == null) {
+              return 'listed'; // found automatically by the Local SEO check
+            }
+            return '${st[did]?['status'] ?? 'unknown'}';
+          }
+
+          final listed = dirs.where((d) => status(d.$1) == 'listed').length;
+          return ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Text('Business listings', style: t.headlineSmall),
+              Text(
+                  'Your name, address and phone should be the same on every site. '
+                  'Matching listings help you rank higher on Google Maps and in AI answers.'),
+              const SizedBox(height: 12),
+              LinearProgressIndicator(
+                  value: dirs.isEmpty ? 0 : listed / dirs.length, minHeight: 8),
+              const SizedBox(height: 6),
+              Text('$listed of ${dirs.length} listed', style: t.bodySmall),
+              const SizedBox(height: 12),
+              for (final d in dirs)
+                Card(
+                  child: ListTile(
+                    leading: Icon(_listingStatus[status(d.$1)]!.$3,
+                        color: _listingStatus[status(d.$1)]!.$2),
+                    title: Text(d.$2),
+                    subtitle: Text(_listingStatus[status(d.$1)]!.$1 +
+                        ((st[d.$1]?['at'] is Timestamp)
+                            ? ' · ${_when(st[d.$1]!['at'])}'
+                            : '')),
+                    trailing: Wrap(spacing: 4, children: [
+                      IconButton(
+                        tooltip: 'Check',
+                        icon: const Icon(Icons.search),
+                        onPressed: () => launchUrl(
+                            Uri.parse('https://www.google.com/search?q=${Uri.encodeComponent('"$name" $area site:${d.$3.split('/').first}')}'),
+                            mode: LaunchMode.externalApplication),
+                      ),
+                      if (_isStaffSide)
+                        PopupMenuButton<String>(
+                          tooltip: 'Set status',
+                          onSelected: (v) => _user(id).collection('listings').doc(d.$1).set({
+                            'status': v,
+                            'by': _myEmail(),
+                            'at': FieldValue.serverTimestamp(),
+                          }),
+                          itemBuilder: (_) => [
+                            for (final e in _listingStatus.entries)
+                              PopupMenuItem(value: e.key, child: Text(e.value.$1)),
+                          ],
+                        ),
+                    ]),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
 }
