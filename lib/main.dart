@@ -10,6 +10,8 @@ import 'screens/live_screens.dart';
 import 'screens/module_screens.dart';
 import 'screens/sales_screen.dart';
 import 'screens/connected_screens.dart';
+import 'screens/services_screen.dart';
+import 'theme.dart';
 import 'services/app_config.dart';
 
 Future<void> main() async {
@@ -55,7 +57,7 @@ class _SetupNeeded extends StatelessWidget {
 
 /// Brand colours for Meghna Marketing.
 class Brand {
-  static const Color saffron = Color(0xFFE07A1F);
+  static const Color saffron = Color(0xFFC9A14A);
   static const Color deep = Color(0xFF7A2E0E);
 }
 
@@ -70,17 +72,9 @@ class MeghnaMarketingApp extends StatelessWidget {
     return MaterialApp(
       title: 'Meghna Marketing',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(seedColor: Brand.saffron),
-      ),
-      darkTheme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: Brand.saffron,
-          brightness: Brightness.dark,
-        ),
-      ),
+      theme: PremiumTheme.dark(),
+      darkTheme: PremiumTheme.dark(),
+      themeMode: ThemeMode.dark,
       home: home,
     );
   }
@@ -133,7 +127,17 @@ final List<AppSection> sections = [
       (_) => const ProfileScreen()),
   AppSection('Settings', Icons.settings_outlined,
       (_) => const SettingsScreen()),
+  AppSection('My Services', Icons.checklist_outlined,
+      (_) => const MyServicesScreen()),
+  AppSection('Customers', Icons.groups_outlined,
+      (_) => const CustomersScreen()),
 ];
+
+/// Menu entries this person can see (Customers is for the owner only).
+List<int> visibleIndexes() => [
+      for (var i = 0; i < sections.length; i++)
+        if (sections[i].title != 'Customers' || isAdmin()) i
+    ];
 
 /// Adapts navigation to the screen:
 /// phone = drawer, iPad / Mac / desktop = side rail.
@@ -184,7 +188,7 @@ class _HomeShellState extends State<HomeShell> {
                       padding: EdgeInsets.fromLTRB(12, 16, 12, 16),
                       child: _Logo(showName: true),
                     ),
-                    for (var i = 0; i < sections.length; i++)
+                    for (final i in visibleIndexes())
                       ListTile(
                         leading: Icon(sections[i].icon),
                         title: Text(sections[i].title),
@@ -225,10 +229,11 @@ class _HomeShellState extends State<HomeShell> {
             padding: EdgeInsets.fromLTRB(28, 20, 16, 12),
             child: _Logo(showName: true),
           ),
-          for (final s in sections)
+          // Customers is last, so hiding it keeps positions the same.
+          for (final i in visibleIndexes())
             NavigationDrawerDestination(
-              icon: Icon(s.icon),
-              label: Text(s.title),
+              icon: Icon(sections[i].icon),
+              label: Text(sections[i].title),
             ),
         ],
       ),
