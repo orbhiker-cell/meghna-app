@@ -38,6 +38,38 @@ const appLanguages = <AppLanguage>[
   AppLanguage('pl', 'Polski', 'Polish'),
 ];
 
+/// Friendly country/city names for the world clock.
+const zoneNames = {
+  'Europe/London': 'UK · London',
+  'Asia/Kolkata': 'India',
+  'Asia/Colombo': 'Sri Lanka',
+  'Asia/Dhaka': 'Bangladesh',
+  'Asia/Karachi': 'Pakistan',
+  'Asia/Dubai': 'UAE · Dubai',
+  'Asia/Singapore': 'Singapore',
+  'Asia/Kuala_Lumpur': 'Malaysia',
+  'Asia/Shanghai': 'China',
+  'Asia/Tokyo': 'Japan',
+  'Australia/Sydney': 'Australia · Sydney',
+  'Europe/Paris': 'France',
+  'Europe/Berlin': 'Germany',
+  'Europe/Madrid': 'Spain',
+  'Europe/Warsaw': 'Poland',
+  'Europe/Istanbul': 'Turkey',
+  'Africa/Lagos': 'Nigeria',
+  'Africa/Johannesburg': 'South Africa',
+  'America/New_York': 'USA · New York',
+  'America/Chicago': 'USA · Chicago',
+  'America/Los_Angeles': 'USA · Los Angeles',
+  'America/Toronto': 'Canada · Toronto',
+  'America/Sao_Paulo': 'Brazil',
+};
+
+String zoneName(String z) => zoneNames[z] ?? z.split('/').last.replaceAll('_', ' ');
+
+/// Short label for the top bar, e.g. "UK", "India".
+String zoneShort(String z) => zoneName(z).split(' · ').first;
+
 /// Time zones offered in the clock picker (Auto uses the device's own).
 const appTimeZones = <String>[
   'Europe/London',
@@ -74,6 +106,10 @@ class LanguageController extends ChangeNotifier {
   String? _chosen; // null = auto
   String? _zone; // null = auto (device time)
   bool _use24h = false;
+  List<String> _world = const ['Europe/London', 'Asia/Kolkata', 'Asia/Dubai'];
+
+  /// Extra countries shown side by side (world clock). At least 3.
+  List<String> get worldZones => _world;
 
   String? get chosenCode => _chosen;
   String? get zone => _zone;
@@ -106,7 +142,25 @@ class LanguageController extends ChangeNotifier {
     _use24h = p.getBool('clock24') ??
         !const {'GB', 'US', 'IN', 'AU', 'CA', 'PK', 'BD', 'LK', ''}
             .contains(country);
+    final w = p.getStringList('worldZones');
+    if (w != null && w.isNotEmpty) _world = w;
     _applyToLogin();
+  }
+
+  Future<void> setWorldZones(List<String> zones) async {
+    _world = zones.take(6).toList();
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList('worldZones', _world);
+    notifyListeners();
+  }
+
+  /// Time now in any zone.
+  DateTime nowIn(String zone) {
+    try {
+      return tz.TZDateTime.now(tz.getLocation(zone));
+    } catch (_) {
+      return DateTime.now();
+    }
   }
 
   Future<void> setLanguage(String? code) async {
@@ -228,16 +282,67 @@ class _RegionClockState extends State<RegionClock> {
   Widget build(BuildContext context) {
     final lc = LanguageController.instance;
     final n = lc.now();
-    return Tooltip(
-      message: '${lc.formatDate(n)} · ${lc.zoneLabel()}',
+    final wide = MediaQuery.sizeOf(context).width >= 900;
+    final style = Theme.of(context).textTheme.titleSmall;
+    final small = Theme.of(context).textTheme.labelSmall;
+    return InkWell(
+      borderRadius: BorderRadius.circular(20),
+      onTap: () => showModalBottomSheet<void>(
+        context: context,
+        showDragHandle: true,
+        builder: (_) => const SafeArea(child: WorldClockList(padding: 16)),
+      ),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           const Icon(Icons.schedule, size: 18),
           const SizedBox(width: 4),
-          Text(lc.formatTime(n),
-              style: Theme.of(context).textTheme.titleSmall),
+          Text(lc.formatTime(n), style: style),
+          if (wide)
+            for (final z in lc.worldZones) ...[
+              const SizedBox(width: 12),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(zoneShort(z), style: small),
+                  Text(lc.formatTime(lc.nowIn(z)), style: style),
+                ],
+              ),
+            ],
         ]),
+      ),
+    );
+  }
+}
+
+/// Clocks for every chosen country, with the zone and UTC offset.
+class WorldClockList extends StatelessWidget {
+  const WorldClockList({super.key, this.padding = 0});
+  final double padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final lc = LanguageController.instance;
+    final t = Theme.of(context).textTheme;
+    return ListenableBuilder(
+      listenable: lc,
+      builder: (context, _) => ListView(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        padding: EdgeInsets.all(padding),
+        children: [
+          Text(tr('Clock'), style: t.titleMedium),
+          for (final z in lc.worldZones)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.public),
+              title: Text(zoneName(z)),
+              subtitle: Text('$z · ${LanguageController._offset(lc.nowIn(z).timeZoneOffset)}'
+                  ' · ${lc.formatDate(lc.nowIn(z))}'),
+              trailing: Text(lc.formatTime(lc.nowIn(z)), style: t.titleLarge),
+            ),
+        ],
       ),
     );
   }
@@ -294,6 +399,39 @@ class LanguageClockScreen extends StatelessWidget {
               value: lc.use24h,
               onChanged: lc.set24h,
             ),
+            const Divider(height: 32),
+            Text('World clock (at least 3 countries)',
+                style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 4),
+            const Text('Shown in the top bar on big screens. Tap the clock '
+                'on a phone to see them all.'),
+            const WorldClockList(),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final z in appTimeZones)
+                FilterChip(
+                  label: Text(zoneName(z)),
+                  selected: lc.worldZones.contains(z),
+                  onSelected: (on) {
+                    final list = [...lc.worldZones];
+                    if (on) {
+                      if (list.length >= 6) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Up to 6 countries.')));
+                        return;
+                      }
+                      list.add(z);
+                    } else {
+                      if (list.length <= 3) {
+                        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                            content: Text('Keep at least 3 countries.')));
+                        return;
+                      }
+                      list.remove(z);
+                    }
+                    lc.setWorldZones(list);
+                  },
+                ),
+            ]),
             const Divider(height: 32),
             Text(tr('Language'),
                 style: Theme.of(context).textTheme.titleMedium),
@@ -355,6 +493,11 @@ final Map<String, Map<String, String>> _t = {
   'Team': _row(['टीम', 'குழு', 'బృందం', 'ടീം', 'দল', 'ٹیم', 'ਟੀਮ', 'ટીમ', 'Equipo', 'Équipe', 'Equipe', 'الفريق', '团队', 'Команда', 'Zespół']),
   'Customers': _row(['ग्राहक', 'வாடிக்கையாளர்கள்', 'కస్టమర్లు', 'ഉപഭോക്താക്കൾ', 'গ্রাহক', 'گاہک', 'ਗਾਹਕ', 'ગ્રાહકો', 'Clientes', 'Clients', 'Clientes', 'العملاء', '客户', 'Клиенты', 'Klienci']),
   'Language & Clock': _row(['भाषा और घड़ी', 'மொழி & கடிகாரம்', 'భాష & గడియారం', 'ഭാഷയും ക്ലോക്കും', 'ভাষা ও ঘড়ি', 'زبان اور گھڑی', 'ਭਾਸ਼ਾ ਅਤੇ ਘੜੀ', 'ભાષા અને ઘડિયાળ', 'Idioma y hora', 'Langue et heure', 'Idioma e hora', 'اللغة والساعة', '语言和时间', 'Язык и время', 'Język i czas']),
+  'Messages': _row(['संदेश', 'செய்திகள்', 'సందేశాలు', 'സന്ദേശങ്ങൾ', 'বার্তা', 'پیغامات', 'ਸੁਨੇਹੇ', 'સંદેશા', 'Mensajes', 'Messages', 'Mensagens', 'الرسائل', '消息', 'Сообщения', 'Wiadomości']),
+  'Content Calendar': _row(['कंटेंट कैलेंडर', 'உள்ளடக்க நாட்காட்டி', 'కంటెంట్ క్యాలెండర్', 'കണ്ടന്റ് കലണ്ടർ', 'কনটেন্ট ক্যালেন্ডার', 'مواد کیلنڈر', 'ਸਮੱਗਰੀ ਕੈਲੰਡਰ', 'કન્ટેન્ટ કેલેન્ડર', 'Calendario de contenido', 'Calendrier de contenu', 'Calendário de conteúdo', 'تقويم المحتوى', '内容日历', 'Контент-план', 'Kalendarz treści']),
+  'Monthly Report': _row(['मासिक रिपोर्ट', 'மாதாந்திர அறிக்கை', 'నెలవారీ నివేదిక', 'പ്രതിമാസ റിപ്പോർട്ട്', 'মাসিক রিপোর্ট', 'ماہانہ رپورٹ', 'ਮਹੀਨਾਵਾਰ ਰਿਪੋਰਟ', 'માસિક રિપોર્ટ', 'Informe mensual', 'Rapport mensuel', 'Relatório mensal', 'التقرير الشهري', '月度报告', 'Отчёт за месяц', 'Raport miesięczny']),
+  'Review QR Card': _row(['रिव्यू QR कार्ड', 'மதிப்புரை QR அட்டை', 'రివ్యూ QR కార్డ్', 'റിവ്യൂ QR കാർഡ്', 'রিভিউ QR কার্ড', 'ریویو QR کارڈ', 'ਰਿਵਿਊ QR ਕਾਰਡ', 'રિવ્યૂ QR કાર્ડ', 'Tarjeta QR de reseñas', 'Carte QR avis', 'Cartão QR de avaliações', 'بطاقة QR للتقييم', '评价二维码卡', 'QR-карта отзывов', 'Karta QR opinii']),
+  'Leads': _row(['लीड्स', 'வாய்ப்புகள்', 'లీడ్స్', 'ലീഡുകൾ', 'লিড', 'لیڈز', 'ਲੀਡਾਂ', 'લીડ્સ', 'Contactos', 'Prospects', 'Contatos', 'العملاء المحتملون', '潜在客户', 'Лиды', 'Leady']),
   'Language': _row(['भाषा', 'மொழி', 'భాష', 'ഭാഷ', 'ভাষা', 'زبان', 'ਭਾਸ਼ਾ', 'ભાષા', 'Idioma', 'Langue', 'Idioma', 'اللغة', '语言', 'Язык', 'Język']),
   'Clock': _row(['घड़ी', 'கடிகாரம்', 'గడియారం', 'ക്ലോക്ക്', 'ঘড়ি', 'گھڑی', 'ਘੜੀ', 'ઘડિયાળ', 'Reloj', 'Horloge', 'Relógio', 'الساعة', '时钟', 'Часы', 'Zegar']),
   'Time zone': _row(['समय क्षेत्र', 'நேர மண்டலம்', 'టైమ్ జోన్', 'സമയ മേഖല', 'সময় অঞ্চল', 'ٹائم زون', 'ਸਮਾਂ ਖੇਤਰ', 'સમય ઝોન', 'Zona horaria', 'Fuseau horaire', 'Fuso horário', 'المنطقة الزمنية', '时区', 'Часовой пояс', 'Strefa czasowa']),
