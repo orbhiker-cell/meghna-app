@@ -9,10 +9,7 @@ import 'screens/auth_screens.dart';
 
 import 'screens/dashboard_screen.dart';
 import 'screens/health_check_screen.dart';
-import 'screens/live_screens.dart';
-import 'screens/module_screens.dart';
 import 'screens/sales_screen.dart';
-import 'screens/connected_screens.dart';
 import 'screens/services_screen.dart';
 import 'screens/connect_screen.dart';
 import 'screens/app_lock_screens.dart';
@@ -141,101 +138,83 @@ class AppSection {
 }
 
 final List<AppSection> sections = [
-  AppSection('Dashboard', Icons.dashboard_outlined,
-      (open) => DashboardScreen(onOpen: open)),
-  AppSection('Approvals', Icons.task_alt, (_) => const ApprovalsScreen()),
-  AppSection('Automations', Icons.bolt_outlined,
-      (_) => const AutomationsScreen()),
-  AppSection('Reports', Icons.folder_outlined, (_) => const ReportsScreen()),
-  AppSection('Health Check', Icons.health_and_safety_outlined,
-      (_) => const HealthCheckScreen()),
-  AppSection('Google Profile', Icons.storefront_outlined,
-      (_) => AppConfig.instance.isConnected
-          ? const LiveDocScreen(path: 'reports/google_profile/LATEST.md')
-          : const GoogleProfileScreen()),
-  AppSection('Reviews', Icons.star_outline, (_) => AppConfig.instance.isConnected
-      ? const LiveDocScreen(path: 'reports/reviews/LATEST.md')
-      : const ReviewsScreen()),
-  AppSection('Maps Tracker', Icons.map_outlined, (_) => AppConfig.instance.isConnected
-      ? const LiveMapsScreen()
-      : const MapsScreen()),
-  AppSection('Social Autopilot', Icons.photo_camera_outlined,
-      (_) => AppConfig.instance.isConnected
-          ? const LiveDocScreen(path: 'CALENDAR.md')
-          : const SocialScreen()),
-  AppSection('Delivery Booster', Icons.delivery_dining_outlined,
-      (_) => AppConfig.instance.isConnected
-          ? const LiveDeliveryScreen()
-          : const DeliveryScreen()),
-  AppSection('WhatsApp Orders', Icons.chat_outlined,
-      (_) => const WhatsAppScreen()),
-  AppSection('Weekly Report', Icons.insights_outlined,
-      (_) => AppConfig.instance.isConnected
-          ? const LiveDocScreen(path: 'reports/LATEST.md')
-          : const ReportScreen()),
-  AppSection('Sales Coach', Icons.record_voice_over_outlined,
-      (_) => const SalesScreen()),
-  AppSection('My Profile', Icons.person_outline,
-      (_) => const ProfileScreen()),
-  AppSection('Settings', Icons.settings_outlined,
-      (_) => const SettingsScreen()),
-  AppSection('My Services', Icons.checklist_outlined,
-      (_) => const MyServicesScreen()),
-  AppSection('Theme', Icons.palette_outlined,
-      (_) => const ThemePickerScreen()),
-  AppSection('Connect Accounts', Icons.link,
-      (_) => const ConnectAccountsScreen()),
-  AppSection('Local SEO', Icons.travel_explore,
-      (_) => const LocalSeoScreen()),
-  AppSection('App Lock', Icons.lock_outline,
-      (_) => const AppLockSettingsScreen()),
-  AppSection('My Tasks', Icons.task_alt, (_) => const MyTasksScreen()),
-  AppSection('Team', Icons.badge_outlined, (_) => const TeamScreen()),
+  AppSection('Dashboard', Icons.dashboard_outlined, (open) => DashboardScreen(
+      onOpen: (t) => open(sections.indexWhere((s) => s.title == t)))),
   AppSection('Customers', Icons.groups_outlined,
       (_) => const CustomersScreen()),
-  AppSection('Language & Clock', Icons.translate,
-      (_) => const LanguageClockScreen()),
-  AppSection('Messages', Icons.chat_bubble_outline, (_) => const ChatScreen()),
+  AppSection('Leads', Icons.person_search_outlined,
+      (_) => const LeadsScreen()),
+  AppSection('My Tasks', Icons.task_alt, (_) => const MyTasksScreen()),
+  AppSection('Team', Icons.badge_outlined, (_) => const TeamScreen()),
+  AppSection('Health Check', Icons.health_and_safety_outlined,
+      (_) => const HealthCheckScreen()),
+  AppSection('Sales Coach', Icons.record_voice_over_outlined,
+      (_) => const SalesScreen()),
+  // Client screens.
+  AppSection('My Services', Icons.checklist_outlined,
+      (_) => const MyServicesScreen()),
+  AppSection('Local SEO', Icons.travel_explore,
+      (_) => const LocalSeoScreen()),
   AppSection('Content Calendar', Icons.calendar_month_outlined,
       (_) => const ContentCalendarScreen()),
+  AppSection('Messages', Icons.chat_bubble_outline, (_) => const ChatScreen()),
   AppSection('Monthly Report', Icons.summarize_outlined,
       (_) => const MonthlyReportScreen()),
   AppSection('Review QR Card', Icons.qr_code_2,
       (_) => const ReviewCardScreen()),
-  AppSection('Leads', Icons.person_search_outlined,
-      (_) => const LeadsScreen()),
+  AppSection('Connect Accounts', Icons.link,
+      (_) => const ConnectAccountsScreen()),
+  // Everyone.
+  AppSection('My Profile', Icons.person_outline,
+      (_) => const ProfileScreen()),
+  AppSection('Theme', Icons.palette_outlined,
+      (_) => const ThemePickerScreen()),
+  AppSection('App Lock', Icons.lock_outline,
+      (_) => const AppLockSettingsScreen()),
+  AppSection('Language & Clock', Icons.translate,
+      (_) => const LanguageClockScreen()),
 ];
 
-/// Screens a client (not the owner) is allowed to open.
-/// Everything else (Meghna Grill data, GitHub key, automations, sales notes,
-/// the Customers list) is for the owner only.
+/// Screens everyone has.
+const commonSections = {'My Profile', 'Theme', 'App Lock', 'Language & Clock'};
+
+/// The owner's agency screens.
+const ownerSections = {
+  'Dashboard',
+  'Customers',
+  'Leads',
+  'My Tasks',
+  'Team',
+  'Health Check',
+  'Sales Coach',
+};
+
+/// Screens a client can open (their own business only).
 const clientSections = {
   'My Services',
   'Local SEO',
-  'Connect Accounts',
-  'Theme',
-  'My Profile',
-  'App Lock',
-  'Language & Clock',
-  'Messages',
   'Content Calendar',
+  'Messages',
   'Monthly Report',
   'Review QR Card',
+  'Connect Accounts',
 };
 
-/// Menu entries this person can see.
-/// Extra screens for team members (managers and staff).
-// Settings holds the backend (GitHub) key, so it is owner-only.
+/// Team members (managers and staff) work on clients from Customers.
 const teamSections = {'Customers', 'My Tasks'};
 
 List<int> visibleIndexes() {
   final admin = isAdmin();
   final team = TeamService.instance.isTeam;
+  final allowed = admin
+      ? ownerSections
+      : team
+          ? teamSections
+          : clientSections;
   return [
     for (var i = 0; i < sections.length; i++)
-      if (admin ||
-          clientSections.contains(sections[i].title) ||
-          (team && teamSections.contains(sections[i].title)))
+      if (allowed.contains(sections[i].title) ||
+          commonSections.contains(sections[i].title))
         i
   ];
 }
