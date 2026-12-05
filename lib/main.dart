@@ -19,6 +19,7 @@ import 'screens/app_lock_screens.dart';
 import 'screens/local_seo_screen.dart';
 import 'screens/team_screen.dart';
 import 'screens/my_tasks_screen.dart';
+import 'screens/growth_screens.dart';
 import 'services/team.dart';
 import 'theme.dart';
 import 'services/app_config.dart';
@@ -63,7 +64,8 @@ Future<void> main() async {
 
   runApp(MeghnaMarketingApp(
     home: setupProblem == null
-        ? const AuthGate(signedIn: AppLockGate(child: HomeShell()))
+        ? const AuthGate(
+            signedIn: AppLockGate(child: PausedGate(child: HomeShell())))
         // Never open the app without a login: show the problem instead.
         : _SetupNeeded(message: setupProblem),
   ));
@@ -193,6 +195,15 @@ final List<AppSection> sections = [
       (_) => const CustomersScreen()),
   AppSection('Language & Clock', Icons.translate,
       (_) => const LanguageClockScreen()),
+  AppSection('Messages', Icons.chat_bubble_outline, (_) => const ChatScreen()),
+  AppSection('Content Calendar', Icons.calendar_month_outlined,
+      (_) => const ContentCalendarScreen()),
+  AppSection('Monthly Report', Icons.summarize_outlined,
+      (_) => const MonthlyReportScreen()),
+  AppSection('Review QR Card', Icons.qr_code_2,
+      (_) => const ReviewCardScreen()),
+  AppSection('Leads', Icons.person_search_outlined,
+      (_) => const LeadsScreen()),
 ];
 
 /// Screens a client (not the owner) is allowed to open.
@@ -206,6 +217,10 @@ const clientSections = {
   'My Profile',
   'App Lock',
   'Language & Clock',
+  'Messages',
+  'Content Calendar',
+  'Monthly Report',
+  'Review QR Card',
 };
 
 /// Menu entries this person can see.
