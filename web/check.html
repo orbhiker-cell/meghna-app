@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Free Google Profile Health Check · Meghna Marketing</title>
+<meta name="description" content="Get a free score out of 100 for your restaurant or shop's Google profile, with simple tips to get more customers.">
+<style>
+  :root { --brand:#7A2E0E; --gold:#C9A14A; --ink:#1d1b19; --muted:#6b645d; --bg:#faf7f2; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:var(--ink); background:var(--bg); }
+  header { background: linear-gradient(135deg, var(--brand), #4a1a07); color:#fff; padding:40px 20px 56px; text-align:center; }
+  header .logo { width:48px; height:48px; border-radius:50%; background:var(--gold); display:inline-grid; place-items:center; font-weight:700; font-size:22px; }
+  header h1 { margin:14px 0 6px; font-size:clamp(24px,5vw,36px); }
+  header p { margin:0 auto; max-width:520px; opacity:.9; }
+  main { max-width:620px; margin:-32px auto 40px; padding:0 16px; }
+  .card { background:#fff; border-radius:18px; padding:22px; box-shadow:0 6px 24px rgba(0,0,0,.08); margin-bottom:18px; }
+  label { display:block; font-weight:600; margin:12px 0 6px; }
+  input { width:100%; padding:13px 14px; border:1px solid #d9d2c8; border-radius:12px; font-size:16px; }
+  button { width:100%; margin-top:16px; padding:14px; border:0; border-radius:999px; background:var(--brand); color:#fff; font-size:16px; font-weight:600; cursor:pointer; }
+  button.alt { background:#25D366; }
+  button:disabled { opacity:.6; cursor:wait; }
+  .score { display:flex; align-items:center; gap:18px; }
+  .ring { width:110px; height:110px; border-radius:50%; display:grid; place-items:center; flex:none;
+          background: conic-gradient(var(--c) calc(var(--p)*1%), #eee 0); }
+  .ring span { width:86px; height:86px; border-radius:50%; background:#fff; display:grid; place-items:center; font-size:28px; font-weight:700; }
+  ul { padding:0; list-style:none; margin:14px 0 0; }
+  li { padding:10px 0; border-top:1px solid #f0ebe4; }
+  li small { display:block; color:var(--muted); margin-top:3px; }
+  .err { color:#b3261e; margin-top:10px; }
+  .ok { color:#1e7d32; font-weight:600; }
+  .muted { color:var(--muted); font-size:14px; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">M</div>
+  <h1>Free Google Profile Health Check</h1>
+  <p>See how your business looks to customers searching nearby. Get a score out of 100 and simple steps to win more customers.</p>
+</header>
+<main>
+  <div class="card" id="formCard">
+    <form id="f">
+      <label for="b">Business name</label>
+      <input id="b" required maxlength="100" placeholder="e.g. Spice Garden">
+      <label for="a">Area or postcode</label>
+      <input id="a" required maxlength="120" placeholder="e.g. St John's Wood, London">
+      <button id="go" type="submit">Check my business, free</button>
+      <div id="err" class="err"></div>
+    </form>
+  </div>
+
+  <div class="card hidden" id="result">
+    <div class="score">
+      <div class="ring" id="ring"><span id="num">0</span></div>
+      <div>
+        <h2 id="name" style="margin:0 0 4px"></h2>
+        <div class="muted" id="addr"></div>
+        <div class="muted" id="rating"></div>
+      </div>
+    </div>
+    <ul id="checks"></ul>
+  </div>
+
+  <div class="card hidden" id="leadCard">
+    <h2 style="margin-top:0">Want us to fix this for you?</h2>
+    <p class="muted">Leave your details and we will call you for a free 10-minute chat. No obligation.</p>
+    <form id="lf">
+      <label for="n">Your name</label>
+      <input id="n" maxlength="100">
+      <label for="p">Phone</label>
+      <input id="p" type="tel" maxlength="30">
+      <label for="e">Email</label>
+      <input id="e" type="email" maxlength="200">
+      <button id="send" type="submit">Book my free call</button>
+      <div id="lerr" class="err"></div>
+    </form>
+    <button class="alt" type="button" onclick="wa()">Or message us on WhatsApp</button>
+  </div>
+  <p class="muted" style="text-align:center">Meghna Marketing · Local marketing for restaurants and shops</p>
+</main>
+<script>
+const API = 'https://europe-west2-meghna-marketing.cloudfunctions.net/healthCheck';
+const WA = '447429993888';
+let last = null;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+$('f').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  $('err').textContent = '';
+  $('go').disabled = true; $('go').textContent = 'Checking…';
+  try {
+    const r = await fetch(API, { method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ business:$('b').value, area:$('a').value }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'Something went wrong.');
+    last = j;
+    const c = j.score >= 80 ? '#1e7d32' : j.score >= 50 ? '#e08a00' : '#b3261e';
+    $('ring').style.setProperty('--p', j.score); $('ring').style.setProperty('--c', c);
+    $('num').textContent = j.score; $('num').style.color = c;
+    $('name').textContent = j.name; $('addr').textContent = j.address;
+    $('rating').textContent = j.rating ? `★ ${j.rating} from ${j.reviews} reviews` : 'No rating yet';
+    $('checks').innerHTML = j.checks.map((k) =>
+      `<li>${k.ok ? '<span class="ok">✓</span>' : '✗'} <b>${esc(k.name)}</b> (${k.points}/${k.max})` +
+      (k.ok ? '' : `<small>${esc(k.tip)}</small>`) + '</li>').join('');
+    $('result').classList.remove('hidden'); $('leadCard').classList.remove('hidden');
+    $('result').scrollIntoView({ behavior:'smooth' });
+  } catch (e) { $('err').textContent = e.message; }
+  $('go').disabled = false; $('go').textContent = 'Check my business, free';
+});
+
+$('lf').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  $('lerr').textContent = '';
+  $('send').disabled = true;
+  try {
+    const r = await fetch(API, { method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ lead: { business: last ? last.name : $('b').value, area:$('a').value,
+        name:$('n').value, phone:$('p').value, email:$('e').value, score: last ? last.score : null } }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'Something went wrong.');
+    $('lf').innerHTML = '<p class="ok">Thank you! We will be in touch very soon.</p>';
+  } catch (e) { $('lerr').textContent = e.message; $('send').disabled = false; }
+});
+
+function wa() {
+  const t = last ? `Hi, I just checked ${last.name} (score ${last.score}/100). Can you help?` : 'Hi, I would like help with my Google profile.';
+  window.open(`https://wa.me/${WA}?text=${encodeURIComponent(t)}`, '_blank');
+}
+</script>
+</body>
+</html>
