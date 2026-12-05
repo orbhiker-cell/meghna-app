@@ -14,6 +14,7 @@ import 'screens/sales_screen.dart';
 import 'screens/connected_screens.dart';
 import 'screens/services_screen.dart';
 import 'screens/connect_screen.dart';
+import 'screens/app_lock_screens.dart';
 import 'theme.dart';
 import 'services/app_config.dart';
 import 'services/session_guard.dart';
@@ -50,7 +51,7 @@ Future<void> main() async {
 
   runApp(MeghnaMarketingApp(
     home: setupProblem == null
-        ? const AuthGate(signedIn: HomeShell())
+        ? const AuthGate(signedIn: AppLockGate(child: HomeShell()))
         // Never open the app without a login: show the problem instead.
         : _SetupNeeded(message: setupProblem),
   ));
@@ -161,6 +162,8 @@ final List<AppSection> sections = [
       (_) => const ThemePickerScreen()),
   AppSection('Connect Accounts', Icons.link,
       (_) => const ConnectAccountsScreen()),
+  AppSection('App Lock', Icons.lock_outline,
+      (_) => const AppLockSettingsScreen()),
   AppSection('Customers', Icons.groups_outlined,
       (_) => const CustomersScreen()),
 ];
@@ -173,6 +176,7 @@ const clientSections = {
   'Connect Accounts',
   'Theme',
   'My Profile',
+  'App Lock',
 };
 
 /// Menu entries this person can see.
