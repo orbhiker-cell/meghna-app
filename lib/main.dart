@@ -81,6 +81,7 @@ class MeghnaMarketingApp extends StatelessWidget {
         title: 'Meghna Marketing',
         debugShowCheckedModeBanner: false,
         theme: ThemeController.instance.theme,
+        builder: (context, child) => ThemedBackground(child: child),
         home: home,
       ),
     );
