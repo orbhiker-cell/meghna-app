@@ -1,11 +1,253 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Each person can change only their own profile and chosen services.
-    // The owner account can read every customer's profile (Customers screen).
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function verified() {
+      return signedIn() && request.auth.token.email_verified == true;
+    }
+
+    function myEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return verified() && myEmail() == 'orbhiker@gmail.com';
+    }
+
+    // Team members: a document in /team/{email} that the owner created.
+    function teamPath() {
+      return /databases/$(database)/documents/team/$(myEmail());
+    }
+
+    function isTeam() {
+      return verified() && exists(teamPath()) && get(teamPath()).data.active == true;
+    }
+
+    function isManager() {
+      return isTeam() && get(teamPath()).data.role == 'manager';
+    }
+
+    // Can this person work on client {uid}? Owner and managers: everyone.
+    // Staff: only clients assigned to them.
+    function canWork(uid) {
+      return isAdmin() || isManager() ||
+        (isTeam() && get(/databases/$(database)/documents/users/$(uid)).data.get('assignedTo', '') == myEmail());
+    }
+
+    function okString(d, f, max) {
+      return !(f in d) || (d[f] is string && d[f].size() <= max);
+    }
+
+    function validUser(d) {
+      return d.keys().hasOnly(['name', 'email', 'phone', 'updatedAt',
+               'services', 'servicesNote', 'servicesUpdated',
+               'connections', 'connectionsUpdated',
+               'theme', 'themeColor', 'themeDark',
+               'seoBusiness', 'seoArea', 'seoKeywords', 'seoStatus',
+               'seoRequested', 'seoReport', 'seoReportAt', 'assignedTo',
+               'seoLastRun', 'seoData', 'seoAlerts', 'plan', 'paused'])
+        && okString(d, 'name', 100)
+        && okString(d, 'email', 200)
+        && okString(d, 'phone', 30)
+        && okString(d, 'servicesNote', 2000)
+        && okString(d, 'theme', 40)
+        && okString(d, 'seoBusiness', 100)
+        && okString(d, 'seoArea', 120)
+        && okString(d, 'seoKeywords', 200)
+        && okString(d, 'seoStatus', 20)
+        && okString(d, 'seoReport', 20000)
+        && (!('services' in d) || (d.services is list && d.services.size() <= 30))
+        && (!('connections' in d) || (d.connections is map && d.connections.size() <= 20))
+        && (!('themeColor' in d) || d.themeColor is int)
+        && (!('themeDark' in d) || d.themeDark is bool)
+        && (!('plan' in d) || d.plan in ['none', 'basic', 'growth', 'pro'])
+        && (!('paused' in d) || d.paused is bool);
+    }
+
     match /users/{uid} {
-      allow write: if request.auth != null && request.auth.uid == uid;
-      allow read: if request.auth != null && (request.auth.uid == uid || (request.auth.token.email == 'orbhiker@gmail.com' && request.auth.token.email_verified == true));
+      // Read: yourself, the owner, managers, or staff assigned to this client.
+      allow read: if isOwner(uid) || isAdmin() || isManager()
+        || (isTeam() && resource.data.get('assignedTo', '') == myEmail());
+
+      // A person creates and edits their own record, but can't assign themselves.
+      allow create: if isOwner(uid) && verified() && validUser(request.resource.data)
+        && !request.resource.data.keys().hasAny(['assignedTo', 'seoLastRun', 'seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'plan', 'paused']);
+      allow update: if isOwner(uid) && verified() && validUser(request.resource.data)
+        && !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny(['assignedTo', 'seoLastRun', 'seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'plan', 'paused']);
+
+      // The team can send a client their Local SEO report (only these fields).
+      allow update: if canWork(uid)
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['seoStatus', 'seoReport', 'seoReportAt'])
+        && okString(request.resource.data, 'seoReport', 20000)
+        && okString(request.resource.data, 'seoStatus', 20);
+
+      // Only the owner assigns clients, sets their plan, or pauses them.
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['assignedTo', 'plan', 'paused'])
+        && okString(request.resource.data, 'assignedTo', 200)
+        && (!('plan' in request.resource.data) || request.resource.data.plan in ['none', 'basic', 'growth', 'pro'])
+        && (!('paused' in request.resource.data) || request.resource.data.paused is bool);
+
+      allow delete: if isOwner(uid);
+
+      // Team-only work notes about this client. The client can't read them.
+      match /notes/{noteId} {
+        allow read: if canWork(uid);
+        allow create: if canWork(uid)
+          && request.resource.data.keys().hasOnly(['text', 'by', 'byName', 'at'])
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 2000
+          && request.resource.data.by == myEmail()
+          && okString(request.resource.data, 'byName', 100)
+          && request.resource.data.at == request.time;
+        allow update, delete: if isAdmin();
+      }
+
+      // Activity log: who did what for this client (team only).
+      match /activity/{id} {
+        allow read: if canWork(uid);
+        allow create: if canWork(uid)
+          && request.resource.data.keys().hasOnly(['text', 'by', 'byName', 'at'])
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 300
+          && request.resource.data.by == myEmail()
+          && okString(request.resource.data, 'byName', 100)
+          && request.resource.data.at == request.time;
+        allow update, delete: if false;
+      }
+
+      // Chat between the client and the team. Stays in the main account.
+      match /messages/{id} {
+        allow read: if isOwner(uid) || canWork(uid);
+        allow create: if (isOwner(uid) || canWork(uid))
+          && request.resource.data.keys().hasOnly(['text', 'by', 'byName', 'fromTeam', 'at'])
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 2000
+          && request.resource.data.by == myEmail()
+          && okString(request.resource.data, 'byName', 100)
+          && request.resource.data.fromTeam == (!isOwner(uid))
+          && request.resource.data.at == request.time;
+        // Automatic "we got it" replies, sent by the app on the client's side.
+        // Only these fixed texts are allowed, so nobody can fake a team reply.
+        allow create: if isOwner(uid)
+          && request.resource.data.keys().hasOnly(['text', 'by', 'byName', 'fromTeam', 'auto', 'at'])
+          && request.resource.data.auto == true
+          && request.resource.data.fromTeam == true
+          && request.resource.data.by == 'auto'
+          && request.resource.data.byName == 'Meghna Marketing'
+          && request.resource.data.text in [
+               'Thanks for your message! Our team has got it and is working on it in the background. We will reply here soon.',
+               'Thanks, we have received your update. Our team is updating everything for you in the background. No need to do anything else.'
+             ]
+          && request.resource.data.at == request.time;
+        allow update, delete: if isAdmin();
+      }
+
+      // Content calendar posts. Team writes, client approves.
+      match /posts/{id} {
+        function validPost(d) {
+          return d.keys().hasOnly(['topic', 'caption', 'date', 'status', 'clientNote',
+                   'createdBy', 'createdAt', 'updatedAt', 'approvedAt'])
+            && d.topic is string && d.topic.size() <= 300
+            && okString(d, 'caption', 2200)
+            && okString(d, 'clientNote', 500)
+            && d.date is string && d.date.size() == 10
+            && d.status in ['draft', 'review', 'approved', 'changes', 'posted'];
+        }
+        allow read: if isOwner(uid) || canWork(uid);
+        allow create: if (isOwner(uid) || canWork(uid)) && validPost(request.resource.data)
+          && request.resource.data.createdBy == myEmail();
+        // The client can approve or ask for changes.
+        allow update: if isOwner(uid) && validPost(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['status', 'clientNote', 'updatedAt', 'approvedAt'])
+          && request.resource.data.status in ['approved', 'changes'];
+        allow update: if canWork(uid) && validPost(request.resource.data);
+        allow delete: if canWork(uid) || (isOwner(uid) && resource.data.createdBy == myEmail());
+      }
+
+      // Weekly Local SEO history, written only by the server.
+      match /seoHistory/{day} {
+        allow read: if isOwner(uid) || canWork(uid);
+        allow write: if false;
+      }
+
+      // Tasks the owner or a manager gives to a team member for this company.
+      // Saved here (the owner's account), so they stay if someone leaves.
+      match /tasks/{taskId} {
+        allow read: if canWork(uid)
+          || (isTeam() && resource.data.assignedTo == myEmail());
+        allow create: if (isAdmin() || isManager())
+          && request.resource.data.keys().hasOnly(['title', 'details', 'assignedTo',
+               'clientName', 'status', 'createdBy', 'createdAt'])
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0
+          && request.resource.data.title.size() <= 200
+          && okString(request.resource.data, 'details', 2000)
+          && okString(request.resource.data, 'clientName', 100)
+          && request.resource.data.assignedTo is string
+          && request.resource.data.status == 'open'
+          && request.resource.data.createdBy == myEmail()
+          && request.resource.data.createdAt == request.time;
+        // Whoever works on it can tick it done (or undo); only these fields change.
+        allow update: if (canWork(uid) || (isTeam() && resource.data.assignedTo == myEmail()))
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['status', 'doneBy', 'doneAt'])
+          && request.resource.data.status in ['open', 'done']
+          && (request.resource.data.status == 'open'
+              || request.resource.data.doneBy == myEmail());
+        // Owner and managers can edit or reassign a task.
+        allow update: if (isAdmin() || isManager())
+          && request.resource.data.keys().hasOnly(['title', 'details', 'assignedTo',
+               'clientName', 'status', 'createdBy', 'createdAt', 'doneBy', 'doneAt']);
+        allow delete: if isAdmin();
+      }
+    }
+
+    // "My tasks" list across all companies.
+    match /{path=**}/tasks/{taskId} {
+      allow read: if isAdmin() || (isTeam() && resource.data.assignedTo == myEmail());
+    }
+
+    // Team list: only the owner manages it. Members can read their own entry;
+    // managers can read the list.
+    match /team/{email} {
+      allow read: if isAdmin() || isManager() || (verified() && myEmail() == email);
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['email', 'name', 'role', 'active', 'addedAt'])
+        && request.resource.data.role in ['staff', 'manager']
+        && request.resource.data.active is bool
+        && okString(request.resource.data, 'name', 100)
+        && email == email.lower();
+      allow delete: if isAdmin();
+    }
+
+    // Leads from the free Health Check page (written only by the server).
+    match /leads/{id} {
+      allow read: if isAdmin() || isManager();
+      allow update: if (isAdmin() || isManager())
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'note'])
+        && request.resource.data.status in ['new', 'contacted', 'won', 'lost']
+        && okString(request.resource.data, 'note', 1000);
+      allow delete: if isAdmin();
+    }
+
+    // Everything else is closed.
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }
