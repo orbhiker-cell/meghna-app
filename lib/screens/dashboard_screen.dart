@@ -53,8 +53,9 @@ class DashboardScreen extends StatelessWidget {
               leading: const Icon(Icons.link, color: Colors.green),
               title: Text('Connected to '
                   '${AppConfig.instance.owner}/${AppConfig.instance.repo}'),
-              subtitle: const Text('Approvals, Automations and Reports are '
-                  'live. Other screens still show demo numbers.'),
+              subtitle: const Text('Live: dashboard, Maps Tracker, Google '
+                  'Profile, Reviews, Social, Delivery and Weekly Report. '
+                  'WhatsApp Orders is still a demo.'),
             ),
           )
         else
