@@ -231,9 +231,12 @@ class ClientToolsRow extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Divider(height: 24),
-        Row(children: [
+        Wrap(
+            spacing: 12,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
           Text('Plan', style: t.titleSmall),
-          const SizedBox(width: 12),
           if (isAdmin())
             DropdownButton<String>(
               value: plan,
@@ -253,7 +256,6 @@ class ClientToolsRow extends StatelessWidget {
             )
           else
             Chip(label: Text(planNames[plan]!)),
-          const Spacer(),
           if (isAdmin()) ...[
             Text(paused ? 'Paused' : 'Active',
                 style: TextStyle(color: paused ? Colors.red : Colors.green)),
