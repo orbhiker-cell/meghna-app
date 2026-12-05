@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import 'connect_screen.dart' show connectPlatforms;
+import 'local_seo_screen.dart' show runLocalSeoFor;
 
 /// The email that can see every customer's chosen services.
 const adminEmail = 'orbhiker@gmail.com';
@@ -351,6 +352,8 @@ class _CustomersScreenState extends State<CustomersScreen> {
                               ],
                             );
                           }),
+                          if ((m['seoBusiness'] as String?)?.isNotEmpty == true)
+                            _SeoRow(uid: d.id, data: m),
                         ],
                       ),
                     ),
@@ -360,6 +363,77 @@ class _CustomersScreenState extends State<CustomersScreen> {
           ),
         );
       },
+    );
+  }
+}
+
+
+/// Owner's one-click button on a customer card: run their Local SEO check
+/// and send the report into their app.
+class _SeoRow extends StatefulWidget {
+  const _SeoRow({required this.uid, required this.data});
+  final String uid;
+  final Map<String, dynamic> data;
+
+  @override
+  State<_SeoRow> createState() => _SeoRowState();
+}
+
+class _SeoRowState extends State<_SeoRow> {
+  String? _busy;
+  String? _done;
+
+  Future<void> _run() async {
+    final m = widget.data;
+    try {
+      await runLocalSeoFor(
+        uid: widget.uid,
+        business: '${m['seoBusiness'] ?? ''}',
+        area: '${m['seoArea'] ?? ''}',
+        keywords: '${m['seoKeywords'] ?? ''}',
+        progress: (s) {
+          if (mounted) setState(() => _busy = s);
+        },
+      );
+      if (mounted) setState(() => _done = 'Report sent to the customer\'s app.');
+    } catch (e) {
+      if (mounted) setState(() => _done = '$e'.replaceFirst('Exception: ', ''));
+    }
+    if (mounted) setState(() => _busy = null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final m = widget.data;
+    final t = Theme.of(context).textTheme;
+    final status = '${m['seoStatus'] ?? ''}';
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Local SEO: ${m['seoBusiness']}, ${m['seoArea']}',
+              style: t.titleSmall),
+          Text(
+              status == 'ready'
+                  ? 'Report ready in their app.'
+                  : status == 'running'
+                      ? 'Check running…'
+                      : 'Customer asked for a check.',
+              style: t.bodySmall),
+          const SizedBox(height: 6),
+          FilledButton.tonalIcon(
+            onPressed: _busy != null ? null : _run,
+            icon: const Icon(Icons.travel_explore),
+            label: Text(_busy ??
+                (status == 'ready' ? 'Run again & send' : 'Run check & send')),
+          ),
+          if (_done != null) ...[
+            const SizedBox(height: 4),
+            Text(_done!, style: t.bodySmall),
+          ],
+        ],
+      ),
     );
   }
 }
