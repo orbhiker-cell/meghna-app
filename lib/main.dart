@@ -1,3 +1,4 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
@@ -17,11 +18,16 @@ import 'services/app_config.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await AppConfig.instance.load();
+  await ThemeController.instance.load();
 
   String? setupProblem;
   try {
     await Firebase.initializeApp(
         options: DefaultFirebaseOptions.currentPlatform);
+    // Use the theme saved in the person's account when they sign in.
+    FirebaseAuth.instance.authStateChanges().listen((u) {
+      if (u != null) ThemeController.instance.loadFromAccount();
+    });
   } catch (e) {
     setupProblem = '$e';
   }
@@ -69,13 +75,14 @@ class MeghnaMarketingApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Meghna Marketing',
-      debugShowCheckedModeBanner: false,
-      theme: PremiumTheme.dark(),
-      darkTheme: PremiumTheme.dark(),
-      themeMode: ThemeMode.dark,
-      home: home,
+    return ListenableBuilder(
+      listenable: ThemeController.instance,
+      builder: (context, _) => MaterialApp(
+        title: 'Meghna Marketing',
+        debugShowCheckedModeBanner: false,
+        theme: ThemeController.instance.theme,
+        home: home,
+      ),
     );
   }
 }
@@ -129,6 +136,8 @@ final List<AppSection> sections = [
       (_) => const SettingsScreen()),
   AppSection('My Services', Icons.checklist_outlined,
       (_) => const MyServicesScreen()),
+  AppSection('Theme', Icons.palette_outlined,
+      (_) => const ThemePickerScreen()),
   AppSection('Customers', Icons.groups_outlined,
       (_) => const CustomersScreen()),
 ];
