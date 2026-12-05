@@ -157,6 +157,9 @@ async function runCheck(business, area, keywordsText) {
   else md.push('Great work: keep posting weekly and replying to every review.');
   const data = {
     placeId: tid, name, address: p.formattedAddress || '', kind,
+    website: p.websiteUri || '', phone: p.nationalPhoneNumber || '',
+    hours: (p.regularOpeningHours && p.regularOpeningHours.weekdayDescriptions) || [],
+    about: (p.editorialSummary && p.editorialSummary.text) || '',
     profileScore: score, mapScore, top3, top10, total,
     rating: p.rating || null, reviews: p.userRatingCount || 0,
     keywords: kw,
