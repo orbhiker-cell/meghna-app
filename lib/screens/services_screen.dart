@@ -6,7 +6,7 @@ import 'connect_screen.dart' show connectPlatforms;
 import 'local_seo_screen.dart' show runLocalSeoFor, SeoHeatmap;
 import '../services/team.dart';
 import 'my_tasks_screen.dart' show setTaskDone;
-import 'growth_screens.dart' show ClientToolsRow, logActivity;
+import 'growth_screens.dart' show ClientToolsRow, logActivity, CurrentReportCard;
 
 /// The email that can see every customer's chosen services.
 const adminEmail = 'orbhiker@gmail.com';
@@ -232,6 +232,9 @@ class _MyServicesScreenState extends State<MyServicesScreen> {
           Text('Last saved ${_fmt(_savedAt!)}',
               textAlign: TextAlign.center, style: t.bodySmall),
         ],
+        const SizedBox(height: 24),
+        // Live results for this business, right under the services.
+        const CurrentReportCard(),
       ],
     );
   }

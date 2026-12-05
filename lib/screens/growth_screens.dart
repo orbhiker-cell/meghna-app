@@ -14,6 +14,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../services/language.dart';
 import '../services/team.dart';
 import 'services_screen.dart' show isAdmin;
+import 'local_seo_screen.dart' show SeoHeatmap;
 
 const _api = 'https://europe-west2-meghna-marketing.cloudfunctions.net';
 
@@ -1699,6 +1700,109 @@ class _LeadCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+
+// ========================================================= Current report
+
+/// Live summary of the business's latest results (shown under My Services).
+class CurrentReportCard extends StatelessWidget {
+  const CurrentReportCard({super.key, this.uid});
+  final String? uid;
+
+  @override
+  Widget build(BuildContext context) {
+    final id = uid ?? _me();
+    if (id.isEmpty) return const SizedBox.shrink();
+    final t = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(id).snapshots(),
+      builder: (context, snap) {
+        final u = snap.data?.data() ?? {};
+        final data = (u['seoData'] as Map?)?.cast<String, dynamic>();
+        final at = u['seoReportAt'];
+        Widget stat(String label, String value, IconData icon) => Container(
+              width: 150,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: scheme.primaryContainer,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: Row(children: [
+                Icon(icon, color: scheme.onPrimaryContainer),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(value,
+                          style: t.titleLarge
+                              ?.copyWith(color: scheme.onPrimaryContainer)),
+                      Text(label,
+                          style: t.bodySmall
+                              ?.copyWith(color: scheme.onPrimaryContainer)),
+                    ],
+                  ),
+                ),
+              ]),
+            );
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  const Icon(Icons.insights),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text('Your current report', style: t.titleMedium)),
+                  const Icon(Icons.circle, size: 10, color: Colors.green),
+                  const SizedBox(width: 4),
+                  Text('Live', style: t.bodySmall),
+                ]),
+                if (at is Timestamp)
+                  Text('Last checked ${_when(at)}', style: t.bodySmall),
+                const SizedBox(height: 12),
+                if (data == null)
+                  const Text(
+                      'Your first report appears after the Local SEO check. '
+                      'Add your business under Local SEO, or wait for the '
+                      'automatic Monday check.')
+                else ...[
+                  Wrap(spacing: 10, runSpacing: 10, children: [
+                    stat('Map visibility', '${data['mapScore'] ?? '-'}/100', Icons.map_outlined),
+                    stat('Google profile', '${data['profileScore'] ?? '-'}/100', Icons.storefront_outlined),
+                    stat('Rating', '${data['rating'] ?? '-'}', Icons.star_outline),
+                    stat('Reviews', '${data['reviews'] ?? 0}', Icons.reviews_outlined),
+                  ]),
+                  const SizedBox(height: 12),
+                  if (((u['seoAlerts'] as List?) ?? const []).isNotEmpty)
+                    SeoAlertsCard(alerts: (u['seoAlerts'] as List)),
+                  SeoHeatmap(data: data),
+                ],
+                const SizedBox(height: 8),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  FilledButton.icon(
+                    onPressed: () => openPage(
+                        context, 'Monthly Report', MonthlyReportScreen(uid: uid)),
+                    icon: const Icon(Icons.summarize_outlined),
+                    label: const Text('Full monthly report'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => openPage(
+                        context, 'Review QR Card', ReviewCardScreen(uid: uid)),
+                    icon: const Icon(Icons.qr_code_2),
+                    label: const Text('Review QR card'),
+                  ),
+                ]),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
