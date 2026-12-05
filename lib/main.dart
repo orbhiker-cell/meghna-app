@@ -16,6 +16,8 @@ import 'screens/services_screen.dart';
 import 'screens/connect_screen.dart';
 import 'screens/app_lock_screens.dart';
 import 'screens/local_seo_screen.dart';
+import 'screens/team_screen.dart';
+import 'services/team.dart';
 import 'theme.dart';
 import 'services/app_config.dart';
 import 'services/session_guard.dart';
@@ -42,7 +44,12 @@ Future<void> main() async {
     }
     // Use the theme saved in the person's account when they sign in.
     FirebaseAuth.instance.authStateChanges().listen((u) {
-      if (u != null) ThemeController.instance.loadFromAccount();
+      if (u != null) {
+        ThemeController.instance.loadFromAccount();
+        TeamService.instance.load();
+      } else {
+        TeamService.instance.clear();
+      }
     });
     // Sign out logins older than 30 days (or idle ones not remembered).
     await SessionGuard.instance.start();
@@ -167,6 +174,7 @@ final List<AppSection> sections = [
       (_) => const LocalSeoScreen()),
   AppSection('App Lock', Icons.lock_outline,
       (_) => const AppLockSettingsScreen()),
+  AppSection('Team', Icons.badge_outlined, (_) => const TeamScreen()),
   AppSection('Customers', Icons.groups_outlined,
       (_) => const CustomersScreen()),
 ];
@@ -184,11 +192,18 @@ const clientSections = {
 };
 
 /// Menu entries this person can see.
+/// Extra screens for team members (managers and staff).
+const teamSections = {'Customers', 'Settings'};
+
 List<int> visibleIndexes() {
   final admin = isAdmin();
+  final team = TeamService.instance.isTeam;
   return [
     for (var i = 0; i < sections.length; i++)
-      if (admin || clientSections.contains(sections[i].title)) i
+      if (admin ||
+          clientSections.contains(sections[i].title) ||
+          (team && teamSections.contains(sections[i].title)))
+        i
   ];
 }
 
@@ -216,11 +231,13 @@ class _HomeShellState extends State<HomeShell> {
     super.initState();
     // Refresh the screens when the GitHub connection changes.
     AppConfig.instance.addListener(_configChanged);
+    TeamService.instance.addListener(_configChanged);
   }
 
   @override
   void dispose() {
     AppConfig.instance.removeListener(_configChanged);
+    TeamService.instance.removeListener(_configChanged);
     super.dispose();
   }
 
