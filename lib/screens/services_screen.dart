@@ -6,6 +6,7 @@ import 'connect_screen.dart' show connectPlatforms;
 import 'local_seo_screen.dart' show runLocalSeoFor, SeoHeatmap;
 import '../services/team.dart';
 import 'my_tasks_screen.dart' show setTaskDone;
+import 'growth_screens.dart' show ClientToolsRow, logActivity;
 
 /// The email that can see every customer's chosen services.
 const adminEmail = 'orbhiker@gmail.com';
@@ -384,6 +385,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                               clientName: '${m['seoBusiness'] ?? m['name'] ?? ''}',
                               team: _team),
                           _NotesBox(uid: d.id),
+                          ClientToolsRow(uid: d.id, data: m),
                         ],
                       ),
                     ),
@@ -509,6 +511,8 @@ class _AssignRow extends StatelessWidget {
                     'assignedTo':
                         (v == null || v.isEmpty) ? FieldValue.delete() : v
                   });
+                  await logActivity(uid,
+                      (v == null || v.isEmpty) ? 'Unassigned.' : 'Assigned to $v.');
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(content: Text('Assignment saved.')));
@@ -567,6 +571,7 @@ class _NotesBoxState extends State<_NotesBox> {
                 : TeamService.instance.name),
         'at': FieldValue.serverTimestamp(),
       });
+      await logActivity(widget.uid, 'Added a work note.');
       _c.clear();
     } catch (e) {
       if (mounted) {
@@ -696,6 +701,7 @@ class _TasksBoxState extends State<_TasksBox> {
         'createdBy': TeamService.myEmail,
         'createdAt': FieldValue.serverTimestamp(),
       });
+      await logActivity(widget.uid, 'Task "$title" given to $_who.');
       _title.clear();
       _details.clear();
     } catch (e) {

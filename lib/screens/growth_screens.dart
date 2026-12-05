@@ -1,0 +1,1489 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../services/language.dart';
+import '../services/team.dart';
+import 'services_screen.dart' show isAdmin;
+
+const _api = 'https://europe-west2-meghna-marketing.cloudfunctions.net';
+
+/// Your WhatsApp number (UK format without the leading 0).
+const ownerWhatsApp = '447429993888';
+
+/// Public link to the free Health Check page for new leads.
+const healthCheckLink = 'https://orbhiker-cell.github.io/meghna-app/check.html';
+
+String _me() => (FirebaseAuth.instance.currentUser?.uid ?? '');
+String _myEmail() =>
+    (FirebaseAuth.instance.currentUser?.email ?? '').toLowerCase();
+String _myName() {
+  final u = FirebaseAuth.instance.currentUser;
+  final t = TeamService.instance.name;
+  if (t.isNotEmpty) return t;
+  if ((u?.displayName ?? '').isNotEmpty) return u!.displayName!;
+  return _myEmail();
+}
+
+DocumentReference<Map<String, dynamic>> _user(String uid) =>
+    FirebaseFirestore.instance.collection('users').doc(uid);
+
+bool get _isStaffSide => isAdmin() || TeamService.instance.isTeam;
+
+/// Adds a line to the client's activity log (team only; never blocks work).
+Future<void> logActivity(String uid, String text) async {
+  if (!_isStaffSide) return;
+  try {
+    await _user(uid).collection('activity').add({
+      'text': text.length > 300 ? text.substring(0, 300) : text,
+      'by': _myEmail(),
+      'byName': _myName(),
+      'at': FieldValue.serverTimestamp(),
+    });
+  } catch (_) {}
+}
+
+// ============================================================ Auto replies
+
+const autoReplyMessage =
+    'Thanks for your message! Our team has got it and is working on it in the background. We will reply here soon.';
+const autoReplyUpdate =
+    'Thanks, we have received your update. Our team is updating everything for you in the background. No need to do anything else.';
+
+/// Posts an automatic reply in the client's chat (at most once per 2 hours
+/// for the same text, so the chat doesn't fill up).
+final Map<String, DateTime> _autoSent = {};
+
+Future<void> sendAutoReply(String uid, String text) async {
+  final key = '$uid|${text.hashCode}';
+  final last = _autoSent[key];
+  if (last != null && DateTime.now().difference(last).inHours < 2) return;
+  _autoSent[key] = DateTime.now();
+  try {
+    final recent = await _user(uid)
+        .collection('messages')
+        .orderBy('at', descending: true)
+        .limit(10)
+        .get();
+    final cutoff = DateTime.now().subtract(const Duration(hours: 2));
+    final already = recent.docs.any((d) {
+      final m = d.data();
+      final at = m['at'];
+      return m['auto'] == true &&
+          m['text'] == text &&
+          at is Timestamp &&
+          at.toDate().isAfter(cutoff);
+    });
+    if (already) return;
+    await _user(uid).collection('messages').add({
+      'text': text,
+      'by': 'auto',
+      'byName': 'Meghna Marketing',
+      'fromTeam': true,
+      'auto': true,
+      'at': FieldValue.serverTimestamp(),
+    });
+  } catch (_) {}
+}
+
+/// Watches a client's own record. When they change their services,
+/// connected accounts or business details, an automatic reply is posted.
+class _UpdateWatcher {
+  static final Map<String, String> _seen = {};
+
+  static void check(String uid, Map<String, dynamic>? m) {
+    if (m == null) return;
+    String stamp(String k) {
+      final v = m[k];
+      return v is Timestamp ? '${v.millisecondsSinceEpoch}' : '';
+    }
+
+    final now = [
+      stamp('servicesUpdated'),
+      stamp('connectionsUpdated'),
+      stamp('seoRequested'),
+    ].join('|');
+    final before = _seen[uid];
+    _seen[uid] = now;
+    // First look after opening the app just remembers the current state.
+    if (before != null && before != now && now.replaceAll('|', '').isNotEmpty) {
+      sendAutoReply(uid, autoReplyUpdate);
+    }
+  }
+}
+
+void _toast(BuildContext context, String msg) =>
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+
+String _when(dynamic ts) {
+  if (ts is! Timestamp) return '';
+  return LanguageController.instance.formatDateTime(ts.toDate());
+}
+
+Future<void> openWhatsApp([String text = '']) async {
+  final uri = Uri.parse(
+      'https://wa.me/$ownerWhatsApp${text.isEmpty ? '' : '?text=${Uri.encodeComponent(text)}'}');
+  await launchUrl(uri, mode: LaunchMode.externalApplication);
+}
+
+/// Opens a screen full-page (used from the Customers cards).
+void openPage(BuildContext context, String title, Widget child) {
+  Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => Scaffold(appBar: AppBar(title: Text(title)), body: child)));
+}
+
+// ===================================================================== Plans
+
+const planNames = {
+  'none': 'No plan',
+  'basic': 'Basic',
+  'growth': 'Growth',
+  'pro': 'Pro',
+};
+
+const planDetails = {
+  'basic': 'Google profile care, review replies, monthly report',
+  'growth': 'Basic + weekly posts, map ranking tracking, review QR cards',
+  'pro': 'Growth + social media every week, competitor watch, priority chat',
+};
+
+/// Blocks a paused client's screens and shows how to get back in touch.
+class PausedGate extends StatelessWidget {
+  const PausedGate({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final uid = _me();
+    if (uid.isEmpty) return child;
+    return ListenableBuilder(
+      listenable: TeamService.instance,
+      builder: (context, _) {
+        if (_isStaffSide) return child;
+        return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+          stream: _user(uid).snapshots(),
+          builder: (context, snap) {
+            _UpdateWatcher.check(uid, snap.data?.data());
+            final paused = snap.data?.data()?['paused'] == true;
+            if (!paused) return child;
+            return Scaffold(
+              body: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(Icons.pause_circle_outline, size: 64),
+                    const SizedBox(height: 12),
+                    Text('Your account is paused',
+                        style: Theme.of(context).textTheme.headlineSmall),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Your marketing work is on hold. Please contact us to '
+                      'settle your plan and we will switch everything back on.',
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      onPressed: () => openWhatsApp(
+                          'Hi, my Meghna Marketing account is paused.'),
+                      icon: const Icon(Icons.chat),
+                      label: const Text('Message us on WhatsApp'),
+                    ),
+                    TextButton(
+                      onPressed: () => FirebaseAuth.instance.signOut(),
+                      child: const Text('Sign out'),
+                    ),
+                  ]),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+// ============================================================ Customer tools
+
+/// Extra tools on each customer card: plan, pause, alerts, quick links.
+class ClientToolsRow extends StatelessWidget {
+  const ClientToolsRow({super.key, required this.uid, required this.data});
+  final String uid;
+  final Map<String, dynamic> data;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final name = '${data['seoBusiness'] ?? data['name'] ?? 'Client'}';
+    final plan = planNames.containsKey(data['plan']) ? '${data['plan']}' : 'none';
+    final paused = data['paused'] == true;
+    final alerts = (data['seoAlerts'] as List?)?.cast<dynamic>() ?? const [];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Divider(height: 24),
+        Row(children: [
+          Text('Plan', style: t.titleSmall),
+          const SizedBox(width: 12),
+          if (isAdmin())
+            DropdownButton<String>(
+              value: plan,
+              items: [
+                for (final e in planNames.entries)
+                  DropdownMenuItem(value: e.key, child: Text(e.value)),
+              ],
+              onChanged: (v) async {
+                if (v == null) return;
+                try {
+                  await _user(uid).update({'plan': v});
+                  await logActivity(uid, 'Plan changed to ${planNames[v]}.');
+                } catch (e) {
+                  if (context.mounted) _toast(context, 'Could not save: $e');
+                }
+              },
+            )
+          else
+            Chip(label: Text(planNames[plan]!)),
+          const Spacer(),
+          if (isAdmin()) ...[
+            Text(paused ? 'Paused' : 'Active',
+                style: TextStyle(color: paused ? Colors.red : Colors.green)),
+            Switch(
+              value: !paused,
+              onChanged: (on) async {
+                try {
+                  await _user(uid).update({'paused': !on});
+                  await logActivity(
+                      uid, on ? 'Account switched back on.' : 'Account paused.');
+                } catch (e) {
+                  if (context.mounted) _toast(context, 'Could not save: $e');
+                }
+              },
+            ),
+          ],
+        ]),
+        if (alerts.isNotEmpty) SeoAlertsCard(alerts: alerts),
+        const SizedBox(height: 8),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          ActionChip(
+            avatar: const Icon(Icons.chat_bubble_outline, size: 18),
+            label: const Text('Chat'),
+            onPressed: () =>
+                openPage(context, 'Chat · $name', ChatScreen(uid: uid)),
+          ),
+          ActionChip(
+            avatar: const Icon(Icons.calendar_month_outlined, size: 18),
+            label: const Text('Posts'),
+            onPressed: () => openPage(
+                context, 'Content Calendar · $name', ContentCalendarScreen(uid: uid)),
+          ),
+          ActionChip(
+            avatar: const Icon(Icons.summarize_outlined, size: 18),
+            label: const Text('Monthly report'),
+            onPressed: () => openPage(
+                context, 'Monthly Report · $name', MonthlyReportScreen(uid: uid)),
+          ),
+          ActionChip(
+            avatar: const Icon(Icons.qr_code_2, size: 18),
+            label: const Text('Review QR card'),
+            onPressed: () => openPage(
+                context, 'Review QR Card · $name', ReviewCardScreen(uid: uid)),
+          ),
+          ActionChip(
+            avatar: const Icon(Icons.history, size: 18),
+            label: const Text('Activity'),
+            onPressed: () =>
+                openPage(context, 'Activity · $name', ActivityScreen(uid: uid)),
+          ),
+        ]),
+      ],
+    );
+  }
+}
+
+/// Competitor watch alerts from the weekly check.
+class SeoAlertsCard extends StatelessWidget {
+  const SeoAlertsCard({super.key, required this.alerts});
+  final List<dynamic> alerts;
+
+  @override
+  Widget build(BuildContext context) {
+    if (alerts.isEmpty) return const SizedBox.shrink();
+    final scheme = Theme.of(context).colorScheme;
+    return Card(
+      color: scheme.tertiaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Icon(Icons.campaign_outlined, color: scheme.onTertiaryContainer),
+              const SizedBox(width: 8),
+              Text('Competitor watch',
+                  style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: scheme.onTertiaryContainer)),
+            ]),
+            const SizedBox(height: 6),
+            for (final a in alerts)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text('• $a',
+                    style: TextStyle(color: scheme.onTertiaryContainer)),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ================================================================ Activity
+
+class ActivityScreen extends StatelessWidget {
+  const ActivityScreen({super.key, required this.uid});
+  final String uid;
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _user(uid)
+        .collection('activity')
+        .orderBy('at', descending: true)
+        .limit(100);
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: q.snapshots(),
+      builder: (context, snap) {
+        if (snap.hasError) {
+          return Center(child: Text('Could not load: ${snap.error}'));
+        }
+        final docs = snap.data?.docs ?? const [];
+        if (docs.isEmpty) {
+          return const Center(child: Text('No activity yet.'));
+        }
+        return ListView.separated(
+          padding: const EdgeInsets.all(12),
+          itemCount: docs.length,
+          separatorBuilder: (_, __) => const Divider(height: 1),
+          itemBuilder: (_, i) {
+            final m = docs[i].data();
+            return ListTile(
+              leading: const Icon(Icons.history),
+              title: Text('${m['text'] ?? ''}'),
+              subtitle: Text('${m['byName'] ?? m['by'] ?? ''} · ${_when(m['at'])}'),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+// ==================================================================== Chat
+
+class ChatScreen extends StatefulWidget {
+  const ChatScreen({super.key, this.uid});
+
+  /// Client whose chat this is. Empty = the signed-in client.
+  final String? uid;
+
+  @override
+  State<ChatScreen> createState() => _ChatScreenState();
+}
+
+class _ChatScreenState extends State<ChatScreen> {
+  final _text = TextEditingController();
+  bool _sending = false;
+
+  String get _uid => widget.uid ?? _me();
+  bool get _iAmClient => _uid == _me();
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    final text = _text.text.trim();
+    if (text.isEmpty) return;
+    setState(() => _sending = true);
+    try {
+      await _user(_uid).collection('messages').add({
+        'text': text.length > 2000 ? text.substring(0, 2000) : text,
+        'by': _myEmail(),
+        'byName': _myName(),
+        'fromTeam': !_iAmClient,
+        'at': FieldValue.serverTimestamp(),
+      });
+      _text.clear();
+      if (_iAmClient) {
+        await sendAutoReply(_uid, autoReplyMessage);
+      } else {
+        await logActivity(_uid, 'Replied in chat.');
+      }
+    } catch (e) {
+      if (mounted) _toast(context, 'Could not send: $e');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final q = _user(_uid)
+        .collection('messages')
+        .orderBy('at', descending: true)
+        .limit(200);
+    return Column(children: [
+      if (_iAmClient)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+          child: Card(
+            child: ListTile(
+              leading: const Icon(Icons.support_agent),
+              title: const Text('Talk to your marketing team'),
+              subtitle: const Text('We usually reply the same day.'),
+              trailing: OutlinedButton.icon(
+                onPressed: () => openWhatsApp(),
+                icon: const Icon(Icons.chat, size: 18),
+                label: const Text('WhatsApp'),
+              ),
+            ),
+          ),
+        ),
+      Expanded(
+        child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: q.snapshots(),
+          builder: (context, snap) {
+            if (snap.hasError) {
+              return Center(child: Text('Could not load: ${snap.error}'));
+            }
+            final docs = snap.data?.docs ?? const [];
+            if (docs.isEmpty) {
+              return const Center(child: Text('No messages yet. Say hello!'));
+            }
+            return ListView.builder(
+              reverse: true,
+              padding: const EdgeInsets.all(12),
+              itemCount: docs.length,
+              itemBuilder: (_, i) {
+                final m = docs[i].data();
+                final mine = '${m['by']}' == _myEmail();
+                return Align(
+                  alignment:
+                      mine ? Alignment.centerRight : Alignment.centerLeft,
+                  child: Container(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    margin: const EdgeInsets.symmetric(vertical: 4),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: mine
+                          ? scheme.primaryContainer
+                          : scheme.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                            m['auto'] == true
+                                ? 'Meghna Marketing (automatic reply)'
+                                : '${m['byName'] ?? ''}${m['fromTeam'] == true ? ' (team)' : ''}',
+                            style: Theme.of(context).textTheme.labelSmall),
+                        const SizedBox(height: 2),
+                        Text('${m['text'] ?? ''}'),
+                        const SizedBox(height: 2),
+                        Text(_when(m['at']),
+                            style: Theme.of(context).textTheme.labelSmall),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            );
+          },
+        ),
+      ),
+      SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.all(8),
+          child: Row(children: [
+            Expanded(
+              child: TextField(
+                controller: _text,
+                minLines: 1,
+                maxLines: 4,
+                textInputAction: TextInputAction.send,
+                onSubmitted: (_) => _send(),
+                decoration: const InputDecoration(
+                    hintText: 'Write a message',
+                    border: OutlineInputBorder()),
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton.filled(
+              onPressed: _sending ? null : _send,
+              icon: const Icon(Icons.send),
+            ),
+          ]),
+        ),
+      ),
+    ]);
+  }
+}
+
+// ========================================================= Content calendar
+
+const _statusText = {
+  'draft': 'Draft',
+  'review': 'Waiting for approval',
+  'approved': 'Approved',
+  'changes': 'Changes asked',
+  'posted': 'Posted',
+};
+
+Color _statusColor(String s) => switch (s) {
+      'approved' => Colors.green,
+      'posted' => Colors.blue,
+      'changes' => Colors.orange,
+      'review' => Colors.purple,
+      _ => Colors.grey,
+    };
+
+class ContentCalendarScreen extends StatelessWidget {
+  const ContentCalendarScreen({super.key, this.uid});
+  final String? uid;
+
+  String get _uid => uid ?? _me();
+
+  @override
+  Widget build(BuildContext context) {
+    final q = _user(_uid).collection('posts').orderBy('date').limit(120);
+    return Scaffold(
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _editPost(context, _uid, null, null),
+        icon: const Icon(Icons.add),
+        label: const Text('New post'),
+      ),
+      body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: q.snapshots(),
+        builder: (context, snap) {
+          if (snap.hasError) {
+            return Center(child: Text('Could not load: ${snap.error}'));
+          }
+          final docs = snap.data?.docs ?? const [];
+          return ListView(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 90),
+            children: [
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.auto_awesome),
+                  title: const Text('Plan your posts'),
+                  subtitle: Text(_isStaffSide
+                      ? 'Write what each post is about. AI writes the caption, '
+                          'then send it to the client to approve.'
+                      : 'Your team plans posts here. Tap a post to approve it '
+                          'or ask for changes. You can also suggest a post.'),
+                ),
+              ),
+              if (docs.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.all(32),
+                  child: Center(child: Text('No posts planned yet.')),
+                ),
+              for (final d in docs)
+                Card(
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor:
+                          _statusColor('${d.data()['status']}').withOpacity(0.15),
+                      child: Text(
+                          '${d.data()['date']}'.length == 10
+                              ? '${d.data()['date']}'.substring(8)
+                              : '?',
+                          style: TextStyle(
+                              color: _statusColor('${d.data()['status']}'),
+                              fontWeight: FontWeight.bold)),
+                    ),
+                    title: Text('${d.data()['topic'] ?? ''}',
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    subtitle: Text(
+                        '${d.data()['date']} · ${_statusText[d.data()['status']] ?? ''}\n'
+                        '${d.data()['caption'] ?? ''}',
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis),
+                    isThreeLine: true,
+                    onTap: () => _editPost(context, _uid, d.id, d.data()),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+Future<String> _aiCaption(String uid, String topic, String tone) async {
+  final user = FirebaseAuth.instance.currentUser;
+  if (user == null) throw Exception('Please sign in again.');
+  final res = await http
+      .post(Uri.parse('$_api/aiCaption'),
+          headers: {
+            'Authorization': 'Bearer ${await user.getIdToken()}',
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode({'uid': uid, 'topic': topic, 'tone': tone}))
+      .timeout(const Duration(seconds: 60));
+  final j = jsonDecode(res.body);
+  if (res.statusCode != 200) {
+    throw Exception(j is Map ? j['error'] : 'Failed (${res.statusCode})');
+  }
+  return '${j['caption']}';
+}
+
+Future<void> _editPost(BuildContext context, String uid, String? id,
+    Map<String, dynamic>? m) async {
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    builder: (_) => Padding(
+      padding:
+          EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: _PostEditor(uid: uid, id: id, data: m),
+    ),
+  );
+}
+
+class _PostEditor extends StatefulWidget {
+  const _PostEditor({required this.uid, this.id, this.data});
+  final String uid;
+  final String? id;
+  final Map<String, dynamic>? data;
+
+  @override
+  State<_PostEditor> createState() => _PostEditorState();
+}
+
+class _PostEditorState extends State<_PostEditor> {
+  late final _topic = TextEditingController(text: '${widget.data?['topic'] ?? ''}');
+  late final _caption =
+      TextEditingController(text: '${widget.data?['caption'] ?? ''}');
+  late final _note =
+      TextEditingController(text: '${widget.data?['clientNote'] ?? ''}');
+  late String _date = '${widget.data?['date'] ?? ''}'.length == 10
+      ? '${widget.data!['date']}'
+      : DateTime.now().add(const Duration(days: 1)).toIso8601String().substring(0, 10);
+  String _tone = 'friendly';
+  bool _busy = false;
+
+  String get _status => '${widget.data?['status'] ?? 'draft'}';
+  bool get _clientView => !_isStaffSide;
+  bool get _canEditText => _isStaffSide || widget.id == null;
+
+  @override
+  void dispose() {
+    _topic.dispose();
+    _caption.dispose();
+    _note.dispose();
+    super.dispose();
+  }
+
+  Future<void> _write() async {
+    setState(() => _busy = true);
+    try {
+      _caption.text = await _aiCaption(widget.uid, _topic.text.trim(), _tone);
+    } catch (e) {
+      if (mounted) _toast(context, '$e'.replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _save(String status) async {
+    if (_topic.text.trim().isEmpty) {
+      _toast(context, 'Write what the post is about.');
+      return;
+    }
+    setState(() => _busy = true);
+    final col = _user(widget.uid).collection('posts');
+    try {
+      if (widget.id == null) {
+        await col.add({
+          'topic': _topic.text.trim(),
+          'caption': _caption.text.trim(),
+          'date': _date,
+          'status': status,
+          'createdBy': _myEmail(),
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+      } else if (_clientView) {
+        await col.doc(widget.id).update({
+          'status': status,
+          'clientNote': _note.text.trim(),
+          'updatedAt': FieldValue.serverTimestamp(),
+          if (status == 'approved') 'approvedAt': FieldValue.serverTimestamp(),
+        });
+      } else {
+        await col.doc(widget.id).update({
+          'topic': _topic.text.trim(),
+          'caption': _caption.text.trim(),
+          'date': _date,
+          'status': status,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      }
+      await logActivity(widget.uid,
+          'Post "${_topic.text.trim()}" set to ${_statusText[status]}.');
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (mounted) _toast(context, 'Could not save: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _delete() async {
+    try {
+      await _user(widget.uid).collection('posts').doc(widget.id).delete();
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (mounted) _toast(context, 'Could not delete: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(widget.id == null ? 'New post' : 'Post',
+              style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _topic,
+            enabled: _canEditText,
+            maxLength: 300,
+            decoration: const InputDecoration(
+                labelText: 'What is the post about?',
+                hintText: 'e.g. New lamb biryani, Sunday family offer',
+                border: OutlineInputBorder()),
+          ),
+          Row(children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: !_canEditText
+                    ? null
+                    : () async {
+                        final d = await showDatePicker(
+                          context: context,
+                          initialDate: DateTime.tryParse(_date) ?? DateTime.now(),
+                          firstDate: DateTime.now()
+                              .subtract(const Duration(days: 60)),
+                          lastDate:
+                              DateTime.now().add(const Duration(days: 365)),
+                        );
+                        if (d != null) {
+                          setState(() => _date =
+                              d.toIso8601String().substring(0, 10));
+                        }
+                      },
+                icon: const Icon(Icons.event),
+                label: Text('Post on $_date'),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 12),
+          if (_canEditText)
+            Row(children: [
+              DropdownButton<String>(
+                value: _tone,
+                items: const [
+                  DropdownMenuItem(value: 'friendly', child: Text('Friendly')),
+                  DropdownMenuItem(value: 'exciting', child: Text('Exciting')),
+                  DropdownMenuItem(value: 'premium', child: Text('Premium')),
+                  DropdownMenuItem(value: 'funny', child: Text('Funny')),
+                ],
+                onChanged: (v) => setState(() => _tone = v ?? 'friendly'),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: _busy ? null : _write,
+                  icon: const Icon(Icons.auto_awesome),
+                  label: const Text('Write caption with AI'),
+                ),
+              ),
+            ]),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _caption,
+            enabled: _canEditText,
+            minLines: 4,
+            maxLines: 10,
+            maxLength: 2200,
+            decoration: const InputDecoration(
+                labelText: 'Caption', border: OutlineInputBorder()),
+          ),
+          if (widget.id != null && _clientView) ...[
+            TextField(
+              controller: _note,
+              maxLength: 500,
+              decoration: const InputDecoration(
+                  labelText: 'Note for the team (optional)',
+                  border: OutlineInputBorder()),
+            ),
+            const SizedBox(height: 8),
+            Row(children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: _busy ? null : () => _save('changes'),
+                  child: const Text('Ask for changes'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: _busy ? null : () => _save('approved'),
+                  icon: const Icon(Icons.check),
+                  label: const Text('Approve'),
+                ),
+              ),
+            ]),
+          ] else if (widget.id == null && _clientView) ...[
+            FilledButton(
+              onPressed: _busy ? null : () => _save('draft'),
+              child: const Text('Suggest this post to the team'),
+            ),
+          ] else ...[
+            if ('${widget.data?['clientNote'] ?? ''}'.isNotEmpty)
+              Card(
+                child: ListTile(
+                  leading: const Icon(Icons.comment_outlined),
+                  title: const Text('Client note'),
+                  subtitle: Text('${widget.data!['clientNote']}'),
+                ),
+              ),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              OutlinedButton(
+                onPressed: _busy ? null : () => _save('draft'),
+                child: const Text('Save draft'),
+              ),
+              FilledButton.icon(
+                onPressed: _busy ? null : () => _save('review'),
+                icon: const Icon(Icons.send),
+                label: const Text('Send to client'),
+              ),
+              if (_status == 'approved')
+                FilledButton.tonal(
+                  onPressed: _busy ? null : () => _save('posted'),
+                  child: const Text('Mark as posted'),
+                ),
+              if (widget.id != null)
+                TextButton(
+                    onPressed: _busy ? null : _delete,
+                    child: const Text('Delete')),
+            ]),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+// =========================================================== Monthly report
+
+class MonthlyReportScreen extends StatelessWidget {
+  const MonthlyReportScreen({super.key, this.uid});
+  final String? uid;
+
+  String get _uid => uid ?? _me();
+
+  Future<_Report> _load() async {
+    final u = (await _user(_uid).get()).data() ?? {};
+    final since = DateTime.now().subtract(const Duration(days: 31));
+    final hist = await _user(_uid)
+        .collection('seoHistory')
+        .orderBy('at', descending: true)
+        .limit(8)
+        .get();
+    final points = hist.docs.map((d) => d.data()).toList().reversed.toList();
+    final recent = points.where((p) {
+      final at = p['at'];
+      return at is Timestamp && at.toDate().isAfter(since);
+    }).toList();
+    final first = recent.isNotEmpty
+        ? recent.first
+        : (points.isNotEmpty ? points.first : null);
+    final last = points.isNotEmpty ? points.last : null;
+    final posts = await _user(_uid)
+        .collection('posts')
+        .where('date',
+            isGreaterThanOrEqualTo: since.toIso8601String().substring(0, 10))
+        .get();
+    final done = posts.docs
+        .where((d) => ['approved', 'posted'].contains(d.data()['status']))
+        .length;
+    return _Report(
+      business: '${u['seoBusiness'] ?? u['name'] ?? 'Your business'}',
+      area: '${u['seoArea'] ?? ''}',
+      plan: planNames['${u['plan'] ?? 'none'}'] ?? 'No plan',
+      first: first,
+      last: last,
+      postsPlanned: posts.docs.length,
+      postsDone: done,
+      alerts: ((u['seoAlerts'] as List?) ?? const []).map((e) => '$e').toList(),
+      competitors: ((u['seoData'] as Map?)?['competitors'] as List?) ?? const [],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<_Report>(
+      future: _load(),
+      builder: (context, snap) {
+        if (snap.hasError) {
+          return Center(child: Text('Could not load: ${snap.error}'));
+        }
+        if (!snap.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final r = snap.data!;
+        final t = Theme.of(context).textTheme;
+        return ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Text(r.business, style: t.headlineSmall),
+            Text('${r.area} · ${r.month}', style: t.bodyMedium),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: () async {
+                try {
+                  final bytes = await r.pdf();
+                  await Printing.sharePdf(
+                      bytes: bytes,
+                      filename:
+                          'Monthly report ${r.business} ${r.monthShort}.pdf'
+                              .replaceAll(RegExp(r'[^A-Za-z0-9 ._-]'), ''));
+                } catch (e) {
+                  if (context.mounted) _toast(context, 'Could not make PDF: $e');
+                }
+              },
+              icon: const Icon(Icons.picture_as_pdf),
+              label: const Text('Download PDF'),
+            ),
+            const SizedBox(height: 16),
+            Wrap(spacing: 12, runSpacing: 12, children: [
+              for (final s in r.stats)
+                Container(
+                  width: 160,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.primaryContainer,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(s.$2, style: t.headlineSmall),
+                      Text(s.$1),
+                      if (s.$3.isNotEmpty)
+                        Text(s.$3,
+                            style: TextStyle(
+                                color: s.$3.startsWith('+')
+                                    ? Colors.green
+                                    : s.$3.startsWith('-')
+                                        ? Colors.red
+                                        : null)),
+                    ],
+                  ),
+                ),
+            ]),
+            const SizedBox(height: 16),
+            if (r.alerts.isNotEmpty) SeoAlertsCard(alerts: r.alerts),
+            if (r.last == null)
+              const Card(
+                child: ListTile(
+                  leading: Icon(Icons.info_outline),
+                  title: Text('No ranking data yet'),
+                  subtitle: Text(
+                      'Set up Local SEO first. Rankings are checked every Monday.'),
+                ),
+              ),
+            const SizedBox(height: 8),
+            Text('Summary', style: t.titleMedium),
+            const SizedBox(height: 6),
+            for (final line in r.summary)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text('• $line'),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _Report {
+  _Report({
+    required this.business,
+    required this.area,
+    required this.plan,
+    required this.first,
+    required this.last,
+    required this.postsPlanned,
+    required this.postsDone,
+    required this.alerts,
+    required this.competitors,
+  });
+
+  final String business, area, plan;
+  final Map<String, dynamic>? first, last;
+  final int postsPlanned, postsDone;
+  final List<String> alerts;
+  final List<dynamic> competitors;
+
+  static const _months = [
+    'January', 'February', 'March', 'April', 'May', 'June', 'July',
+    'August', 'September', 'October', 'November', 'December'
+  ];
+  String get month =>
+      '${_months[DateTime.now().month - 1]} ${DateTime.now().year}';
+  String get monthShort =>
+      '${DateTime.now().year}-${DateTime.now().month.toString().padLeft(2, '0')}';
+
+  num? _v(Map<String, dynamic>? m, String k) =>
+      m == null ? null : (m[k] is num ? m[k] as num : null);
+
+  String _chg(String k) {
+    final a = _v(first, k), b = _v(last, k);
+    if (a == null || b == null || identical(first, last)) return '';
+    final d = b - a;
+    if (d == 0) return 'no change';
+    final s = d is double ? d.toStringAsFixed(1) : '$d';
+    return d > 0 ? '+$s' : s;
+  }
+
+  String _val(String k, [String suffix = '']) {
+    final b = _v(last, k);
+    return b == null ? '-' : '$b$suffix';
+  }
+
+  List<(String, String, String)> get stats => [
+        ('Map visibility', _val('mapScore', '/100'), _chg('mapScore')),
+        ('Google profile', _val('profileScore', '/100'), _chg('profileScore')),
+        ('Google rating', _val('rating'), _chg('rating')),
+        ('Reviews', _val('reviews'), _chg('reviews')),
+        ('Posts approved', '$postsDone', postsPlanned > 0 ? 'of $postsPlanned planned' : ''),
+      ];
+
+  List<String> get summary {
+    final out = <String>[];
+    final m = _chg('mapScore');
+    if (m.startsWith('+')) {
+      out.add('You are showing up in the Google Maps top 3 in more places ($m points).');
+    } else if (m.startsWith('-')) {
+      out.add('Map visibility dipped ($m points). We are adding more posts and reviews to push it back up.');
+    } else if (last != null) {
+      out.add('Map visibility is steady at ${_val('mapScore', '/100')}.');
+    }
+    final rv = _chg('reviews');
+    if (rv.startsWith('+')) out.add('You gained $rv new Google reviews.');
+    if (postsDone > 0) out.add('$postsDone posts were approved or published this month.');
+    final rivals = competitors
+        .whereType<Map>()
+        .where((c) => c['you'] != true)
+        .take(3)
+        .map((c) => '${c['name']}')
+        .toList();
+    if (rivals.isNotEmpty) out.add('Main nearby rivals: ${rivals.join(', ')}.');
+    if (out.isEmpty) out.add('Your first full report will appear after the next weekly check.');
+    out.add('Plan: $plan.');
+    return out;
+  }
+
+  String _ascii(String s) => s.replaceAll(RegExp(r'[^\x20-\x7E]'), '');
+
+  Future<Uint8List> pdf() async {
+    final doc = pw.Document();
+    final brand = PdfColor.fromInt(0xFF7A2E0E);
+    doc.addPage(pw.Page(
+      pageFormat: PdfPageFormat.a4,
+      margin: const pw.EdgeInsets.all(36),
+      build: (_) => pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        children: [
+          pw.Container(
+            width: double.infinity,
+            padding: const pw.EdgeInsets.all(16),
+            color: brand,
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Text('Monthly marketing report',
+                    style: pw.TextStyle(color: PdfColors.white, fontSize: 12)),
+                pw.Text(_ascii(business),
+                    style: pw.TextStyle(
+                        color: PdfColors.white,
+                        fontSize: 22,
+                        fontWeight: pw.FontWeight.bold)),
+                pw.Text(_ascii('$area  |  $month'),
+                    style: pw.TextStyle(color: PdfColors.white, fontSize: 11)),
+              ],
+            ),
+          ),
+          pw.SizedBox(height: 18),
+          pw.Wrap(spacing: 10, runSpacing: 10, children: [
+            for (final s in stats)
+              pw.Container(
+                width: 150,
+                padding: const pw.EdgeInsets.all(10),
+                decoration: pw.BoxDecoration(
+                  border: pw.Border.all(color: PdfColors.grey400),
+                  borderRadius: pw.BorderRadius.circular(8),
+                ),
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Text(_ascii(s.$2),
+                        style: pw.TextStyle(
+                            fontSize: 18, fontWeight: pw.FontWeight.bold)),
+                    pw.Text(_ascii(s.$1), style: const pw.TextStyle(fontSize: 10)),
+                    if (s.$3.isNotEmpty)
+                      pw.Text(_ascii(s.$3),
+                          style: const pw.TextStyle(
+                              fontSize: 10, color: PdfColors.grey700)),
+                  ],
+                ),
+              ),
+          ]),
+          pw.SizedBox(height: 18),
+          pw.Text('Summary',
+              style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
+          pw.SizedBox(height: 6),
+          for (final l in summary) pw.Bullet(text: _ascii(l)),
+          if (alerts.isNotEmpty) ...[
+            pw.SizedBox(height: 12),
+            pw.Text('Competitor watch',
+                style:
+                    pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
+            pw.SizedBox(height: 6),
+            for (final a in alerts) pw.Bullet(text: _ascii(a)),
+          ],
+          pw.Spacer(),
+          pw.Text('Meghna Marketing',
+              style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey600)),
+        ],
+      ),
+    ));
+    return doc.save();
+  }
+}
+
+// =========================================================== Review QR card
+
+class ReviewCardScreen extends StatelessWidget {
+  const ReviewCardScreen({super.key, this.uid});
+  final String? uid;
+
+  String get _uid => uid ?? _me();
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(_uid).snapshots(),
+      builder: (context, snap) {
+        final u = snap.data?.data() ?? {};
+        final data = (u['seoData'] as Map?) ?? const {};
+        final placeId = '${data['placeId'] ?? ''}';
+        final name = '${data['name'] ?? u['seoBusiness'] ?? ''}';
+        if (!snap.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (placeId.isEmpty) {
+          return const Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text(
+                'Run a Local SEO check first. The QR code needs to know '
+                'which Google listing is yours.',
+                textAlign: TextAlign.center,
+              ),
+            ),
+          );
+        }
+        final link =
+            'https://search.google.com/local/writereview?placeid=$placeId';
+        return ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Center(
+              child: Container(
+                width: 320,
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(20),
+                  boxShadow: const [
+                    BoxShadow(blurRadius: 12, color: Colors.black26)
+                  ],
+                ),
+                child: Column(children: [
+                  Text(name,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                          color: Colors.black,
+                          fontSize: 22,
+                          fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 6),
+                  const Text('Enjoyed your visit?',
+                      style: TextStyle(color: Colors.black87, fontSize: 16)),
+                  const SizedBox(height: 4),
+                  const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.star, color: Colors.amber),
+                        Icon(Icons.star, color: Colors.amber),
+                        Icon(Icons.star, color: Colors.amber),
+                        Icon(Icons.star, color: Colors.amber),
+                        Icon(Icons.star, color: Colors.amber),
+                      ]),
+                  const SizedBox(height: 12),
+                  QrImageView(
+                      data: link,
+                      size: 200,
+                      backgroundColor: Colors.white),
+                  const SizedBox(height: 8),
+                  const Text('Scan to leave us a Google review',
+                      style: TextStyle(color: Colors.black87)),
+                  const Text('Thank you!',
+                      style: TextStyle(
+                          color: Colors.black54, fontStyle: FontStyle.italic)),
+                ]),
+              ),
+            ),
+            const SizedBox(height: 20),
+            FilledButton.icon(
+              onPressed: () async {
+                try {
+                  await Printing.sharePdf(
+                      bytes: await _cardPdf(name, link),
+                      filename: 'Review QR cards.pdf');
+                } catch (e) {
+                  if (context.mounted) _toast(context, 'Could not make PDF: $e');
+                }
+              },
+              icon: const Icon(Icons.print),
+              label: const Text('Download printable cards (4 per page)'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () => launchUrl(Uri.parse(link),
+                  mode: LaunchMode.externalApplication),
+              icon: const Icon(Icons.open_in_new),
+              label: const Text('Test the review link'),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Tip: put a card on every table, by the till and in takeaway '
+              'bags. Ask happy customers to scan it before they leave.',
+              textAlign: TextAlign.center,
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+Future<Uint8List> _cardPdf(String name, String link) async {
+  final doc = pw.Document();
+  final clean = name.replaceAll(RegExp(r'[^\x20-\x7E]'), '');
+  pw.Widget card() => pw.Container(
+        margin: const pw.EdgeInsets.all(8),
+        padding: const pw.EdgeInsets.all(14),
+        decoration: pw.BoxDecoration(
+          border: pw.Border.all(color: PdfColors.grey500, width: 0.8),
+          borderRadius: pw.BorderRadius.circular(12),
+        ),
+        child: pw.Column(
+          mainAxisAlignment: pw.MainAxisAlignment.center,
+          children: [
+            pw.Text(clean,
+                textAlign: pw.TextAlign.center,
+                style:
+                    pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
+            pw.SizedBox(height: 4),
+            pw.Text('Enjoyed your visit?', style: const pw.TextStyle(fontSize: 12)),
+            pw.SizedBox(height: 8),
+            pw.BarcodeWidget(
+                barcode: pw.Barcode.qrCode(), data: link, width: 130, height: 130),
+            pw.SizedBox(height: 8),
+            pw.Text('Scan to leave us a Google review',
+                style: const pw.TextStyle(fontSize: 11)),
+            pw.Text('Thank you!',
+                style: pw.TextStyle(fontSize: 10, fontStyle: pw.FontStyle.italic)),
+          ],
+        ),
+      );
+  doc.addPage(pw.Page(
+    pageFormat: PdfPageFormat.a4,
+    margin: const pw.EdgeInsets.all(20),
+    build: (_) => pw.Column(children: [
+      pw.Expanded(
+          child: pw.Row(children: [
+        pw.Expanded(child: card()),
+        pw.Expanded(child: card()),
+      ])),
+      pw.Expanded(
+          child: pw.Row(children: [
+        pw.Expanded(child: card()),
+        pw.Expanded(child: card()),
+      ])),
+    ]),
+  ));
+  return doc.save();
+}
+
+// ==================================================================== Leads
+
+class LeadsScreen extends StatelessWidget {
+  const LeadsScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final q = FirebaseFirestore.instance
+        .collection('leads')
+        .orderBy('at', descending: true)
+        .limit(200);
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.link),
+            title: const Text('Your free Health Check link'),
+            subtitle: const Text(
+                'Share it with restaurants and shops. They get a free score, '
+                'then leave their details to book a call. They appear below.'),
+            trailing: IconButton(
+              tooltip: 'Open',
+              icon: const Icon(Icons.open_in_new),
+              onPressed: () => launchUrl(Uri.parse(healthCheckLink),
+                  mode: LaunchMode.externalApplication),
+            ),
+          ),
+        ),
+        SelectableText(healthCheckLink, textAlign: TextAlign.center),
+        const SizedBox(height: 12),
+        StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: q.snapshots(),
+          builder: (context, snap) {
+            if (snap.hasError) {
+              return Text('Could not load: ${snap.error}');
+            }
+            final docs = snap.data?.docs ?? const [];
+            if (docs.isEmpty) {
+              return const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: Text('No leads yet.')),
+              );
+            }
+            return Column(children: [
+              for (final d in docs) _LeadCard(id: d.id, m: d.data()),
+            ]);
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _LeadCard extends StatelessWidget {
+  const _LeadCard({required this.id, required this.m});
+  final String id;
+  final Map<String, dynamic> m;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = '${m['status'] ?? 'new'}';
+    final phone = '${m['phone'] ?? ''}';
+    final email = '${m['email'] ?? ''}';
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Expanded(
+                child: Text('${m['business'] ?? ''}',
+                    style: Theme.of(context).textTheme.titleMedium),
+              ),
+              if (m['score'] != null) Chip(label: Text('${m['score']}/100')),
+            ]),
+            Text('${m['area'] ?? ''} · ${_when(m['at'])}'),
+            Text('${m['name'] ?? ''}  $phone  $email'),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              DropdownButton<String>(
+                value: const ['new', 'contacted', 'won', 'lost'].contains(status)
+                    ? status
+                    : 'new',
+                items: const [
+                  DropdownMenuItem(value: 'new', child: Text('New')),
+                  DropdownMenuItem(value: 'contacted', child: Text('Contacted')),
+                  DropdownMenuItem(value: 'won', child: Text('Won')),
+                  DropdownMenuItem(value: 'lost', child: Text('Lost')),
+                ],
+                onChanged: (v) => FirebaseFirestore.instance
+                    .collection('leads')
+                    .doc(id)
+                    .update({'status': v}),
+              ),
+              if (phone.isNotEmpty)
+                OutlinedButton.icon(
+                  onPressed: () => launchUrl(Uri.parse('tel:$phone')),
+                  icon: const Icon(Icons.call, size: 18),
+                  label: const Text('Call'),
+                ),
+              if (phone.isNotEmpty)
+                OutlinedButton.icon(
+                  onPressed: () {
+                    var n = phone.replaceAll(RegExp(r'[^0-9]'), '');
+                    if (n.startsWith('0')) n = '44${n.substring(1)}';
+                    launchUrl(Uri.parse('https://wa.me/$n'),
+                        mode: LaunchMode.externalApplication);
+                  },
+                  icon: const Icon(Icons.chat, size: 18),
+                  label: const Text('WhatsApp'),
+                ),
+              if (email.isNotEmpty)
+                OutlinedButton.icon(
+                  onPressed: () => launchUrl(Uri.parse('mailto:$email')),
+                  icon: const Icon(Icons.email_outlined, size: 18),
+                  label: const Text('Email'),
+                ),
+            ]),
+          ],
+        ),
+      ),
+    );
+  }
+}
