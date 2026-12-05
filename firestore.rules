@@ -53,7 +53,7 @@ service cloud.firestore {
                'theme', 'themeColor', 'themeDark',
                'seoBusiness', 'seoArea', 'seoKeywords', 'seoStatus',
                'seoRequested', 'seoReport', 'seoReportAt', 'assignedTo',
-               'seoLastRun', 'seoData', 'seoAlerts', 'plan', 'paused', 'managed', 'businessType'])
+               'seoLastRun', 'seoData', 'seoAlerts', 'plan', 'paused', 'managed', 'businessType', 'postEvery'])
         && okString(d, 'name', 100)
         && okString(d, 'email', 200)
         && okString(d, 'phone', 30)
@@ -63,6 +63,7 @@ service cloud.firestore {
         && okString(d, 'seoArea', 120)
         && okString(d, 'seoKeywords', 200)
         && okString(d, 'businessType', 60)
+        && (!('postEvery' in d) || d.postEvery in [2, 3])
         && okString(d, 'seoStatus', 20)
         && okString(d, 'seoReport', 20000)
         && (!('services' in d) || (d.services is list && d.services.size() <= 30))
@@ -173,7 +174,8 @@ service cloud.firestore {
       match /posts/{id} {
         function validPost(d) {
           return d.keys().hasOnly(['topic', 'caption', 'date', 'status', 'clientNote',
-                   'createdBy', 'createdAt', 'updatedAt', 'approvedAt'])
+                   'createdBy', 'createdAt', 'updatedAt', 'approvedAt', 'photoUrl'])
+            && okString(d, 'photoUrl', 1500)
             && d.topic is string && d.topic.size() <= 300
             && okString(d, 'caption', 2200)
             && okString(d, 'clientNote', 500)
@@ -186,10 +188,19 @@ service cloud.firestore {
         // The client can approve or ask for changes.
         allow update: if isOwner(uid) && validPost(request.resource.data)
           && request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['status', 'clientNote', 'updatedAt', 'approvedAt'])
+               .hasOnly(['status', 'clientNote', 'updatedAt', 'approvedAt', 'photoUrl'])
           && request.resource.data.status in ['approved', 'changes'];
         allow update: if canWork(uid) && validPost(request.resource.data);
         allow delete: if canWork(uid) || (isOwner(uid) && resource.data.createdBy == myEmail());
+      }
+
+      // Directory listings status (team sets it, client can see it).
+      match /listings/{id} {
+        allow read: if isOwner(uid) || canWork(uid);
+        allow write: if canWork(uid)
+          && request.resource.data.keys().hasOnly(['status', 'by', 'at'])
+          && request.resource.data.status in ['listed', 'fix', 'missing', 'unknown']
+          && request.resource.data.by == myEmail();
       }
 
       // Weekly Local SEO history, written only by the server.

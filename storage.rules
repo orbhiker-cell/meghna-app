@@ -1,0 +1,23 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Post photos: users/{uid}'s own folder. The client, the owner and the
+    // team can add photos; images only, up to 10 MB.
+    match /posts/{uid}/{file} {
+      allow read: if request.auth != null
+        && (request.auth.uid == uid
+            || request.auth.token.email == 'orbhiker@gmail.com'
+            || firestore.exists(/databases/(default)/documents/team/$(request.auth.token.email.lower())));
+      allow write: if request.auth != null
+        && request.auth.token.email_verified == true
+        && (request.auth.uid == uid
+            || request.auth.token.email == 'orbhiker@gmail.com'
+            || firestore.exists(/databases/(default)/documents/team/$(request.auth.token.email.lower())))
+        && request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

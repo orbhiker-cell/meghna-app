@@ -23,6 +23,7 @@ dependencies:
   url_launcher: ^6.3.0
   firebase_app_check: ^0.3.1
   crypto: ^3.0.3
+  firebase_storage: ^12.3.0
   pdf: ^3.11.1
   printing: ^5.13.2
   qr_flutter: ^4.1.0
