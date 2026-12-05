@@ -13,7 +13,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../services/language.dart';
 import '../services/team.dart';
-import 'services_screen.dart' show isAdmin;
+import 'services_screen.dart' show isAdmin, serviceCatalog;
 import 'local_seo_screen.dart' show SeoHeatmap;
 
 const _api = 'https://europe-west2-meghna-marketing.cloudfunctions.net';
@@ -1805,4 +1805,219 @@ class CurrentReportCard extends StatelessWidget {
       },
     );
   }
+}
+
+
+// ======================================================= Service reports
+
+/// A separate live report for each service the client chose.
+class ServiceReports extends StatelessWidget {
+  const ServiceReports({super.key, this.uid});
+  final String? uid;
+
+  @override
+  Widget build(BuildContext context) {
+    final id = uid ?? _me();
+    if (id.isEmpty) return const SizedBox.shrink();
+    final t = Theme.of(context).textTheme;
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(id).snapshots(),
+      builder: (context, uSnap) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: _user(id).collection('seoHistory').orderBy('at').limitToLast(12).snapshots(),
+        builder: (context, hSnap) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: _user(id).collection('posts').limit(300).snapshots(),
+          builder: (context, pSnap) {
+            final u = uSnap.data?.data() ?? {};
+            final chosen = ((u['services'] as List?) ?? const []).map((e) => '$e').toList();
+            final hist = (hSnap.data?.docs ?? const []).map((d) => d.data()).toList();
+            final posts = (pSnap.data?.docs ?? const []).map((d) => d.data()).toList();
+            final data = (u['seoData'] as Map?)?.cast<String, dynamic>();
+            final cur = hist.isNotEmpty ? hist.last : null;
+            final prev = hist.length > 1 ? hist[hist.length - 2] : null;
+            String chg(String k) {
+              final a = prev?[k], b = cur?[k];
+              if (a is! num || b is! num) return '';
+              final d = b - a;
+              if (d == 0) return 'no change';
+              final s = d is double ? d.toStringAsFixed(1) : '$d';
+              return d > 0 ? '+$s' : s;
+            }
+
+            final now = DateTime.now();
+            final month = '${now.year}-${now.month.toString().padLeft(2, '0')}';
+            final mPosts = posts.where((p) => '${p['date']}'.startsWith(month)).toList();
+            final approved = mPosts.where((p) => ['approved', 'posted'].contains(p['status'])).length;
+            final posted = mPosts.where((p) => p['status'] == 'posted').length;
+            final upcoming = posts
+                .where((p) => '${p['date']}'.compareTo(now.toIso8601String().substring(0, 10)) >= 0)
+                .map((p) => '${p['date']}')
+                .toList()
+              ..sort();
+            final videos = mPosts.where((p) {
+              final x = '${p['topic']}'.toLowerCase();
+              return x.contains('reel') || x.contains('video') || x.contains('short');
+            }).length;
+            final connected = ((u['connections'] as Map?) ?? const {});
+            final at = u['seoReportAt'];
+            final checked = at is Timestamp ? 'Checked ${_when(at)}' : 'Waiting for the first check';
+
+            Widget open(String label, IconData icon, Widget page) => OutlinedButton.icon(
+                  onPressed: () => openPage(context, label, page),
+                  icon: Icon(icon, size: 18),
+                  label: Text(label),
+                );
+
+            List<Widget> body(String sid) {
+              switch (sid) {
+                case 'google_profile':
+                  return [
+                    _Metrics([
+                      ('Profile score', '${data?['profileScore'] ?? '-'}/100', chg('profileScore')),
+                      ('Rating', '${data?['rating'] ?? '-'}', chg('rating')),
+                      ('Reviews', '${data?['reviews'] ?? '-'}', chg('reviews')),
+                    ]),
+                    _Note(checked),
+                    _Note('Views, calls and directions appear here once Google is connected.'),
+                    open('Monthly report', Icons.summarize_outlined, MonthlyReportScreen(uid: uid)),
+                  ];
+                case 'review_replies':
+                  return [
+                    _Metrics([
+                      ('Rating', '${data?['rating'] ?? '-'}', chg('rating')),
+                      ('Total reviews', '${data?['reviews'] ?? '-'}', chg('reviews')),
+                    ]),
+                    _Note(connected['google'] == true
+                        ? 'Replies are written and posted by your team.'
+                        : 'Connect Google so every reply can be posted for you.'),
+                  ];
+                case 'more_reviews':
+                  return [
+                    _Metrics([
+                      ('Reviews now', '${data?['reviews'] ?? '-'}', ''),
+                      ('New since last check', chg('reviews').isEmpty ? '-' : chg('reviews'), ''),
+                    ]),
+                    open('Review QR card', Icons.qr_code_2, ReviewCardScreen(uid: uid)),
+                  ];
+                case 'maps_ranking':
+                  return [
+                    _Metrics([
+                      ('Map visibility', '${data?['mapScore'] ?? '-'}/100', chg('mapScore')),
+                      ('Top-3 spots', '${data?['top3'] ?? '-'} of ${data?['total'] ?? '-'}', chg('top3')),
+                    ]),
+                    if (((u['seoAlerts'] as List?) ?? const []).isNotEmpty)
+                      SeoAlertsCard(alerts: (u['seoAlerts'] as List)),
+                    if (data != null) SeoHeatmap(data: data),
+                    _Note(checked),
+                  ];
+                case 'social_posting':
+                  return [
+                    _Metrics([
+                      ('Planned this month', '${mPosts.length}', ''),
+                      ('Approved', '$approved', ''),
+                      ('Posted', '$posted', ''),
+                    ]),
+                    _Note(upcoming.isEmpty ? 'No upcoming posts yet.' : 'Next post: ${upcoming.first}'),
+                    open('Content calendar', Icons.calendar_month_outlined, ContentCalendarScreen(uid: uid)),
+                  ];
+                case 'reels_video':
+                  return [
+                    _Metrics([('Videos this month', '$videos', '')]),
+                    open('Content calendar', Icons.calendar_month_outlined, ContentCalendarScreen(uid: uid)),
+                  ];
+                case 'website_seo':
+                  return [
+                    _Note(connected['google'] == true
+                        ? 'Website search clicks and top searches will show here from Search Console.'
+                        : 'Connect Google to see website clicks and top searches.'),
+                  ];
+                default:
+                  return [
+                    const _Note('Your team is working on this. Results show here as soon as there is data to report.'),
+                  ];
+              }
+            }
+
+            if (chosen.isEmpty) {
+              return const CurrentReportCard();
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(children: [
+                  Expanded(child: Text('Your service reports', style: t.titleMedium)),
+                  const Icon(Icons.circle, size: 10, color: Colors.green),
+                  const SizedBox(width: 4),
+                  Text('Live', style: t.bodySmall),
+                ]),
+                const SizedBox(height: 8),
+                for (final sid in chosen)
+                  Builder(builder: (context) {
+                    final item = serviceCatalog.where((s) => s.id == sid).toList();
+                    if (item.isEmpty) return const SizedBox.shrink();
+                    return Card(
+                      clipBehavior: Clip.antiAlias,
+                      child: ExpansionTile(
+                        initiallyExpanded: chosen.indexOf(sid) < 2,
+                        leading: Icon(item.first.icon),
+                        title: Text(item.first.name),
+                        subtitle: const Text('Tap to see the report'),
+                        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (final w in body(sid)) ...[w, const SizedBox(height: 8)],
+                        ],
+                      ),
+                    );
+                  }),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _Metrics extends StatelessWidget {
+  const _Metrics(this.items);
+  final List<(String, String, String)> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final t = Theme.of(context).textTheme;
+    return Wrap(spacing: 10, runSpacing: 10, children: [
+      for (final m in items)
+        Container(
+          width: 140,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: scheme.primaryContainer,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(m.$2, style: t.titleLarge?.copyWith(color: scheme.onPrimaryContainer)),
+            Text(m.$1, style: t.bodySmall?.copyWith(color: scheme.onPrimaryContainer)),
+            if (m.$3.isNotEmpty)
+              Text(m.$3,
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: m.$3.startsWith('+')
+                          ? Colors.green
+                          : m.$3.startsWith('-')
+                              ? Colors.red
+                              : scheme.onPrimaryContainer)),
+          ]),
+        ),
+    ]);
+  }
+}
+
+class _Note extends StatelessWidget {
+  const _Note(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) =>
+      Text(text, style: Theme.of(context).textTheme.bodySmall);
 }
