@@ -15,6 +15,7 @@ import 'screens/connected_screens.dart';
 import 'screens/services_screen.dart';
 import 'screens/connect_screen.dart';
 import 'screens/app_lock_screens.dart';
+import 'screens/local_seo_screen.dart';
 import 'theme.dart';
 import 'services/app_config.dart';
 import 'services/session_guard.dart';
@@ -162,6 +163,8 @@ final List<AppSection> sections = [
       (_) => const ThemePickerScreen()),
   AppSection('Connect Accounts', Icons.link,
       (_) => const ConnectAccountsScreen()),
+  AppSection('Local SEO', Icons.travel_explore,
+      (_) => const LocalSeoScreen()),
   AppSection('App Lock', Icons.lock_outline,
       (_) => const AppLockSettingsScreen()),
   AppSection('Customers', Icons.groups_outlined,
@@ -173,6 +176,7 @@ final List<AppSection> sections = [
 /// the Customers list) is for the owner only.
 const clientSections = {
   'My Services',
+  'Local SEO',
   'Connect Accounts',
   'Theme',
   'My Profile',
