@@ -495,3 +495,94 @@ functions.http('aiHelp', async (req, res) => {
     return res.status(500).json({ error: 'Help is busy right now. Please message the team.' });
   }
 });
+
+// ---------------------------------------------------------------------------
+// One-click "Connect Google": the client signs in to Google and allows access.
+// The OAuth client ID and secret live only in Secret Manager (never on devices
+// or in code). The client's refresh token is stored in secure/{uid}, which the
+// database rules close to everyone (only this server can read it).
+const CONNECT_URL = 'https://europe-west2-meghna-marketing.cloudfunctions.net/googleConnect';
+const APP_URL = 'https://orbhiker-cell.github.io/meghna-app/';
+const GOOGLE_SCOPES = [
+  'https://www.googleapis.com/auth/business.manage',
+  'https://www.googleapis.com/auth/webmasters.readonly',
+  'openid', 'email',
+];
+
+const secretCache = {};
+async function secret(name) {
+  if (secretCache[name]) return secretCache[name];
+  await token();
+  const r = await fetch(`https://secretmanager.googleapis.com/v1/projects/${cachedProject}/secrets/${name}/versions/latest:access`,
+    { headers: { Authorization: `Bearer ${await token()}` } });
+  if (!r.ok) throw new Error(`secret ${name} not set up (${r.status})`);
+  const j = await r.json();
+  secretCache[name] = Buffer.from(j.payload.data, 'base64').toString('utf8').trim();
+  return secretCache[name];
+}
+
+// POST (signed in) -> { url } to open Google's consent screen.
+functions.http('googleConnectStart', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  let c;
+  try { c = await caller(req); } catch (_) { return res.status(401).json({ error: 'Please sign in again.' }); }
+  if (!c.verified) return res.status(403).json({ error: 'Please confirm your email first.' });
+  let clientId;
+  try { clientId = await secret('google-oauth-client-id'); } catch (e) {
+    return res.status(503).json({ error: 'Google connect is not switched on yet. Please use the steps below for now.' });
+  }
+  const state = require('crypto').randomBytes(24).toString('hex');
+  await db.collection('oauthStates').doc(state).set({ uid: c.uid, at: admin.firestore.FieldValue.serverTimestamp() });
+  const p = new URLSearchParams({
+    client_id: clientId, redirect_uri: CONNECT_URL, response_type: 'code',
+    scope: GOOGLE_SCOPES.join(' '), access_type: 'offline', prompt: 'consent',
+    include_granted_scopes: 'true', state,
+  });
+  return res.json({ url: `https://accounts.google.com/o/oauth2/v2/auth?${p}` });
+});
+
+// Google sends the person back here after they allow (or deny) access.
+functions.http('googleConnect', async (req, res) => {
+  const back = (status) => res.redirect(302, `${APP_URL}?google=${status}`);
+  const { code, state, error } = req.query || {};
+  if (error) return back('cancelled');
+  if (!code || !state || !/^[a-f0-9]{48}$/.test(String(state))) return back('failed');
+  try {
+    const sref = db.collection('oauthStates').doc(String(state));
+    const s = await sref.get();
+    if (!s.exists) return back('expired');
+    const uid = s.get('uid');
+    const at = s.get('at');
+    await sref.delete();
+    if (at && Date.now() - at.toMillis() > 15 * 60 * 1000) return back('expired');
+    const body = new URLSearchParams({
+      code: String(code), client_id: await secret('google-oauth-client-id'),
+      client_secret: await secret('google-oauth-client-secret'),
+      redirect_uri: CONNECT_URL, grant_type: 'authorization_code',
+    });
+    const r = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body,
+    });
+    const t = await r.json();
+    if (!r.ok || !t.refresh_token) throw new Error(`token exchange ${r.status} ${t.error || 'no refresh token'}`);
+    let gEmail = '';
+    try {
+      const info = JSON.parse(Buffer.from(String(t.id_token).split('.')[1], 'base64url').toString());
+      gEmail = String(info.email || '');
+    } catch (_) {}
+    await db.collection('secure').doc(uid).set({
+      googleRefreshToken: t.refresh_token, googleScopes: String(t.scope || ''), googleEmail: gEmail,
+      googleConnectedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+    await db.collection('users').doc(uid).set({
+      connections: { google: true },
+      connectionsUpdated: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+    await logActivity(db.collection('users').doc(uid), `Google connected in one click${gEmail ? ` (${gEmail})` : ''}.`);
+    return back('connected');
+  } catch (e) {
+    console.error('googleConnect failed', e.message);
+    return back('failed');
+  }
+});
