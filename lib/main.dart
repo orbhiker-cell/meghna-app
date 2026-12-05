@@ -201,6 +201,7 @@ final List<AppSection> sections = [
       (_) => const MonthlyReportScreen()),
   AppSection('Review QR Card', Icons.qr_code_2,
       (_) => const ReviewCardScreen()),
+  AppSection('Listings', Icons.list_alt, (_) => const ListingsScreen()),
   AppSection('Connect Accounts', Icons.link,
       (_) => const ConnectAccountsScreen()),
   // Everyone.
@@ -237,6 +238,7 @@ const clientSections = {
   'Messages',
   'Monthly Report',
   'Review QR Card',
+  'Listings',
   'Connect Accounts',
 };
 
