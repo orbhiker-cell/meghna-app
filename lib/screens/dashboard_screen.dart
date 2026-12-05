@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../data/demo_data.dart';
 import '../services/app_config.dart';
+import '../services/language.dart';
 import 'connected_screens.dart';
 
 /// Home screen: quick stats plus a tile for every module.
@@ -16,7 +17,7 @@ class DashboardScreen extends StatelessWidget {
 
   static const _tiles = [
     (1, Icons.task_alt, 'Approvals', 'Approve review replies and posts'),
-    (2, Icons.bolt_outlined, 'Automations', 'All your GitHub automations'),
+    (2, Icons.bolt_outlined, 'Automations', 'Marketing jobs that run by themselves'),
     (3, Icons.folder_outlined, 'Reports', 'Rank, review and delivery reports'),
     (4, Icons.health_and_safety_outlined, 'Health Check',
         'Free score out of 100 for any restaurant'),
@@ -47,26 +48,17 @@ class DashboardScreen extends StatelessWidget {
             style: text.headlineSmall),
         const SizedBox(height: 4),
         const SizedBox(height: 8),
-        if (AppConfig.instance.isConnected)
+        // Backend link (GitHub) stays hidden: only a gentle prompt
+        // when live data is not switched on yet.
+        if (!AppConfig.instance.isConnected)
           Card(
             child: ListTile(
-              leading: const Icon(Icons.link, color: Colors.green),
-              title: Text('Connected to '
-                  '${AppConfig.instance.owner}/${AppConfig.instance.repo}'),
-              subtitle: const Text('Live: dashboard, Maps Tracker, Google '
-                  'Profile, Reviews, Social, Delivery and Weekly Report. '
-                  'WhatsApp Orders is still a demo.'),
-            ),
-          )
-        else
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.link_off),
-              title: const Text('Connect your marketing setup'),
-              subtitle: const Text('Add your GitHub key to go live.'),
+              leading: const Icon(Icons.cloud_off_outlined),
+              title: const Text('Live data is not switched on yet'),
+              subtitle: const Text('Showing sample numbers for now.'),
               trailing: FilledButton(
                 onPressed: () => onOpen(settingsIndex),
-                child: const Text('Connect'),
+                child: const Text('Switch on'),
               ),
             ),
           ),
@@ -90,31 +82,15 @@ class DashboardScreen extends StatelessWidget {
             physics: const NeverScrollableScrollPhysics(),
             mainAxisSpacing: 12,
             crossAxisSpacing: 12,
-            childAspectRatio: 1.15,
+            childAspectRatio: 0.95,
             children: [
-              for (final t in _tiles)
-                Card(
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: () => onOpen(t.$1),
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Icon(t.$2,
-                              color: Theme.of(context).colorScheme.primary),
-                          const Spacer(),
-                          Text(t.$3, style: text.titleSmall),
-                          const SizedBox(height: 4),
-                          Text(t.$4,
-                              style: text.bodySmall,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis),
-                        ],
-                      ),
-                    ),
-                  ),
+              for (var k = 0; k < _tiles.length; k++)
+                _ModuleTile(
+                  icon: _tiles[k].$2,
+                  title: tr(_tiles[k].$3),
+                  subtitle: _tiles[k].$4,
+                  color: _tileColors[k % _tileColors.length],
+                  onTap: () => onOpen(_tiles[k].$1),
                 ),
             ],
           );
@@ -151,6 +127,124 @@ class _Stat extends StatelessWidget {
                 ?.copyWith(color: scheme.onPrimaryContainer)),
         Text(label, style: TextStyle(color: scheme.onPrimaryContainer)),
       ]),
+    );
+  }
+}
+
+/// One colour per module so the grid is easy to scan.
+const _tileColors = <Color>[
+  Color(0xFF2E7D32), // approvals - green
+  Color(0xFFEF6C00), // automations - orange
+  Color(0xFF5E35B1), // reports - purple
+  Color(0xFFD81B60), // health - pink
+  Color(0xFF1E88E5), // google profile - blue
+  Color(0xFFF9A825), // reviews - gold
+  Color(0xFF00897B), // maps - teal
+  Color(0xFFC2185B), // social - magenta
+  Color(0xFF6D4C41), // delivery - brown
+  Color(0xFF43A047), // whatsapp - green
+  Color(0xFF3949AB), // weekly report - indigo
+  Color(0xFF7A2E0E), // sales coach - brand
+];
+
+/// Module card with a coloured picture area and a big icon.
+class _ModuleTile extends StatelessWidget {
+  const _ModuleTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.color,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      elevation: 2,
+      child: InkWell(
+        onTap: onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              flex: 3,
+              child: Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [color, Color.lerp(color, Colors.black, 0.35)!],
+                  ),
+                ),
+                child: Stack(
+                  children: [
+                    // Large faded icon as a background picture.
+                    Positioned(
+                      right: -18,
+                      bottom: -18,
+                      child: Icon(icon,
+                          size: 110, color: Colors.white.withOpacity(0.15)),
+                    ),
+                    Positioned(
+                      left: -20,
+                      top: -20,
+                      child: Container(
+                        width: 70,
+                        height: 70,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.white.withOpacity(0.10),
+                        ),
+                      ),
+                    ),
+                    Center(
+                      child: Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.white.withOpacity(0.22),
+                          border: Border.all(
+                              color: Colors.white.withOpacity(0.5), width: 1.5),
+                        ),
+                        child: Icon(icon, size: 34, color: Colors.white),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Expanded(
+              flex: 2,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title,
+                        style: text.titleSmall
+                            ?.copyWith(fontWeight: FontWeight.w600),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis),
+                    const SizedBox(height: 2),
+                    Text(subtitle,
+                        style: text.bodySmall,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
