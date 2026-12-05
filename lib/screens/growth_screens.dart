@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
@@ -2217,6 +2218,30 @@ const _directories = <(String, String, String, bool)>[
   ('justeat', 'Just Eat', 'just-eat.co.uk', true),
 ];
 
+/// Free business sign-up page for each directory.
+const _registerUrls = {
+  'google': 'https://business.google.com/create',
+  'apple': 'https://businessconnect.apple.com/',
+  'bing': 'https://www.bingplaces.com/',
+  'facebook': 'https://www.facebook.com/pages/create',
+  'instagram': 'https://business.instagram.com/getting-started',
+  'yelp': 'https://biz.yelp.co.uk/',
+  'tripadvisor': 'https://www.tripadvisor.co.uk/Owners',
+  'yell': 'https://www.yell.com/free-listing/',
+  'thomson': 'https://www.thomsonlocal.com/',
+  'foursquare': 'https://business.foursquare.com/',
+  'trustpilot': 'https://business.trustpilot.com/signup',
+  'nextdoor': 'https://business.nextdoor.com/',
+  'cylex': 'https://www.cylex-uk.co.uk/',
+  'hotfrog': 'https://www.hotfrog.co.uk/',
+  'freeindex': 'https://www.freeindex.co.uk/',
+  'scoot': 'https://www.scoot.co.uk/',
+  '192': 'https://www.192.com/',
+  'ubereats': 'https://merchants.ubereats.com/gb/en/',
+  'deliveroo': 'https://restaurants.deliveroo.com/en-gb/',
+  'justeat': 'https://restaurants.just-eat.co.uk/',
+};
+
 const _listingStatus = {
   'listed': ('Listed', Colors.green, Icons.check_circle),
   'fix': ('Needs update', Colors.orange, Icons.error_outline),
@@ -2264,6 +2289,32 @@ class ListingsScreen extends StatelessWidget {
                   'Your name, address and phone should be the same on every site. '
                   'Matching listings help you rank higher on Google Maps and in AI answers.'),
               const SizedBox(height: 12),
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Use exactly these details everywhere',
+                          style: t.titleSmall),
+                      const SizedBox(height: 6),
+                      SelectableText(
+                          '$name\n${(u['seoData'] as Map?)?['address'] ?? area}\n${u['phone'] ?? ''}'),
+                      const SizedBox(height: 6),
+                      TextButton.icon(
+                        onPressed: () {
+                          Clipboard.setData(ClipboardData(
+                              text: '$name\n${(u['seoData'] as Map?)?['address'] ?? area}\n${u['phone'] ?? ''}'));
+                          _toast(context, 'Copied. Paste it on each sign-up page.');
+                        },
+                        icon: const Icon(Icons.copy, size: 18),
+                        label: const Text('Copy details'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
               LinearProgressIndicator(
                   value: dirs.isEmpty ? 0 : listed / dirs.length, minHeight: 8),
               const SizedBox(height: 6),
@@ -2279,7 +2330,14 @@ class ListingsScreen extends StatelessWidget {
                         ((st[d.$1]?['at'] is Timestamp)
                             ? ' · ${_when(st[d.$1]!['at'])}'
                             : '')),
-                    trailing: Wrap(spacing: 4, children: [
+                    trailing: Wrap(spacing: 0, children: [
+                      if (status(d.$1) != 'listed' && _registerUrls[d.$1] != null)
+                        IconButton(
+                          tooltip: 'Register',
+                          icon: const Icon(Icons.add_business_outlined),
+                          onPressed: () => launchUrl(Uri.parse(_registerUrls[d.$1]!),
+                              mode: LaunchMode.externalApplication),
+                        ),
                       IconButton(
                         tooltip: 'Check',
                         icon: const Icon(Icons.search),
