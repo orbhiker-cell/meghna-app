@@ -156,6 +156,7 @@ async function runCheck(business, area, keywordsText) {
   if (todo.length) todo.forEach((t, i) => md.push(`${i + 1}. ${t}`));
   else md.push('Great work: keep posting weekly and replying to every review.');
   const data = {
+    placeId: tid, name, address: p.formattedAddress || '',
     profileScore: score, mapScore, top3, top10, total,
     rating: p.rating || null, reviews: p.userRatingCount || 0,
     keywords: kw,
@@ -165,22 +166,57 @@ async function runCheck(business, area, keywordsText) {
   return { md: md.join('\n'), data };
 }
 
-// Runs the check for one client and saves the report, the heatmap data and a
-// history point (users/{uid}/seoHistory/{yyyy-mm-dd}).
-async function checkAndSave(ref, u) {
+// Compares this week's competitors with last week's and writes plain alerts.
+function competitorAlerts(prev, data) {
+  if (!prev || !Array.isArray(prev.competitors)) return [];
+  const alerts = [];
+  const me = data.competitors.find((c) => c.you);
+  const mySpots = me ? me.spots : 0;
+  const before = Object.fromEntries(prev.competitors.map((c) => [c.name, c]));
+  const prevMe = prev.competitors.find((c) => c.you);
+  const prevMySpots = prevMe ? prevMe.spots : 0;
+  for (const c of data.competitors) {
+    if (c.you) continue;
+    const b = before[c.name];
+    if (c.spots > mySpots && (!b || b.spots <= prevMySpots)) {
+      alerts.push(`${c.name} moved above you on the map (top 3 in ${c.spots} spots vs your ${mySpots}).`);
+    }
+    if (b && (c.reviews || 0) - (b.reviews || 0) >= 5) {
+      alerts.push(`${c.name} got ${(c.reviews || 0) - (b.reviews || 0)} new reviews since the last check.`);
+    }
+  }
+  if (typeof prev.mapScore === 'number') {
+    const d = data.mapScore - prev.mapScore;
+    if (d <= -10) alerts.push(`Your map visibility dropped by ${-d} points. Time for fresh posts and reviews.`);
+    if (d >= 10) alerts.push(`Good news: your map visibility went up by ${d} points.`);
+  }
+  return alerts.slice(0, 8);
+}
+
+async function logActivity(ref, text, by = 'system') {
+  try {
+    await ref.collection('activity').add({ text: String(text).slice(0, 300), by, byName: by === 'system' ? 'Automatic' : by, at: admin.firestore.FieldValue.serverTimestamp() });
+  } catch (_) {}
+}
+
+// Runs the check for one client and saves the report, the heatmap data,
+// competitor alerts and a history point (users/{uid}/seoHistory/{yyyy-mm-dd}).
+async function checkAndSave(ref, u, by = 'system') {
   const business = String(u.seoBusiness || '').slice(0, 100);
   const area = String(u.seoArea || '').slice(0, 120);
   await ref.set({ seoStatus: 'running', seoLastRun: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
   try {
     const { md, data } = await runCheck(business, area, String(u.seoKeywords || '').slice(0, 200));
     const now = admin.firestore.FieldValue.serverTimestamp();
-    await ref.set({ seoReport: md.slice(0, 19000), seoReportAt: now, seoStatus: 'ready', seoData: data }, { merge: true });
+    const alerts = competitorAlerts(u.seoData, data);
+    await ref.set({ seoReport: md.slice(0, 19000), seoReportAt: now, seoStatus: 'ready', seoData: data, seoAlerts: alerts }, { merge: true });
     const day = new Date().toISOString().slice(0, 10);
     await ref.collection('seoHistory').doc(day).set({
       at: now, profileScore: data.profileScore, mapScore: data.mapScore,
       top3: data.top3, top10: data.top10, total: data.total,
-      rating: data.rating, reviews: data.reviews,
+      rating: data.rating, reviews: data.reviews, alerts,
     });
+    await logActivity(ref, `Local SEO check done: map ${data.mapScore}/100, profile ${data.profileScore}/100.`, by);
   } catch (e) {
     await ref.set({ seoStatus: 'failed' }, { merge: true });
     throw e;
@@ -238,7 +274,7 @@ functions.http('localSeo', async (req, res) => {
   }
 
   try {
-    await checkAndSave(ref, u);
+    await checkAndSave(ref, u, email);
     return res.json({ ok: true });
   } catch (e) {
     console.error('localSeo failed', target, e.message);
@@ -259,4 +295,129 @@ functions.http('weeklyLocalSeo', async (req, res) => {
   }
   console.log(`weekly local SEO: ${ok} ok, ${failed} failed`);
   res.json({ ok, failed });
+});
+
+
+// ---------------------------------------------------------------------------
+// Shared helpers for the new endpoints.
+function cors(req, res, methods = 'POST, OPTIONS', anyOrigin = false) {
+  const origin = req.get('Origin') || '';
+  if (anyOrigin || ALLOWED_ORIGINS.includes(origin)) {
+    res.set('Access-Control-Allow-Origin', anyOrigin ? '*' : origin);
+    res.set('Vary', 'Origin');
+  }
+  res.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+  res.set('Access-Control-Allow-Methods', methods);
+  return req.method === 'OPTIONS';
+}
+
+async function caller(req) {
+  const idToken = (req.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+  const c = await admin.auth().verifyIdToken(idToken);
+  return { uid: c.uid, email: (c.email || '').toLowerCase(), verified: !!c.email_verified };
+}
+
+// Simple daily limit stored in Firestore (per IP or per user).
+async function underLimit(key, max) {
+  const day = new Date().toISOString().slice(0, 10);
+  const ref = db.collection('limits').doc(`${day}_${key}`.replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 150));
+  return db.runTransaction(async (t) => {
+    const s = await t.get(ref);
+    const n = s.exists ? s.get('n') : 0;
+    if (n >= max) return false;
+    t.set(ref, { n: n + 1, day }, { merge: true });
+    return true;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Free Health Check for new leads (public page, no login).
+// POST { business, area }             -> profile score and tips
+// POST { lead: { business, area, name, phone, email, score } } -> saves a lead
+functions.http('healthCheck', async (req, res) => {
+  if (cors(req, res, 'POST, OPTIONS', true)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const ip = (req.get('x-forwarded-for') || req.ip || 'x').split(',')[0].trim();
+  const b = req.body || {};
+  try {
+    if (b.lead) {
+      const l = b.lead;
+      const clean = (v, n) => String(v || '').trim().slice(0, n);
+      const lead = {
+        business: clean(l.business, 100), area: clean(l.area, 120), name: clean(l.name, 100),
+        phone: clean(l.phone, 30), email: clean(l.email, 200), score: Number(l.score) || null,
+        status: 'new', at: admin.firestore.FieldValue.serverTimestamp(),
+      };
+      if (!lead.phone && !lead.email) return res.status(400).json({ error: 'Add a phone number or email.' });
+      if (!(await underLimit(`lead_${ip}`, 5))) return res.status(429).json({ error: 'Too many requests today.' });
+      await db.collection('leads').add(lead);
+      return res.json({ ok: true });
+    }
+    const business = String(b.business || '').trim().slice(0, 100);
+    const area = String(b.area || '').trim().slice(0, 120);
+    if (business.length < 2 || area.length < 2) return res.status(400).json({ error: 'Enter the business name and area.' });
+    if (!(await underLimit(`hc_${ip}`, 8))) return res.status(429).json({ error: 'You have used today\'s free checks. Please try tomorrow.' });
+    const found = await search({ textQuery: `${business} ${area}`, regionCode: 'GB' }, 'places.id');
+    if (!found.length) return res.status(404).json({ error: `Could not find "${business}" near "${area}" on Google Maps.` });
+    const p = await details(found[0].id,
+      'id,displayName,formattedAddress,rating,userRatingCount,websiteUri,nationalPhoneNumber,regularOpeningHours,photos,editorialSummary');
+    const { score, checks } = profileScore(p);
+    return res.json({
+      name: (p.displayName && p.displayName.text) || business,
+      address: p.formattedAddress || '', rating: p.rating || null, reviews: p.userRatingCount || 0,
+      score, checks: checks.map(([n, ok, pts, tip]) => ({ name: n, ok, points: ok ? pts : 0, max: pts, tip: ok ? '' : tip })),
+    });
+  } catch (e) {
+    console.error('healthCheck failed', e.message);
+    return res.status(500).json({ error: 'The check failed. Please try again in a few minutes.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// AI caption writer for the content calendar (Gemini on Google Cloud, no key).
+// POST { uid, topic, tone }  Authorization: Bearer <Firebase ID token>
+const AI_MODEL = process.env.AI_MODEL || 'gemini-2.5-flash';
+functions.http('aiCaption', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  let c;
+  try { c = await caller(req); } catch (_) { return res.status(401).json({ error: 'Please sign in again.' }); }
+  if (!c.verified) return res.status(403).json({ error: 'Please confirm your email first.' });
+  const b = req.body || {};
+  const target = (typeof b.uid === 'string' && b.uid) || c.uid;
+  if (!/^[A-Za-z0-9]{10,40}$/.test(target)) return res.status(400).json({ error: 'Bad request.' });
+  const snap = await db.collection('users').doc(target).get();
+  if (!snap.exists) return res.status(404).json({ error: 'Client not found.' });
+  const u = snap.data();
+  const role = await roleOf(c.email);
+  const allowed = target === c.uid || role === 'owner' || role === 'manager' || (role === 'staff' && (u.assignedTo || '') === c.email);
+  if (!allowed) return res.status(403).json({ error: 'Not allowed.' });
+  if (!(await underLimit(`ai_${c.uid}`, 40))) return res.status(429).json({ error: 'Daily caption limit reached. Try tomorrow.' });
+  const topic = String(b.topic || '').trim().slice(0, 300);
+  const tone = String(b.tone || 'friendly').slice(0, 30);
+  if (topic.length < 3) return res.status(400).json({ error: 'Describe the post first.' });
+  const biz = String(u.seoBusiness || u.name || 'our restaurant').slice(0, 100);
+  const area = String(u.seoArea || '').slice(0, 120);
+  const prompt = `Write one social media caption for ${biz}${area ? ` in ${area}` : ''}.\n` +
+    `Post is about: ${topic}\nTone: ${tone}.\n` +
+    'Rules: 40-80 words, warm and human, no em dashes, at most 2 emojis, end with a short call to action ' +
+    '(book, order or visit), then a new line with 3 relevant hashtags including one for the area. ' +
+    'Do not invent prices, offers or awards that are not in the description. Reply with the caption only.';
+  try {
+    await token();
+    const url = `https://aiplatform.googleapis.com/v1/projects/${cachedProject}/locations/global/publishers/google/models/${AI_MODEL}:generateContent`;
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.8, maxOutputTokens: 400 } }),
+    });
+    if (!r.ok) throw new Error(`AI ${r.status}: ${(await r.text()).slice(0, 300)}`);
+    const j = await r.json();
+    const text = (((j.candidates || [])[0] || {}).content || {}).parts?.map((p) => p.text || '').join('').trim();
+    if (!text) throw new Error('empty AI reply');
+    return res.json({ caption: text.replace(/\u2014/g, ',') });
+  } catch (e) {
+    console.error('aiCaption failed', e.message);
+    return res.status(500).json({ error: 'Could not write a caption right now. Please try again.' });
+  }
 });
