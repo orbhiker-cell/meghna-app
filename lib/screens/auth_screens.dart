@@ -570,6 +570,8 @@ class _GettingStartedCard extends StatelessWidget {
         'Pick your country, enter your mobile number and tap Send code. Type the 6-digit code from the text message.'),
     ('Choose your services',
         'Open "My Services" and tick what you need: Google profile, reviews, social posts, delivery apps and more. Tap Save.'),
+    ('Connect your accounts',
+        'Open "Connect Accounts". Log in to Google, Facebook and your other accounts yourself and add us as a manager. You never share a password.'),
     ('Pick your look',
         'Open "Theme" to choose one of 5 styles, or upload your own background photo.'),
   ];
@@ -584,7 +586,7 @@ class _GettingStartedCard extends StatelessWidget {
         initiallyExpanded: false,
         leading: Icon(Icons.help_outline, color: scheme.primary),
         title: const Text('New here? How to get started'),
-        subtitle: const Text('6 quick steps, about 3 minutes'),
+        subtitle: const Text('7 quick steps, about 10 minutes'),
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         children: [
           for (var i = 0; i < _steps.length; i++)
