@@ -9,8 +9,10 @@ const adminEmail = 'orbhiker@gmail.com';
 
 bool isAdmin() {
   try {
-    return FirebaseAuth.instance.currentUser?.email?.toLowerCase() ==
-        adminEmail;
+    final u = FirebaseAuth.instance.currentUser;
+    return u != null &&
+        u.emailVerified &&
+        u.email?.toLowerCase() == adminEmail;
   } catch (_) {
     return false; // Login not set up.
   }

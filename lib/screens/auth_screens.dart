@@ -251,6 +251,9 @@ class _LoginScreenState extends State<LoginScreen> {
                       ],
                       decoration: InputDecoration(
                         labelText: 'Password',
+                        helperText: _creating
+                            ? '10+ characters, with A-Z, a-z and 0-9'
+                            : null,
                         border: const OutlineInputBorder(),
                         suffixIcon: IconButton(
                           icon: Icon(
@@ -258,9 +261,21 @@ class _LoginScreenState extends State<LoginScreen> {
                           onPressed: () => setState(() => _hide = !_hide),
                         ),
                       ),
-                      validator: (v) => (v == null || v.length < 8)
-                          ? 'At least 8 characters'
-                          : null,
+                      validator: (v) {
+                        if (v == null || v.isEmpty) return 'Enter your password';
+                        if (!_creating) return null;
+                        if (v.length < 10) return 'At least 10 characters';
+                        if (!RegExp(r'[A-Z]').hasMatch(v)) {
+                          return 'Add a capital letter (A-Z)';
+                        }
+                        if (!RegExp(r'[a-z]').hasMatch(v)) {
+                          return 'Add a small letter (a-z)';
+                        }
+                        if (!RegExp(r'[0-9]').hasMatch(v)) {
+                          return 'Add a number (0-9)';
+                        }
+                        return null;
+                      },
                       onFieldSubmitted: (_) => _submit(),
                     ),
                     const SizedBox(height: 16),
