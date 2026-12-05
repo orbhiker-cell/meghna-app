@@ -73,8 +73,8 @@ function profileScore(p) {
     ['Website linked', !!p.websiteUri, 15, 'Add your website to your Google profile.'],
     ['Phone number', !!p.nationalPhoneNumber, 10, 'Add a phone number.'],
     ['Opening hours', !!p.regularOpeningHours, 15, 'Add full opening hours, and holiday hours.'],
-    ['Description', !!p.editorialSummary, 10, 'Write a business description with your main dishes and area.'],
-    ['10+ photos', photos >= 10, 15, 'Upload more photos: food, inside, outside, team (aim for 10+, add new ones weekly).'],
+    ['Description', !!p.editorialSummary, 10, 'Write a business description with your main products or services and your area.'],
+    ['10+ photos', photos >= 10, 15, 'Upload more photos: your work or products, inside, outside, team (aim for 10+, add new ones weekly).'],
     ['Rating 4.5+', rating >= 4.5, 15, 'Ask happy customers for reviews and reply to every review.'],
     ['100+ reviews', reviews >= 100, 20, 'Use a QR card on tables and receipts to get more reviews.'],
   ];
@@ -90,9 +90,9 @@ async function runCheck(business, area, keywordsText) {
   const tid = p.id || found[0].id;
   const name = (p.displayName && p.displayName.text) || business;
   const { latitude: lat, longitude: lng } = p.location;
-  const kind = ((p.primaryTypeDisplayName && p.primaryTypeDisplayName.text) || 'restaurant').toLowerCase();
+  const kind = ((p.primaryTypeDisplayName && p.primaryTypeDisplayName.text) || 'business').toLowerCase();
   let kw = (keywordsText || '').split(',').map((s) => s.trim()).filter(Boolean);
-  if (!kw.length) kw = [kind, `${kind} near me`, 'takeaway near me'];
+  if (!kw.length) kw = [kind, `${kind} near me`, `best ${kind}`];
   kw = kw.slice(0, 4);
 
   const { score, checks } = profileScore(p);
@@ -149,14 +149,14 @@ async function runCheck(business, area, keywordsText) {
   for (const c of comp) md.push(`| ${c.you ? `**${c.name} (you)**` : c.name} | ${c.spots} | ${c.rating || '–'} | ${c.reviews || 0} |`);
   const todo = checks.filter((c) => !c[1]).map((c) => c[3]);
   if (mapScore < 50) {
-    todo.push('Post on your Google profile every week (offers, dishes, events) to climb the map.');
+    todo.push('Post on your Google profile every week (offers, products, services, events) to climb the map.');
     todo.push('Make sure your name, address and phone are exactly the same on your website, Facebook, Yelp, TripAdvisor and delivery apps.');
   }
   md.push('', '## What to do next', '');
   if (todo.length) todo.forEach((t, i) => md.push(`${i + 1}. ${t}`));
   else md.push('Great work: keep posting weekly and replying to every review.');
   const data = {
-    placeId: tid, name, address: p.formattedAddress || '',
+    placeId: tid, name, address: p.formattedAddress || '', kind,
     profileScore: score, mapScore, top3, top10, total,
     rating: p.rating || null, reviews: p.userRatingCount || 0,
     keywords: kw,
@@ -396,9 +396,10 @@ functions.http('aiCaption', async (req, res) => {
   const topic = String(b.topic || '').trim().slice(0, 300);
   const tone = String(b.tone || 'friendly').slice(0, 30);
   if (topic.length < 3) return res.status(400).json({ error: 'Describe the post first.' });
-  const biz = String(u.seoBusiness || u.name || 'our restaurant').slice(0, 100);
+  const biz = String(u.seoBusiness || u.name || 'our business').slice(0, 100);
   const area = String(u.seoArea || '').slice(0, 120);
-  const prompt = `Write one social media caption for ${biz}${area ? ` in ${area}` : ''}.\n` +
+  const type = String(u.businessType || (u.seoData && u.seoData.kind) || 'local business').slice(0, 60);
+  const prompt = `Write one social media caption for ${biz}, a ${type}${area ? ` in ${area}` : ''}.\n` +
     `Post is about: ${topic}\nTone: ${tone}.\n` +
     'Rules: 40-80 words, warm and human, no em dashes, at most 2 emojis, end with a short call to action ' +
     '(book, order or visit), then a new line with 3 relevant hashtags including one for the area. ' +
