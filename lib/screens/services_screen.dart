@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import 'connect_screen.dart' show connectPlatforms;
 import 'local_seo_screen.dart' show runLocalSeoFor;
+import '../services/app_config.dart';
+import '../services/team.dart';
 
 /// The email that can see every customer's chosen services.
 const adminEmail = 'orbhiker@gmail.com';
@@ -230,14 +232,28 @@ class CustomersScreen extends StatefulWidget {
 
 class _CustomersScreenState extends State<CustomersScreen> {
   late Future<QuerySnapshot<Map<String, dynamic>>> _f = _load();
+  Map<String, String> _team = {}; // email -> name
 
-  Future<QuerySnapshot<Map<String, dynamic>>> _load() =>
-      FirebaseFirestore.instance.collection('users').get();
+  Future<QuerySnapshot<Map<String, dynamic>>> _load() async {
+    final team = TeamService.instance;
+    final users = FirebaseFirestore.instance.collection('users');
+    if (team.isOwner || team.isManager) {
+      try {
+        final t = await FirebaseFirestore.instance.collection('team').get();
+        _team = {
+          for (final d in t.docs) d.id: '${d.data()['name'] ?? d.id}'
+        };
+      } catch (_) {}
+      return users.get();
+    }
+    // Staff: only the clients assigned to them.
+    return users.where('assignedTo', isEqualTo: TeamService.myEmail).get();
+  }
 
   @override
   Widget build(BuildContext context) {
-    if (!isAdmin()) {
-      return const Center(child: Text('Only the account owner can see this.'));
+    if (!TeamService.instance.canSeeCustomers) {
+      return const Center(child: Text('Only the owner and team can see this.'));
     }
     final names = {for (final s in serviceCatalog) s.id: s.name};
     return FutureBuilder<QuerySnapshot<Map<String, dynamic>>>(
@@ -261,7 +277,12 @@ class _CustomersScreenState extends State<CustomersScreen> {
             ),
           );
         }
-        final docs = snap.data!.docs.toList()
+        final me = TeamService.myEmail;
+        final docs = snap.data!.docs
+            .where((d) =>
+                !_team.containsKey('${d.data()['email'] ?? ''}'.toLowerCase()) &&
+                '${d.data()['email'] ?? ''}'.toLowerCase() != me)
+            .toList()
           ..sort((a, b) {
             final ta = a.data()['servicesUpdated'];
             final tb = b.data()['servicesUpdated'];
@@ -277,7 +298,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
             children: [
               Row(children: [
                 Expanded(
-                  child: Text('${docs.length} customer accounts',
+                  child: Text('${docs.length} ${TeamService.instance.isStaff ? 'clients assigned to you' : 'customer accounts'}',
                       style: t.titleMedium),
                 ),
                 IconButton(
@@ -354,6 +375,11 @@ class _CustomersScreenState extends State<CustomersScreen> {
                           }),
                           if ((m['seoBusiness'] as String?)?.isNotEmpty == true)
                             _SeoRow(uid: d.id, data: m),
+                          _AssignRow(
+                              uid: d.id,
+                              current: '${m['assignedTo'] ?? ''}',
+                              team: _team),
+                          _NotesBox(uid: d.id),
                         ],
                       ),
                     ),
@@ -422,6 +448,9 @@ class _SeoRowState extends State<_SeoRow> {
                       : 'Customer asked for a check.',
               style: t.bodySmall),
           const SizedBox(height: 6),
+          if (!AppConfig.instance.isConnected)
+            Text('The owner runs this check.', style: t.bodySmall)
+          else
           FilledButton.tonalIcon(
             onPressed: _busy != null ? null : _run,
             icon: const Icon(Icons.travel_explore),
@@ -432,6 +461,176 @@ class _SeoRowState extends State<_SeoRow> {
             const SizedBox(height: 4),
             Text(_done!, style: t.bodySmall),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+
+/// Who works on this client. The owner can change it; others just see it.
+class _AssignRow extends StatelessWidget {
+  const _AssignRow(
+      {required this.uid, required this.current, required this.team});
+  final String uid;
+  final String current;
+  final Map<String, String> team;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final owner = TeamService.instance.isOwner;
+    final label = current.isEmpty ? 'Not assigned' : (team[current] ?? current);
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Row(children: [
+        const Icon(Icons.assignment_ind_outlined, size: 18),
+        const SizedBox(width: 8),
+        if (!owner)
+          Text('Assigned to: $label', style: t.bodyMedium)
+        else
+          Expanded(
+            child: DropdownButtonFormField<String>(
+              value: team.containsKey(current) ? current : '',
+              isDense: true,
+              decoration: const InputDecoration(
+                  labelText: 'Assigned to', border: OutlineInputBorder()),
+              items: [
+                const DropdownMenuItem(value: '', child: Text('Not assigned')),
+                for (final e in team.entries)
+                  DropdownMenuItem(value: e.key, child: Text(e.value)),
+              ],
+              onChanged: (v) async {
+                final ref =
+                    FirebaseFirestore.instance.collection('users').doc(uid);
+                try {
+                  await ref.update({
+                    'assignedTo':
+                        (v == null || v.isEmpty) ? FieldValue.delete() : v
+                  });
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Assignment saved.')));
+                  }
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Could not save: $e')));
+                  }
+                }
+              },
+            ),
+          ),
+      ]),
+    );
+  }
+}
+
+/// Team-only work log for a client (the client never sees these notes).
+class _NotesBox extends StatefulWidget {
+  const _NotesBox({required this.uid});
+  final String uid;
+
+  @override
+  State<_NotesBox> createState() => _NotesBoxState();
+}
+
+class _NotesBoxState extends State<_NotesBox> {
+  final _c = TextEditingController();
+  bool _busy = false;
+
+  CollectionReference<Map<String, dynamic>> get _col => FirebaseFirestore
+      .instance
+      .collection('users')
+      .doc(widget.uid)
+      .collection('notes');
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  Future<void> _add() async {
+    final text = _c.text.trim();
+    if (text.isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      await _col.add({
+        'text': text.length > 2000 ? text.substring(0, 2000) : text,
+        'by': TeamService.myEmail,
+        'byName': TeamService.instance.isOwner
+            ? 'Owner'
+            : (TeamService.instance.name.isEmpty
+                ? TeamService.myEmail
+                : TeamService.instance.name),
+        'at': FieldValue.serverTimestamp(),
+      });
+      _c.clear();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Could not save note: $e')));
+      }
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: ExpansionTile(
+        tilePadding: EdgeInsets.zero,
+        leading: const Icon(Icons.sticky_note_2_outlined),
+        title: const Text('Team work notes'),
+        subtitle: const Text('Only your team sees these'),
+        children: [
+          StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+            stream: _col.orderBy('at', descending: true).limit(30).snapshots(),
+            builder: (context, snap) {
+              if (snap.hasError) return Text('Could not load notes: ${snap.error}');
+              final docs = snap.data?.docs ?? const [];
+              if (docs.isEmpty) {
+                return const Padding(
+                  padding: EdgeInsets.only(bottom: 8),
+                  child: Text('No notes yet.'),
+                );
+              }
+              return Column(children: [
+                for (final d in docs)
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('${d.data()['text'] ?? ''}'),
+                    subtitle: Text(
+                        '${d.data()['byName'] ?? d.data()['by'] ?? ''}'
+                        '${d.data()['at'] is Timestamp ? ' · ${(d.data()['at'] as Timestamp).toDate().toLocal().toString().substring(0, 16)}' : ''}',
+                        style: t.bodySmall),
+                  ),
+              ]);
+            },
+          ),
+          Row(children: [
+            Expanded(
+              child: TextField(
+                controller: _c,
+                minLines: 1,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                    hintText: 'What did you do for this client?',
+                    border: OutlineInputBorder(),
+                    isDense: true),
+              ),
+            ),
+            const SizedBox(width: 8),
+            IconButton.filled(
+              onPressed: _busy ? null : _add,
+              icon: const Icon(Icons.send),
+            ),
+          ]),
+          const SizedBox(height: 8),
         ],
       ),
     );
