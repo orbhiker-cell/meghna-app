@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
@@ -17,9 +18,16 @@ class ConnectPlatform {
   final String url;
   final String button;
   final List<String> steps;
+  /// Direct links to the exact access page inside each app.
+  final List<(String, String)> links;
   const ConnectPlatform(this.id, this.name, this.icon, this.why, this.url,
-      this.button, this.steps);
+      this.button, this.steps, {this.links = const []});
 }
+
+/// Our partner IDs. Leave empty until the business account exists;
+/// the app then says "we send it on WhatsApp".
+const metaPartnerId = '';
+const tiktokPartnerId = '';
 
 const connectPlatforms = <ConnectPlatform>[
   ConnectPlatform(
@@ -49,6 +57,11 @@ const connectPlatforms = <ConnectPlatform>[
       'In Settings > Partners, tap "Add partner" and enter the Business ID we send you on WhatsApp.',
       'Give access to your Page and Instagram account, then tap "I\'ve done this".',
     ],
+    links: [
+      ('Add us as partner (Meta Business)', 'https://business.facebook.com/latest/settings/partners'),
+      ('Page access (no Business account)', 'https://www.facebook.com/settings/?tab=profile_access'),
+      ('Link Instagram to your Page', 'https://accountscenter.facebook.com/accounts'),
+    ],
   ),
   ConnectPlatform(
     'tiktok',
@@ -61,6 +74,35 @@ const connectPlatforms = <ConnectPlatform>[
       'Tap "Log in to TikTok" and sign in with your business TikTok account.',
       'Go to Users > Partners and add Meghna Marketing using the ID we send you.',
       'Tap "I\'ve done this". Skip this one if you don\'t use TikTok.',
+    ],
+    links: [
+      ('Add us as partner (TikTok Business Center)', 'https://business.tiktok.com/manage/partner'),
+    ],
+  ),
+  ConnectPlatform(
+    'linkedin',
+    'LinkedIn Page',
+    Icons.work_outline,
+    'So we can post company news and job updates.',
+    'https://www.linkedin.com/company/admin/',
+    'Log in to LinkedIn',
+    [
+      'Tap "Log in to LinkedIn" and open your company Page as admin.',
+      'Go to Settings > Manage admins > Add admin.',
+      'Search for Yuvaraj Shanmugam (Meghna Marketing), choose "Content admin", then tap "I\'ve done this".',
+    ],
+  ),
+  ConnectPlatform(
+    'youtube',
+    'YouTube',
+    Icons.smart_display_outlined,
+    'So we can upload Shorts and fix titles and thumbnails.',
+    'https://studio.youtube.com/',
+    'Log in to YouTube Studio',
+    [
+      'Tap "Log in to YouTube Studio".',
+      'Go to Settings > Permissions > Invite.',
+      'Enter $adminEmail, choose "Editor", then tap "I\'ve done this".',
     ],
   ),
   ConnectPlatform(
@@ -275,6 +317,23 @@ class _ConnectAccountsScreenState extends State<ConnectAccountsScreen> {
                       ],
                     ),
                   ),
+                if (p.id == 'meta' || p.id == 'tiktok') ...[
+                  const SizedBox(height: 8),
+                  _IdChip(
+                      label: 'Our partner ID',
+                      value: p.id == 'meta' ? metaPartnerId : tiktokPartnerId),
+                ],
+                const SizedBox(height: 8),
+                _IdChip(label: 'Our email', value: adminEmail),
+                for (final l in p.links)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => _open(l.$2),
+                      icon: const Icon(Icons.open_in_new, size: 18),
+                      label: Text(l.$1),
+                    ),
+                  ),
                 const SizedBox(height: 12),
                 FilledButton.icon(
                   onPressed: () => _open(p.url),
@@ -298,6 +357,40 @@ class _ConnectAccountsScreenState extends State<ConnectAccountsScreen> {
         Text('Stuck? Call or WhatsApp 07429 993888 and we\'ll walk you through it.',
             style: t.bodySmall?.copyWith(color: scheme.primary)),
       ],
+    );
+  }
+}
+
+/// Shows a value the client must paste in the other app, with a copy button.
+class _IdChip extends StatelessWidget {
+  final String label;
+  final String value;
+  const _IdChip({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    final empty = value.isEmpty;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(children: [
+        Expanded(
+          child: Text(empty ? '$label: we send it on WhatsApp' : '$label: $value'),
+        ),
+        if (!empty)
+          IconButton(
+            tooltip: 'Copy',
+            icon: const Icon(Icons.copy, size: 18),
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: value));
+              ScaffoldMessenger.of(context)
+                  .showSnackBar(const SnackBar(content: Text('Copied')));
+            },
+          ),
+      ]),
     );
   }
 }
