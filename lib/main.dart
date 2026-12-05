@@ -122,7 +122,14 @@ class MeghnaMarketingApp extends StatelessWidget {
           // Any tap or scroll counts as "still using the app".
           onPointerDown: (_) => SessionGuard.instance.touch(),
           onPointerSignal: (_) => SessionGuard.instance.touch(),
-          child: ThemedBackground(child: child),
+          // Keep text readable but stop very large phone font settings
+          // from breaking layouts.
+          child: MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+                textScaler: MediaQuery.textScalerOf(context)
+                    .clamp(minScaleFactor: 0.9, maxScaleFactor: 1.3)),
+            child: ThemedBackground(child: child ?? const SizedBox()),
+          ),
         ),
         home: home,
       ),
@@ -259,9 +266,39 @@ class _HomeShellState extends State<HomeShell> {
     super.dispose();
   }
 
+  final _scaffold = GlobalKey<ScaffoldState>();
+
+  /// Main screens for the bottom bar on phones (the rest are under "More").
+  List<int> _quick(List<int> vis) {
+    final admin = isAdmin();
+    final team = TeamService.instance.isTeam;
+    final names = admin
+        ? const ['Dashboard', 'Customers', 'Leads', 'Meghna Grill']
+        : team
+            ? const ['Customers', 'My Tasks']
+            : const ['My Services', 'Local SEO', 'Messages', 'Monthly Report'];
+    return [
+      for (final n in names)
+        if (vis.contains(sections.indexWhere((s) => s.title == n)))
+          sections.indexWhere((s) => s.title == n)
+    ];
+  }
+
+  /// Centres content on big screens so lines don't get too long.
+  Widget _fit(Widget child) => Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1100),
+          child: child,
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.sizeOf(context).width >= 720;
+    final width = MediaQuery.sizeOf(context).width;
+    // Phone < 700, tablet / iPad 700-1099, laptop and desktop 1100+.
+    final wide = width >= 700;
+    final menuWidth = width >= 1100 ? 250.0 : 210.0;
     final vis = visibleIndexes();
     if (!vis.contains(_index)) {
       // Never show a screen this person isn't allowed to see.
@@ -269,15 +306,16 @@ class _HomeShellState extends State<HomeShell> {
       _index = vis.contains(start) ? start : vis.first;
     }
     final section = sections[_index];
-    final body = section.builder(_open);
+    final body = _fit(section.builder(_open));
 
     if (wide) {
       return Scaffold(
         body: Row(
           children: [
             SizedBox(
-              width: 240,
+              width: menuWidth,
               child: SafeArea(
+                right: false,
                 child: ListView(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
                   children: [
@@ -288,8 +326,10 @@ class _HomeShellState extends State<HomeShell> {
                     for (final i in vis)
                       ListTile(
                         leading: Icon(sections[i].icon),
-                        title: Text(tr(sections[i].title)),
+                        title: Text(tr(sections[i].title),
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
                         selected: i == _index,
+                        dense: width < 1100,
                         shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(24)),
                         selectedTileColor: Theme.of(context)
@@ -305,9 +345,10 @@ class _HomeShellState extends State<HomeShell> {
             Expanded(
               child: Scaffold(
                 appBar: AppBar(
-                    title: Text(tr(section.title)),
+                    title: Text(tr(section.title),
+                        overflow: TextOverflow.ellipsis),
                     actions: const [RegionClock()]),
-                body: body,
+                body: SafeArea(left: false, child: body),
               ),
             ),
           ],
@@ -315,9 +356,12 @@ class _HomeShellState extends State<HomeShell> {
       );
     }
 
+    final quick = _quick(vis);
+    final inQuick = quick.indexOf(_index);
     return Scaffold(
+      key: _scaffold,
       appBar: AppBar(
-          title: Text(tr(section.title)),
+          title: Text(tr(section.title), overflow: TextOverflow.ellipsis),
           actions: const [RegionClock()]),
       drawer: NavigationDrawer(
         selectedIndex: vis.indexOf(_index),
@@ -337,7 +381,32 @@ class _HomeShellState extends State<HomeShell> {
             ),
         ],
       ),
-      body: body,
+      body: SafeArea(top: false, bottom: false, child: body),
+      // Bottom bar for one-thumb use on phones.
+      bottomNavigationBar: quick.isEmpty
+          ? null
+          : NavigationBar(
+              height: 64,
+              labelBehavior:
+                  NavigationDestinationLabelBehavior.onlyShowSelected,
+              selectedIndex: inQuick >= 0 ? inQuick : quick.length,
+              onDestinationSelected: (p) {
+                if (p == quick.length) {
+                  _scaffold.currentState?.openDrawer();
+                } else {
+                  _open(quick[p]);
+                }
+              },
+              destinations: [
+                for (final i in quick)
+                  NavigationDestination(
+                    icon: Icon(sections[i].icon),
+                    label: tr(sections[i].title),
+                  ),
+                const NavigationDestination(
+                    icon: Icon(Icons.menu), label: 'More'),
+              ],
+            ),
     );
   }
 }
