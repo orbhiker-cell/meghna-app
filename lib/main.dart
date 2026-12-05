@@ -18,6 +18,7 @@ import 'screens/team_screen.dart';
 import 'screens/my_tasks_screen.dart';
 import 'screens/growth_screens.dart';
 import 'screens/restaurant_hub.dart';
+import 'screens/help_bot.dart';
 import 'services/team.dart';
 import 'theme.dart';
 import 'services/app_config.dart';
@@ -95,6 +96,17 @@ class Brand {
   static const Color deep = Color(0xFF7A2E0E);
 }
 
+/// Lets the help button open its window from anywhere.
+final appNavigatorKey = GlobalKey<NavigatorState>();
+
+Stream<User?> _authChanges() {
+  try {
+    return FirebaseAuth.instance.authStateChanges();
+  } catch (_) {
+    return const Stream.empty();
+  }
+}
+
 class MeghnaMarketingApp extends StatelessWidget {
   const MeghnaMarketingApp({super.key, this.home = const HomeShell()});
 
@@ -108,6 +120,7 @@ class MeghnaMarketingApp extends StatelessWidget {
           [ThemeController.instance, LanguageController.instance]),
       builder: (context, _) => MaterialApp(
         title: 'Meghna Marketing',
+        navigatorKey: appNavigatorKey,
         debugShowCheckedModeBanner: false,
         // Language follows the device region unless the person picks one.
         locale: LanguageController.instance.locale,
@@ -128,7 +141,23 @@ class MeghnaMarketingApp extends StatelessWidget {
             data: MediaQuery.of(context).copyWith(
                 textScaler: MediaQuery.textScalerOf(context)
                     .clamp(minScaleFactor: 0.9, maxScaleFactor: 1.3)),
-            child: ThemedBackground(child: child ?? const SizedBox()),
+            child: Stack(children: [
+              Positioned.fill(
+                  child: ThemedBackground(child: child ?? const SizedBox())),
+              // Help assistant on the sign-in screens (inside the app it is
+              // in the top bar).
+              StreamBuilder<User?>(
+                stream: _authChanges(),
+                builder: (context, snap) => snap.data == null
+                    ? Positioned(
+                        right: 16,
+                        bottom: 24,
+                        child: SafeArea(
+                            child: HelpButton(navigatorKey: appNavigatorKey)),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ]),
           ),
         ),
         home: home,
@@ -375,7 +404,13 @@ class _HomeShellState extends State<HomeShell> {
                 appBar: AppBar(
                     title: Text(tr(section.title),
                         overflow: TextOverflow.ellipsis),
-                    actions: const [RegionClock()]),
+                    actions: [
+                      IconButton(
+                          tooltip: 'Help',
+                          icon: const Icon(Icons.support_agent),
+                          onPressed: () => showHelpBot(context)),
+                      const RegionClock(),
+                    ]),
                 body: SafeArea(left: false, child: body),
               ),
             ),
@@ -390,7 +425,13 @@ class _HomeShellState extends State<HomeShell> {
       key: _scaffold,
       appBar: AppBar(
           title: Text(tr(section.title), overflow: TextOverflow.ellipsis),
-          actions: const [RegionClock()]),
+          actions: [
+                      IconButton(
+                          tooltip: 'Help',
+                          icon: const Icon(Icons.support_agent),
+                          onPressed: () => showHelpBot(context)),
+                      const RegionClock(),
+                    ]),
       drawer: NavigationDrawer(
         selectedIndex: vis.indexOf(_index),
         onDestinationSelected: (p) {
