@@ -146,11 +146,24 @@ final List<AppSection> sections = [
       (_) => const CustomersScreen()),
 ];
 
-/// Menu entries this person can see (Customers is for the owner only).
-List<int> visibleIndexes() => [
-      for (var i = 0; i < sections.length; i++)
-        if (sections[i].title != 'Customers' || isAdmin()) i
-    ];
+/// Screens a client (not the owner) is allowed to open.
+/// Everything else (Meghna Grill data, GitHub key, automations, sales notes,
+/// the Customers list) is for the owner only.
+const clientSections = {
+  'My Services',
+  'Connect Accounts',
+  'Theme',
+  'My Profile',
+};
+
+/// Menu entries this person can see.
+List<int> visibleIndexes() {
+  final admin = isAdmin();
+  return [
+    for (var i = 0; i < sections.length; i++)
+      if (admin || clientSections.contains(sections[i].title)) i
+  ];
+}
 
 /// Adapts navigation to the screen:
 /// phone = drawer, iPad / Mac / desktop = side rail.
@@ -164,7 +177,10 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
 
-  void _open(int i) => setState(() => _index = i);
+  void _open(int i) {
+    if (!visibleIndexes().contains(i)) return; // owner-only screen
+    setState(() => _index = i);
+  }
 
   void _configChanged() => setState(() {});
 
@@ -184,6 +200,12 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 720;
+    final vis = visibleIndexes();
+    if (!vis.contains(_index)) {
+      // Never show a screen this person isn't allowed to see.
+      final start = sections.indexWhere((s) => s.title == 'My Services');
+      _index = vis.contains(start) ? start : vis.first;
+    }
     final section = sections[_index];
     final body = section.builder(_open);
 
@@ -201,7 +223,7 @@ class _HomeShellState extends State<HomeShell> {
                       padding: EdgeInsets.fromLTRB(12, 16, 12, 16),
                       child: _Logo(showName: true),
                     ),
-                    for (final i in visibleIndexes())
+                    for (final i in vis)
                       ListTile(
                         leading: Icon(sections[i].icon),
                         title: Text(sections[i].title),
@@ -232,18 +254,17 @@ class _HomeShellState extends State<HomeShell> {
     return Scaffold(
       appBar: AppBar(title: Text(section.title)),
       drawer: NavigationDrawer(
-        selectedIndex: _index,
-        onDestinationSelected: (i) {
+        selectedIndex: vis.indexOf(_index),
+        onDestinationSelected: (p) {
           Navigator.pop(context);
-          _open(i);
+          _open(vis[p]);
         },
         children: [
           const Padding(
             padding: EdgeInsets.fromLTRB(28, 20, 16, 12),
             child: _Logo(showName: true),
           ),
-          // Customers is last, so hiding it keeps positions the same.
-          for (final i in visibleIndexes())
+          for (final i in vis)
             NavigationDrawerDestination(
               icon: Icon(sections[i].icon),
               label: Text(sections[i].title),
