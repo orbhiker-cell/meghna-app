@@ -1,6 +1,8 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
+import '../services/session_guard.dart';
+
 import '../services/auth_service.dart';
 import 'phone_verify_screen.dart';
 
@@ -138,7 +140,11 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _run(Future<void> Function() action) async {
     setState(() => _busy = true);
     try {
+      await SessionGuard.instance.beforeSignIn();
       await action();
+      if (FirebaseAuth.instance.currentUser != null) {
+        await SessionGuard.instance.afterSignIn();
+      }
     } catch (e) {
       if (mounted) _toast(context, friendlyAuthError(e));
     } finally {
@@ -278,7 +284,20 @@ class _LoginScreenState extends State<LoginScreen> {
                       },
                       onFieldSubmitted: (_) => _submit(),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 8),
+                    CheckboxListTile(
+                      value: SessionGuard.instance.remember,
+                      onChanged: (v) => setState(
+                          () => SessionGuard.instance.remember = v ?? true),
+                      controlAffinity: ListTileControlAffinity.leading,
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      title: const Text('Remember me for 30 days'),
+                      subtitle: const Text(
+                          'Untick on a shared computer: you\'ll be signed out '
+                          'when you close the browser or after 30 minutes idle.'),
+                    ),
+                    const SizedBox(height: 8),
                     FilledButton(
                       onPressed: _busy ? null : _submit,
                       child: Padding(
