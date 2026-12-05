@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'connect_screen.dart' show connectPlatforms;
 import 'local_seo_screen.dart' show runLocalSeoFor;
 import '../services/team.dart';
+import 'my_tasks_screen.dart' show setTaskDone;
 
 /// The email that can see every customer's chosen services.
 const adminEmail = 'orbhiker@gmail.com';
@@ -378,6 +379,10 @@ class _CustomersScreenState extends State<CustomersScreen> {
                               uid: d.id,
                               current: '${m['assignedTo'] ?? ''}',
                               team: _team),
+                          _TasksBox(
+                              uid: d.id,
+                              clientName: '${m['seoBusiness'] ?? m['name'] ?? ''}',
+                              team: _team),
                           _NotesBox(uid: d.id),
                         ],
                       ),
@@ -623,6 +628,170 @@ class _NotesBoxState extends State<_NotesBox> {
             ),
           ]),
           const SizedBox(height: 8),
+        ],
+      ),
+    );
+  }
+}
+
+
+/// Work given to team members for this company. Saved in the company's
+/// record (the owner's account), so it stays when someone leaves.
+class _TasksBox extends StatefulWidget {
+  const _TasksBox(
+      {required this.uid, required this.clientName, required this.team});
+  final String uid;
+  final String clientName;
+  final Map<String, String> team;
+
+  @override
+  State<_TasksBox> createState() => _TasksBoxState();
+}
+
+class _TasksBoxState extends State<_TasksBox> {
+  final _title = TextEditingController();
+  final _details = TextEditingController();
+  String? _who;
+  bool _busy = false;
+
+  CollectionReference<Map<String, dynamic>> get _col => FirebaseFirestore
+      .instance
+      .collection('users')
+      .doc(widget.uid)
+      .collection('tasks');
+
+  bool get _canCreate =>
+      TeamService.instance.isOwner || TeamService.instance.isManager;
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _details.dispose();
+    super.dispose();
+  }
+
+  Future<void> _add() async {
+    final title = _title.text.trim();
+    if (title.isEmpty || _who == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Write the task and choose who will do it.')));
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await _col.add({
+        'title': title.length > 200 ? title.substring(0, 200) : title,
+        'details': _details.text.trim().length > 2000
+            ? _details.text.trim().substring(0, 2000)
+            : _details.text.trim(),
+        'assignedTo': _who,
+        'clientName': widget.clientName.length > 100
+            ? widget.clientName.substring(0, 100)
+            : widget.clientName,
+        'status': 'open',
+        'createdBy': TeamService.myEmail,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      _title.clear();
+      _details.clear();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Could not save task: $e')));
+      }
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: ExpansionTile(
+        tilePadding: EdgeInsets.zero,
+        leading: const Icon(Icons.task_alt),
+        title: const Text('Tasks'),
+        subtitle: const Text('Work given to your team for this company'),
+        children: [
+          StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+            stream: _col.orderBy('createdAt', descending: true).limit(50).snapshots(),
+            builder: (context, snap) {
+              if (snap.hasError) return Text('Could not load tasks: ${snap.error}');
+              final docs = snap.data?.docs ?? const [];
+              if (docs.isEmpty) {
+                return const Padding(
+                  padding: EdgeInsets.only(bottom: 8),
+                  child: Text('No tasks yet.'),
+                );
+              }
+              return Column(children: [
+                for (final d in docs)
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: d.data()['status'] == 'done',
+                    onChanged: (v) => setTaskDone(d.reference, v ?? false),
+                    title: Text('${d.data()['title'] ?? ''}'),
+                    subtitle: Text(() {
+                      final who = '${d.data()['assignedTo'] ?? ''}';
+                      final name = widget.team[who] ??
+                          (who.isEmpty ? 'nobody' : '$who (no longer in team)');
+                      final doneBy = '${d.data()['doneBy'] ?? ''}';
+                      return 'For: $name'
+                          '${doneBy.isNotEmpty ? ' · done by ${widget.team[doneBy] ?? doneBy}' : ''}';
+                    }(), style: t.bodySmall),
+                  ),
+              ]);
+            },
+          ),
+          if (_canCreate) ...[
+            const SizedBox(height: 8),
+            TextField(
+              controller: _title,
+              decoration: const InputDecoration(
+                  labelText: 'New task, e.g. Post Christmas offer on Google',
+                  border: OutlineInputBorder(),
+                  isDense: true),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _details,
+              minLines: 1,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                  labelText: 'Details (optional)',
+                  border: OutlineInputBorder(),
+                  isDense: true),
+            ),
+            const SizedBox(height: 8),
+            Row(children: [
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  value: _who,
+                  isDense: true,
+                  decoration: const InputDecoration(
+                      labelText: 'Who does it', border: OutlineInputBorder()),
+                  items: [
+                    for (final e in widget.team.entries)
+                      DropdownMenuItem(value: e.key, child: Text(e.value)),
+                  ],
+                  onChanged: (v) => setState(() => _who = v),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                onPressed: _busy ? null : _add,
+                child: const Text('Add task'),
+              ),
+            ]),
+            if (widget.team.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text('Add people under Team first.', style: t.bodySmall),
+              ),
+            const SizedBox(height: 8),
+          ],
         ],
       ),
     );
