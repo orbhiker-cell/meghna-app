@@ -4,64 +4,39 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
-import '../services/app_config.dart';
-import '../services/github_service.dart';
+import 'package:http/http.dart' as http;
 import 'connected_screens.dart' show MarkdownView;
-import 'services_screen.dart' show isAdmin;
 
-const _workflow = 'local-seo-check.yml';
+const backendUrl =
+    'https://europe-west2-meghna-marketing.cloudfunctions.net/localSeo';
 
-/// Runs the Local SEO check for one person (owner only: needs the GitHub key
-/// with Actions write) and saves the report into that person's record.
+/// Asks the Meghna server to run the Local SEO check for [uid]. The server
+/// holds all the keys; the app only sends the person's login proof.
 Future<void> runLocalSeoFor({
   required String uid,
-  required String business,
-  required String area,
-  String keywords = '',
   void Function(String)? progress,
 }) async {
-  final gh = GitHubService();
-  final file = 'reports/local_seo/${uid.toLowerCase()}';
-  final started = DateTime.now().toUtc().subtract(const Duration(seconds: 5));
-  progress?.call('Starting the check…');
-  try {
-    await gh.runWorkflowFile(_workflow, {
-      'business': business,
-      'area': area,
-      'keywords': keywords,
-      'client_id': uid,
-    });
-  } on GitHubException catch (e) {
-    if (e.status == 403 || e.status == 404) {
-      throw Exception('Your GitHub key needs "Actions: Read and write" '
-          'permission. Update the key on github.com, then paste it in Settings.');
-    }
-    rethrow;
-  }
-  final doc = FirebaseFirestore.instance.collection('users').doc(uid);
-  await doc.set({'seoStatus': 'running'}, SetOptions(merge: true));
-  for (var i = 0; i < 40; i++) {
-    await Future.delayed(const Duration(seconds: 15));
-    progress?.call('Checking Google Maps… (${(i + 1) * 15}s)');
+  final user = FirebaseAuth.instance.currentUser;
+  if (user == null) throw Exception('Please sign in again.');
+  progress?.call('Checking Google Maps… (about 1 minute)');
+  final idToken = await user.getIdToken();
+  final res = await http
+      .post(Uri.parse(backendUrl),
+          headers: {
+            'Authorization': 'Bearer $idToken',
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode({'uid': uid}))
+      .timeout(const Duration(minutes: 5));
+  if (res.statusCode != 200) {
+    var msg = 'The check failed (${res.statusCode}). Please try again.';
     try {
-      final j = jsonDecode(await gh.readFile('$file.json'));
-      final runAt = DateTime.tryParse('${j['run_at']}');
-      if (runAt != null && runAt.isAfter(started)) {
-        final md = await gh.readFile('$file.md');
-        await doc.set({
-          'seoReport': md.length > 19000 ? md.substring(0, 19000) : md,
-          'seoReportAt': FieldValue.serverTimestamp(),
-          'seoStatus': 'ready',
-        }, SetOptions(merge: true));
-        progress?.call('Done.');
-        return;
-      }
-    } catch (_) {
-      // Not ready yet.
-    }
+      final j = jsonDecode(res.body);
+      if (j is Map && j['error'] is String) msg = j['error'] as String;
+    } catch (_) {}
+    throw Exception(msg);
   }
-  await doc.set({'seoStatus': 'requested'}, SetOptions(merge: true));
-  throw Exception('The check is taking longer than usual. Try "Refresh" in a few minutes.');
+  progress?.call('Done.');
 }
 
 /// Client screen: one tap to request (or, for the owner, run) a Local SEO check.
@@ -128,24 +103,17 @@ class _LocalSeoScreenState extends State<LocalSeoScreen> {
       'seoStatus': 'requested',
       'seoRequested': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
-    if (isAdmin() && AppConfig.instance.isConnected) {
-      try {
-        await runLocalSeoFor(
-          uid: FirebaseAuth.instance.currentUser!.uid,
-          business: b,
-          area: a,
-          keywords: _keywords.text.trim(),
-          progress: (s) {
-            if (mounted) setState(() => _busy = s);
-          },
-        );
-      } catch (e) {
-        _toast('$e'.replaceFirst('Exception: ', ''));
-      }
-      if (mounted) setState(() => _busy = null);
-    } else {
-      _toast('Request sent. We\'ll run your check and the report will appear here.');
+    try {
+      await runLocalSeoFor(
+        uid: FirebaseAuth.instance.currentUser!.uid,
+        progress: (s) {
+          if (mounted) setState(() => _busy = s);
+        },
+      );
+    } catch (e) {
+      _toast('$e'.replaceFirst('Exception: ', ''));
     }
+    if (mounted) setState(() => _busy = null);
     await _load();
   }
 
@@ -203,8 +171,8 @@ class _LocalSeoScreenState extends State<LocalSeoScreen> {
             const LinearProgressIndicator(),
           ],
           const SizedBox(height: 8),
-          if (status == 'requested' && report == null)
-            const Text('Your check is booked. The report will appear here.'),
+          if (status == 'failed')
+            const Text('The last check didn\'t finish. Please try again.'),
           if (status == 'running')
             const Text('Your check is running now (about 1–2 minutes).'),
           if (report != null) ...[

@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import 'connect_screen.dart' show connectPlatforms;
 import 'local_seo_screen.dart' show runLocalSeoFor;
-import '../services/app_config.dart';
 import '../services/team.dart';
 
 /// The email that can see every customer's chosen services.
@@ -410,13 +409,9 @@ class _SeoRowState extends State<_SeoRow> {
   String? _done;
 
   Future<void> _run() async {
-    final m = widget.data;
     try {
       await runLocalSeoFor(
         uid: widget.uid,
-        business: '${m['seoBusiness'] ?? ''}',
-        area: '${m['seoArea'] ?? ''}',
-        keywords: '${m['seoKeywords'] ?? ''}',
         progress: (s) {
           if (mounted) setState(() => _busy = s);
         },
@@ -448,9 +443,6 @@ class _SeoRowState extends State<_SeoRow> {
                       : 'Customer asked for a check.',
               style: t.bodySmall),
           const SizedBox(height: 6),
-          if (!AppConfig.instance.isConnected)
-            Text('The owner runs this check.', style: t.bodySmall)
-          else
           FilledButton.tonalIcon(
             onPressed: _busy != null ? null : _run,
             icon: const Icon(Icons.travel_explore),
