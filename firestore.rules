@@ -53,7 +53,7 @@ service cloud.firestore {
                'theme', 'themeColor', 'themeDark',
                'seoBusiness', 'seoArea', 'seoKeywords', 'seoStatus',
                'seoRequested', 'seoReport', 'seoReportAt', 'assignedTo',
-               'seoLastRun', 'seoData', 'seoAlerts', 'plan', 'paused'])
+               'seoLastRun', 'seoData', 'seoAlerts', 'plan', 'paused', 'managed'])
         && okString(d, 'name', 100)
         && okString(d, 'email', 200)
         && okString(d, 'phone', 30)
@@ -99,6 +99,18 @@ service cloud.firestore {
         && (!('paused' in request.resource.data) || request.resource.data.paused is bool);
 
       allow delete: if isOwner(uid);
+
+      // The owner can add and edit client profiles that have no login yet
+      // (marked managed), e.g. your own restaurant.
+      allow create: if isAdmin() && validUser(request.resource.data)
+        && request.resource.data.managed == true
+        && !request.resource.data.keys().hasAny(['seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'seoLastRun']);
+      allow update: if isAdmin() && resource.data.get('managed', false) == true
+        && validUser(request.resource.data)
+        && request.resource.data.managed == true
+        && !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny(['seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'seoLastRun']);
+      allow delete: if isAdmin() && resource.data.get('managed', false) == true;
 
       // Team-only work notes about this client. The client can't read them.
       match /notes/{noteId} {
