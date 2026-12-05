@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import '../services/auth_service.dart';
+import 'phone_verify_screen.dart';
 
 void _toast(BuildContext context, String msg) =>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
@@ -49,6 +50,7 @@ class _ProfileGate extends StatefulWidget {
 
 class _ProfileGateState extends State<_ProfileGate> {
   late Future<UserProfile?> _profile = AuthService.instance.loadProfile();
+  bool _skipPhone = false;
 
   @override
   Widget build(BuildContext context) {
@@ -91,6 +93,16 @@ class _ProfileGateState extends State<_ProfileGate> {
             onSaved: () => setState(() {
                       _profile = AuthService.instance.loadProfile();
                     }),
+          );
+        }
+        final current = FirebaseAuth.instance.currentUser;
+        final phoneConfirmed =
+            (current?.phoneNumber ?? '').trim().isNotEmpty;
+        if (!phoneConfirmed && !_skipPhone) {
+          return PhoneVerifyScreen(
+            initialPhone: profile.phone,
+            onVerified: () => setState(() {}),
+            onSkip: () => setState(() => _skipPhone = true),
           );
         }
         return widget.signedIn;
