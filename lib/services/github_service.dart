@@ -169,6 +169,12 @@ class GitHubService {
   Future<void> runWorkflow(int id, String branch) =>
       _post('/actions/workflows/$id/dispatches', {'ref': branch});
 
+  /// Starts a workflow by file name with form inputs (needs Actions: write).
+  Future<void> runWorkflowFile(String file, Map<String, String> inputs,
+          {String branch = 'main'}) =>
+      _post('/actions/workflows/${Uri.encodeComponent(file)}/dispatches',
+          {'ref': branch, 'inputs': inputs});
+
   Future<List<GhEntry>> listFolder(String path) async {
     final j = await _get('/contents/${_encodePath(path)}');
     if (j is! List) return [];
