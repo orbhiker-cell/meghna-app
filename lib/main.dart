@@ -1,3 +1,4 @@
+import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
@@ -15,6 +16,7 @@ import 'screens/services_screen.dart';
 import 'screens/connect_screen.dart';
 import 'theme.dart';
 import 'services/app_config.dart';
+import 'services/session_guard.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -25,10 +27,23 @@ Future<void> main() async {
   try {
     await Firebase.initializeApp(
         options: DefaultFirebaseOptions.currentPlatform);
+    // App Check: proves requests come from this real app, not bots or copies.
+    // (The site key is public by design.)
+    try {
+      await FirebaseAppCheck.instance.activate(
+        webProvider: ReCaptchaEnterpriseProvider(
+            '6LcOKUAuAAAAAGWonq2Zr9qVBKNfa-pxmHb06W9X'),
+      );
+    } catch (_) {
+      // Keep the app working if the check can't start; Firebase shows this
+      // in the App Check metrics.
+    }
     // Use the theme saved in the person's account when they sign in.
     FirebaseAuth.instance.authStateChanges().listen((u) {
       if (u != null) ThemeController.instance.loadFromAccount();
     });
+    // Sign out logins older than 30 days (or idle ones not remembered).
+    await SessionGuard.instance.start();
   } catch (e) {
     setupProblem = '$e';
   }
@@ -36,9 +51,8 @@ Future<void> main() async {
   runApp(MeghnaMarketingApp(
     home: setupProblem == null
         ? const AuthGate(signedIn: HomeShell())
-        // Login (Firebase) not set up yet: open the app without login
-        // so every screen can still be used and tested.
-        : const HomeShell(),
+        // Never open the app without a login: show the problem instead.
+        : _SetupNeeded(message: setupProblem),
   ));
 }
 
@@ -82,7 +96,12 @@ class MeghnaMarketingApp extends StatelessWidget {
         title: 'Meghna Marketing',
         debugShowCheckedModeBanner: false,
         theme: ThemeController.instance.theme,
-        builder: (context, child) => ThemedBackground(child: child),
+        builder: (context, child) => Listener(
+          // Any tap or scroll counts as "still using the app".
+          onPointerDown: (_) => SessionGuard.instance.touch(),
+          onPointerSignal: (_) => SessionGuard.instance.touch(),
+          child: ThemedBackground(child: child),
+        ),
         home: home,
       ),
     );
