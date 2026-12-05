@@ -910,134 +910,352 @@ class _PostEditorState extends State<_PostEditor> {
 
 // =========================================================== Monthly report
 
-class MonthlyReportScreen extends StatelessWidget {
+class MonthlyReportScreen extends StatefulWidget {
   const MonthlyReportScreen({super.key, this.uid});
   final String? uid;
 
-  String get _uid => uid ?? _me();
+  @override
+  State<MonthlyReportScreen> createState() => _MonthlyReportScreenState();
+}
 
-  Future<_Report> _load() async {
-    final u = (await _user(_uid).get()).data() ?? {};
-    final since = DateTime.now().subtract(const Duration(days: 31));
-    final hist = await _user(_uid)
-        .collection('seoHistory')
-        .orderBy('at', descending: true)
-        .limit(8)
-        .get();
-    final points = hist.docs.map((d) => d.data()).toList().reversed.toList();
-    final recent = points.where((p) {
-      final at = p['at'];
-      return at is Timestamp && at.toDate().isAfter(since);
-    }).toList();
-    final first = recent.isNotEmpty
-        ? recent.first
-        : (points.isNotEmpty ? points.first : null);
-    final last = points.isNotEmpty ? points.last : null;
-    final posts = await _user(_uid)
-        .collection('posts')
-        .where('date',
-            isGreaterThanOrEqualTo: since.toIso8601String().substring(0, 10))
-        .get();
-    final done = posts.docs
+const _monthNames = [
+  'January', 'February', 'March', 'April', 'May', 'June', 'July',
+  'August', 'September', 'October', 'November', 'December'
+];
+
+String _monthLabel(String key) {
+  final p = key.split('-');
+  if (p.length < 2) return key;
+  final m = int.tryParse(p[1]) ?? 1;
+  return '${_monthNames[(m - 1).clamp(0, 11)]} ${p[0]}';
+}
+
+String _monthShortLabel(String key) {
+  final p = key.split('-');
+  if (p.length < 2) return key;
+  final m = int.tryParse(p[1]) ?? 1;
+  return '${_monthNames[(m - 1).clamp(0, 11)].substring(0, 3)} ${p[0].substring(2)}';
+}
+
+class _MonthlyReportScreenState extends State<MonthlyReportScreen> {
+  String? _month; // yyyy-MM chosen; null = latest
+
+  String get _uid => widget.uid ?? _me();
+
+  /// Builds the report for one month from the weekly history.
+  _Report _build(Map<String, dynamic> u, List<QueryDocumentSnapshot<Map<String, dynamic>>> hist,
+      List<QueryDocumentSnapshot<Map<String, dynamic>>> posts, String month, List<String> months,
+      Map<String, Map<String, dynamic>> lastOf) {
+    final i = months.indexOf(month);
+    final prev = i > 0 ? months[i - 1] : null;
+    final inMonth = hist.where((d) => d.id.startsWith(month)).toList();
+    final last = lastOf[month];
+    final first = prev != null
+        ? lastOf[prev]
+        : (inMonth.isNotEmpty ? inMonth.first.data() : null);
+    final mPosts = posts.where((d) => '${d.data()['date']}'.startsWith(month)).toList();
+    final done = mPosts
         .where((d) => ['approved', 'posted'].contains(d.data()['status']))
         .length;
+    final isLatest = i == months.length - 1;
     return _Report(
       business: '${u['seoBusiness'] ?? u['name'] ?? 'Your business'}',
       area: '${u['seoArea'] ?? ''}',
       plan: planNames['${u['plan'] ?? 'none'}'] ?? 'No plan',
+      monthKey: month,
       first: first,
       last: last,
-      postsPlanned: posts.docs.length,
+      postsPlanned: mPosts.length,
       postsDone: done,
-      alerts: ((u['seoAlerts'] as List?) ?? const []).map((e) => '$e').toList(),
+      alerts: isLatest
+          ? ((u['seoAlerts'] as List?) ?? const []).map((e) => '$e').toList()
+          : [
+              for (final d in inMonth)
+                ...((d.data()['alerts'] as List?) ?? const []).map((e) => '$e')
+            ].toSet().toList(),
       competitors: ((u['seoData'] as Map?)?['competitors'] as List?) ?? const [],
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<_Report>(
-      future: _load(),
-      builder: (context, snap) {
-        if (snap.hasError) {
-          return Center(child: Text('Could not load: ${snap.error}'));
-        }
-        if (!snap.hasData) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        final r = snap.data!;
-        final t = Theme.of(context).textTheme;
-        return ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Text(r.business, style: t.headlineSmall),
-            Text('${r.area} · ${r.month}', style: t.bodyMedium),
-            const SizedBox(height: 12),
-            FilledButton.icon(
-              onPressed: () async {
-                try {
-                  final bytes = await r.pdf();
-                  await Printing.sharePdf(
-                      bytes: bytes,
-                      filename:
-                          'Monthly report ${r.business} ${r.monthShort}.pdf'
+    final t = Theme.of(context).textTheme;
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(_uid).snapshots(),
+      builder: (context, uSnap) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: _user(_uid).collection('seoHistory').orderBy('at').limitToLast(200).snapshots(),
+        builder: (context, hSnap) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: _user(_uid).collection('posts').limit(500).snapshots(),
+          builder: (context, pSnap) {
+            final err = uSnap.error ?? hSnap.error ?? pSnap.error;
+            if (err != null) return Center(child: Text('Could not load: $err'));
+            if (!uSnap.hasData || !hSnap.hasData || !pSnap.hasData) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            final u = uSnap.data!.data() ?? {};
+            final hist = hSnap.data!.docs.where((d) => d.id.length >= 7).toList()
+              ..sort((a, b) => a.id.compareTo(b.id));
+            final posts = pSnap.data!.docs;
+            final lastOf = <String, Map<String, dynamic>>{};
+            for (final d in hist) {
+              lastOf[d.id.substring(0, 7)] = d.data();
+            }
+            final now = DateTime.now();
+            final thisMonth =
+                '${now.year}-${now.month.toString().padLeft(2, '0')}';
+            final months = {...lastOf.keys, thisMonth}.toList()..sort();
+            final month = (_month != null && months.contains(_month)) ? _month! : months.last;
+            final r = _build(u, hist, posts, month, months, lastOf);
+
+            return ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Text(r.business, style: t.headlineSmall),
+                Text('${r.area} · ${r.month}', style: t.bodyMedium),
+                const SizedBox(height: 4),
+                Row(children: [
+                  const Icon(Icons.circle, size: 10, color: Colors.green),
+                  const SizedBox(width: 6),
+                  Text('Live: updates automatically after every weekly check',
+                      style: t.bodySmall),
+                ]),
+                const SizedBox(height: 12),
+                // Month picker.
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(children: [
+                    for (final m in months.reversed)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(_monthShortLabel(m)),
+                          selected: m == month,
+                          onSelected: (_) => setState(() => _month = m),
+                        ),
+                      ),
+                  ]),
+                ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: () async {
+                    try {
+                      final bytes = await r.pdf();
+                      await Printing.sharePdf(
+                          bytes: bytes,
+                          filename: 'Monthly report ${r.business} ${r.monthShort}.pdf'
                               .replaceAll(RegExp(r'[^A-Za-z0-9 ._-]'), ''));
-                } catch (e) {
-                  if (context.mounted) _toast(context, 'Could not make PDF: $e');
-                }
-              },
-              icon: const Icon(Icons.picture_as_pdf),
-              label: const Text('Download PDF'),
-            ),
-            const SizedBox(height: 16),
-            Wrap(spacing: 12, runSpacing: 12, children: [
-              for (final s in r.stats)
-                Container(
-                  width: 160,
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.primaryContainer,
-                    borderRadius: BorderRadius.circular(16),
+                    } catch (e) {
+                      if (context.mounted) _toast(context, 'Could not make PDF: $e');
+                    }
+                  },
+                  icon: const Icon(Icons.picture_as_pdf),
+                  label: Text('Download ${_monthShortLabel(month)} PDF'),
+                ),
+                const SizedBox(height: 16),
+                Text('${r.month} compared with the month before',
+                    style: t.titleMedium),
+                const SizedBox(height: 8),
+                Wrap(spacing: 12, runSpacing: 12, children: [
+                  for (final s in r.stats) _ReportTile(stat: s),
+                ]),
+                const SizedBox(height: 16),
+                if (r.alerts.isNotEmpty) SeoAlertsCard(alerts: r.alerts),
+                if (r.last == null)
+                  const Card(
+                    child: ListTile(
+                      leading: Icon(Icons.info_outline),
+                      title: Text('No ranking data for this month yet'),
+                      subtitle: Text(
+                          'Rankings are checked automatically every Monday.'),
+                    ),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(s.$2, style: t.headlineSmall),
-                      Text(s.$1),
-                      if (s.$3.isNotEmpty)
-                        Text(s.$3,
-                            style: TextStyle(
-                                color: s.$3.startsWith('+')
-                                    ? Colors.green
-                                    : s.$3.startsWith('-')
-                                        ? Colors.red
-                                        : null)),
-                    ],
+                const SizedBox(height: 8),
+                Text('Summary', style: t.titleMedium),
+                const SizedBox(height: 6),
+                for (final line in r.summary)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text('• $line'),
+                  ),
+                const Divider(height: 32),
+                Text('Month by month', style: t.titleMedium),
+                const SizedBox(height: 8),
+                _MonthChart(months: months, lastOf: lastOf, selected: month,
+                    onTap: (m) => setState(() => _month = m)),
+                const SizedBox(height: 12),
+                _MonthTable(months: months, lastOf: lastOf),
+                const SizedBox(height: 16),
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.visibility_outlined),
+                    title: const Text('Profile views, calls and direction requests'),
+                    subtitle: const Text(
+                        'Coming soon: these come straight from Google once your '
+                        'Business Profile is connected and Google approves access.'),
                   ),
                 ),
-            ]),
-            const SizedBox(height: 16),
-            if (r.alerts.isNotEmpty) SeoAlertsCard(alerts: r.alerts),
-            if (r.last == null)
-              const Card(
-                child: ListTile(
-                  leading: Icon(Icons.info_outline),
-                  title: Text('No ranking data yet'),
-                  subtitle: Text(
-                      'Set up Local SEO first. Rankings are checked every Monday.'),
-                ),
-              ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _ReportTile extends StatelessWidget {
+  const _ReportTile({required this.stat});
+  final (String, String, String) stat;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final s = stat;
+    return Container(
+      width: 160,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.primaryContainer,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(s.$2, style: t.headlineSmall),
+          Text(s.$1),
+          if (s.$3.isNotEmpty)
+            Text(s.$3,
+                style: TextStyle(
+                    color: s.$3.startsWith('+')
+                        ? Colors.green
+                        : s.$3.startsWith('-')
+                            ? Colors.red
+                            : null)),
+        ],
+      ),
+    );
+  }
+}
+
+/// Bar chart of map visibility for each month.
+class _MonthChart extends StatelessWidget {
+  const _MonthChart(
+      {required this.months, required this.lastOf, required this.selected, required this.onTap});
+  final List<String> months;
+  final Map<String, Map<String, dynamic>> lastOf;
+  final String selected;
+  final void Function(String) onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final shown = months.length > 12 ? months.sublist(months.length - 12) : months;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Map visibility (out of 100)',
+                style: Theme.of(context).textTheme.labelLarge),
             const SizedBox(height: 8),
-            Text('Summary', style: t.titleMedium),
-            const SizedBox(height: 6),
-            for (final line in r.summary)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Text('• $line'),
+            SizedBox(
+              height: 140,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  for (final m in shown)
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => onTap(m),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            Text('${lastOf[m]?['mapScore'] ?? '-'}',
+                                style: Theme.of(context).textTheme.labelSmall),
+                            const SizedBox(height: 2),
+                            Container(
+                              margin: const EdgeInsets.symmetric(horizontal: 4),
+                              height: (((lastOf[m]?['mapScore'] as num?) ?? 0)
+                                          .toDouble()
+                                          .clamp(0, 100) /
+                                      100 *
+                                      100) +
+                                  4,
+                              decoration: BoxDecoration(
+                                color: m == selected
+                                    ? scheme.primary
+                                    : scheme.primary.withOpacity(0.35),
+                                borderRadius: const BorderRadius.vertical(
+                                    top: Radius.circular(6)),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(_monthShortLabel(m).split(' ').first,
+                                style: Theme.of(context).textTheme.labelSmall),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
               ),
+            ),
           ],
-        );
-      },
+        ),
+      ),
+    );
+  }
+}
+
+/// Table of every month with the change from the month before.
+class _MonthTable extends StatelessWidget {
+  const _MonthTable({required this.months, required this.lastOf});
+  final List<String> months;
+  final Map<String, Map<String, dynamic>> lastOf;
+
+  String _cell(Map<String, dynamic>? m, Map<String, dynamic>? prev, String k) {
+    final v = m?[k];
+    if (v is! num) return '-';
+    final p = prev?[k];
+    final txt = v is double ? v.toStringAsFixed(1) : '$v';
+    if (p is! num) return txt;
+    final d = v - p;
+    if (d == 0) return txt;
+    final ds = d is double ? d.toStringAsFixed(1) : '$d';
+    return '$txt (${d > 0 ? '+' : ''}$ds)';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = <DataRow>[];
+    for (var i = months.length - 1; i >= 0; i--) {
+      final m = lastOf[months[i]];
+      final prev = i > 0 ? lastOf[months[i - 1]] : null;
+      rows.add(DataRow(cells: [
+        DataCell(Text(_monthShortLabel(months[i]))),
+        DataCell(Text(_cell(m, prev, 'mapScore'))),
+        DataCell(Text(_cell(m, prev, 'profileScore'))),
+        DataCell(Text(_cell(m, prev, 'rating'))),
+        DataCell(Text(_cell(m, prev, 'reviews'))),
+        DataCell(Text(_cell(m, prev, 'top3'))),
+      ]));
+    }
+    return Card(
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: DataTable(
+          columnSpacing: 20,
+          columns: const [
+            DataColumn(label: Text('Month')),
+            DataColumn(label: Text('Map')),
+            DataColumn(label: Text('Profile')),
+            DataColumn(label: Text('Rating')),
+            DataColumn(label: Text('Reviews')),
+            DataColumn(label: Text('Top-3 spots')),
+          ],
+          rows: rows,
+        ),
+      ),
     );
   }
 }
@@ -1047,6 +1265,7 @@ class _Report {
     required this.business,
     required this.area,
     required this.plan,
+    required this.monthKey,
     required this.first,
     required this.last,
     required this.postsPlanned,
@@ -1055,20 +1274,14 @@ class _Report {
     required this.competitors,
   });
 
-  final String business, area, plan;
+  final String business, area, plan, monthKey;
   final Map<String, dynamic>? first, last;
   final int postsPlanned, postsDone;
   final List<String> alerts;
   final List<dynamic> competitors;
 
-  static const _months = [
-    'January', 'February', 'March', 'April', 'May', 'June', 'July',
-    'August', 'September', 'October', 'November', 'December'
-  ];
-  String get month =>
-      '${_months[DateTime.now().month - 1]} ${DateTime.now().year}';
-  String get monthShort =>
-      '${DateTime.now().year}-${DateTime.now().month.toString().padLeft(2, '0')}';
+  String get month => _monthLabel(monthKey);
+  String get monthShort => monthKey;
 
   num? _v(Map<String, dynamic>? m, String k) =>
       m == null ? null : (m[k] is num ? m[k] as num : null);
