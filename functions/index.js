@@ -376,7 +376,7 @@ functions.http('healthCheck', async (req, res) => {
 // ---------------------------------------------------------------------------
 // AI caption writer for the content calendar (Gemini on Google Cloud, no key).
 // POST { uid, topic, tone }  Authorization: Bearer <Firebase ID token>
-const AI_MODEL = process.env.AI_MODEL || 'gemini-2.5-flash';
+const AI_MODEL = process.env.AI_MODEL || 'gemini-3-flash-preview';
 functions.http('aiCaption', async (req, res) => {
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
@@ -409,7 +409,7 @@ functions.http('aiCaption', async (req, res) => {
     const r = await fetch(url, {
       method: 'POST',
       headers: { Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.8, maxOutputTokens: 400 } }),
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature: 0.8, maxOutputTokens: 2048 } }),
     });
     if (!r.ok) throw new Error(`AI ${r.status}: ${(await r.text()).slice(0, 300)}`);
     const j = await r.json();
