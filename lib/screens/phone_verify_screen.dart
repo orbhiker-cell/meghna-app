@@ -94,11 +94,11 @@ class _PhoneVerifyScreenState extends State<PhoneVerifyScreen> {
         case 'billing-not-enabled':
         case 'operation-not-allowed':
           return 'Text-message codes aren\'t switched on yet for Meghna '
-              'Marketing. Please try again later.';
+              'Marketing. Please try again later. (${e.code})';
         case 'quota-exceeded':
           return 'Text-message limit reached for today. Please try tomorrow.';
       }
-      return e.message ?? e.code;
+      return '${e.message ?? 'Something went wrong.'} (${e.code})';
     }
     return '$e';
   }
