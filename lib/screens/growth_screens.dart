@@ -2218,6 +2218,43 @@ const _directories = <(String, String, String, bool)>[
   ('justeat', 'Just Eat', 'just-eat.co.uk', true),
 ];
 
+/// Business details as a code for the Chrome autofill helper.
+String _autofillCode(Map<String, dynamic> u) {
+  final data = (u['seoData'] as Map?) ?? const {};
+  final address = '${data['address'] ?? u['seoArea'] ?? ''}';
+  final pc = RegExp(r'[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}', caseSensitive: false)
+          .firstMatch(address)
+          ?.group(0) ??
+      '';
+  final parts = address
+      .split(',')
+      .map((e) => e.trim())
+      .where((e) => e.isNotEmpty && e.toUpperCase() != 'UK' && e != 'United Kingdom')
+      .toList();
+  final street = parts.isNotEmpty ? parts.first : '';
+  var town = parts.length > 1 ? parts[1].replaceAll(pc, '').trim() : '';
+  if (town.isEmpty && parts.length > 2) town = parts[2].replaceAll(pc, '').trim();
+  return jsonEncode({
+    'name': '${u['seoBusiness'] ?? u['name'] ?? ''}',
+    'street': street,
+    'town': town,
+    'postcode': pc.toUpperCase(),
+    'phone': '${data['phone'] ?? u['phone'] ?? ''}',
+    'website': '${data['website'] ?? ''}',
+    'email': '${u['email'] ?? ''}',
+    'category': '${u['businessType'] ?? data['kind'] ?? ''}',
+    'about': '${data['about'] ?? ''}',
+    'hours': ((data['hours'] as List?) ?? const []).map((e) => '$e').toList(),
+  });
+}
+
+/// Directories that can copy details straight from Google.
+const _importTips = {
+  'bing': 'Tip: on Bing Places choose "Import from Google Business Profile" and sign in with Google. Done in 2 minutes.',
+  'apple': 'Tip: search for the business on Apple Business Connect and claim it; most details are already there.',
+  'facebook': 'Tip: create the Page, then use the autofill helper for the About section.',
+};
+
 /// Free business sign-up page for each directory.
 const _registerUrls = {
   'google': 'https://business.google.com/create',
@@ -2301,15 +2338,34 @@ class ListingsScreen extends StatelessWidget {
                       SelectableText(
                           '$name\n${(u['seoData'] as Map?)?['address'] ?? area}\n${u['phone'] ?? ''}'),
                       const SizedBox(height: 6),
-                      TextButton.icon(
-                        onPressed: () {
-                          Clipboard.setData(ClipboardData(
-                              text: '$name\n${(u['seoData'] as Map?)?['address'] ?? area}\n${u['phone'] ?? ''}'));
-                          _toast(context, 'Copied. Paste it on each sign-up page.');
-                        },
-                        icon: const Icon(Icons.copy, size: 18),
-                        label: const Text('Copy details'),
-                      ),
+                      Wrap(spacing: 8, runSpacing: 4, children: [
+                        TextButton.icon(
+                          onPressed: () {
+                            Clipboard.setData(ClipboardData(
+                                text: '$name\n${(u['seoData'] as Map?)?['address'] ?? area}\n${u['phone'] ?? ''}'));
+                            _toast(context, 'Copied. Paste it on each sign-up page.');
+                          },
+                          icon: const Icon(Icons.copy, size: 18),
+                          label: const Text('Copy details'),
+                        ),
+                        if (_isStaffSide)
+                          TextButton.icon(
+                            onPressed: () {
+                              Clipboard.setData(ClipboardData(text: _autofillCode(u)));
+                              _toast(context, 'Code copied. Paste it into the Chrome autofill helper.');
+                            },
+                            icon: const Icon(Icons.auto_fix_high, size: 18),
+                            label: const Text('Copy for autofill helper'),
+                          ),
+                        if (_isStaffSide)
+                          TextButton.icon(
+                            onPressed: () => launchUrl(
+                                Uri.parse('https://orbhiker-cell.github.io/meghna-app/meghna-autofill.zip'),
+                                mode: LaunchMode.externalApplication),
+                            icon: const Icon(Icons.extension_outlined, size: 18),
+                            label: const Text('Get Chrome helper'),
+                          ),
+                      ]),
                     ],
                   ),
                 ),
@@ -2329,6 +2385,9 @@ class ListingsScreen extends StatelessWidget {
                     subtitle: Text(_listingStatus[status(d.$1)]!.$1 +
                         ((st[d.$1]?['at'] is Timestamp)
                             ? ' · ${_when(st[d.$1]!['at'])}'
+                            : '') +
+                        (status(d.$1) != 'listed' && _importTips[d.$1] != null
+                            ? '\n${_importTips[d.$1]}'
                             : '')),
                     trailing: Wrap(spacing: 0, children: [
                       if (status(d.$1) != 'listed' && _registerUrls[d.$1] != null)
