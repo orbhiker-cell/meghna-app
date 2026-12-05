@@ -17,6 +17,7 @@ import 'screens/connect_screen.dart';
 import 'screens/app_lock_screens.dart';
 import 'screens/local_seo_screen.dart';
 import 'screens/team_screen.dart';
+import 'screens/my_tasks_screen.dart';
 import 'services/team.dart';
 import 'theme.dart';
 import 'services/app_config.dart';
@@ -174,6 +175,7 @@ final List<AppSection> sections = [
       (_) => const LocalSeoScreen()),
   AppSection('App Lock', Icons.lock_outline,
       (_) => const AppLockSettingsScreen()),
+  AppSection('My Tasks', Icons.task_alt, (_) => const MyTasksScreen()),
   AppSection('Team', Icons.badge_outlined, (_) => const TeamScreen()),
   AppSection('Customers', Icons.groups_outlined,
       (_) => const CustomersScreen()),
@@ -193,7 +195,7 @@ const clientSections = {
 
 /// Menu entries this person can see.
 /// Extra screens for team members (managers and staff).
-const teamSections = {'Customers', 'Settings'};
+const teamSections = {'Customers', 'Settings', 'My Tasks'};
 
 List<int> visibleIndexes() {
   final admin = isAdmin();
