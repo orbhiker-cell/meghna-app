@@ -3,7 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 import 'connect_screen.dart' show connectPlatforms;
-import 'local_seo_screen.dart' show runLocalSeoFor;
+import 'local_seo_screen.dart' show runLocalSeoFor, SeoHeatmap;
 import '../services/team.dart';
 import 'my_tasks_screen.dart' show setTaskDone;
 
@@ -457,6 +457,10 @@ class _SeoRowState extends State<_SeoRow> {
           if (_done != null) ...[
             const SizedBox(height: 4),
             Text(_done!, style: t.bodySmall),
+          ],
+          if (m['seoData'] is Map) ...[
+            const SizedBox(height: 8),
+            SeoHeatmap(data: Map<String, dynamic>.from(m['seoData'] as Map)),
           ],
         ],
       ),

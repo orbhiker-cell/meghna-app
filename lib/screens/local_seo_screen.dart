@@ -175,6 +175,12 @@ class _LocalSeoScreenState extends State<LocalSeoScreen> {
             const Text('The last check didn\'t finish. Please try again.'),
           if (status == 'running')
             const Text('Your check is running now (about 1–2 minutes).'),
+          if (_data['seoData'] is Map) ...[
+            const SizedBox(height: 16),
+            SeoHeatmap(data: Map<String, dynamic>.from(_data['seoData'] as Map)),
+          ],
+          const SizedBox(height: 16),
+          SeoHistory(uid: FirebaseAuth.instance.currentUser!.uid),
           if (report != null) ...[
             const SizedBox(height: 16),
             if (at is Timestamp)
@@ -190,6 +196,188 @@ class _LocalSeoScreenState extends State<LocalSeoScreen> {
           ],
         ],
       ),
+    );
+  }
+}
+
+
+/// Colour map of Google Maps positions around the business, like a
+/// rank-tracker heatmap: green = top 3, amber = 4-10, orange = 11-20,
+/// grey = not in the top 20. North at the top.
+class SeoHeatmap extends StatefulWidget {
+  const SeoHeatmap({super.key, required this.data});
+  final Map<String, dynamic> data;
+
+  @override
+  State<SeoHeatmap> createState() => _SeoHeatmapState();
+}
+
+class _SeoHeatmapState extends State<SeoHeatmap> {
+  int _k = 0;
+
+  static Color _bg(int r) => r == 0
+      ? const Color(0xFF9E9E9E)
+      : r <= 3
+          ? const Color(0xFF1E8E3E)
+          : r <= 10
+              ? const Color(0xFFF9AB00)
+              : const Color(0xFFE8710A);
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final kws = ((widget.data['keywords'] as List?) ?? const []).cast<String>();
+    final ranks = (widget.data['ranks'] as Map?) ?? const {};
+    if (kws.isEmpty) return const SizedBox.shrink();
+    final k = kws[_k.clamp(0, kws.length - 1)];
+    final cells = ((ranks[k] as List?) ?? const []).map((e) => (e as num).toInt()).toList();
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Map ranking heatmap', style: t.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+                'Profile ${widget.data['profileScore']}/100 · Map visibility ${widget.data['mapScore']}/100',
+                style: t.bodySmall),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (var i = 0; i < kws.length; i++)
+                ChoiceChip(
+                  label: Text(kws[i]),
+                  selected: i == _k,
+                  onSelected: (_) => setState(() => _k = i),
+                ),
+            ]),
+            const SizedBox(height: 12),
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 320),
+                child: GridView.count(
+                  crossAxisCount: 5,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  mainAxisSpacing: 6,
+                  crossAxisSpacing: 6,
+                  children: [
+                    for (var i = 0; i < cells.length; i++)
+                      Container(
+                        decoration: BoxDecoration(
+                          color: _bg(cells[i]),
+                          shape: BoxShape.circle,
+                          border: i == 12
+                              ? Border.all(color: Colors.white, width: 3)
+                              : null,
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(cells[i] == 0 ? '20+' : '${cells[i]}',
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold)),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text('North at top · about 1 mile across · white ring = your business',
+                style: t.bodySmall),
+            const SizedBox(height: 4),
+            Wrap(spacing: 12, children: const [
+              _Legend(Color(0xFF1E8E3E), 'Top 3'),
+              _Legend(Color(0xFFF9AB00), '4–10'),
+              _Legend(Color(0xFFE8710A), '11–20'),
+              _Legend(Color(0xFF9E9E9E), 'Not in top 20'),
+            ]),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Legend extends StatelessWidget {
+  const _Legend(this.color, this.label);
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
+        Container(width: 10, height: 10, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+        const SizedBox(width: 4),
+        Text(label, style: Theme.of(context).textTheme.bodySmall),
+      ]);
+}
+
+/// Week-by-week progress (the server re-checks every client weekly).
+class SeoHistory extends StatelessWidget {
+  const SeoHistory({super.key, required this.uid});
+  final String uid;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final q = FirebaseFirestore.instance
+        .collection('users')
+        .doc(uid)
+        .collection('seoHistory')
+        .orderBy('at', descending: true)
+        .limit(12);
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: q.snapshots(),
+      builder: (context, snap) {
+        final docs = snap.data?.docs.reversed.toList() ?? const [];
+        if (docs.isEmpty) return const SizedBox.shrink();
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Progress over time', style: t.titleMedium),
+                const SizedBox(height: 4),
+                Text('Checked automatically every week', style: t.bodySmall),
+                const SizedBox(height: 12),
+                SizedBox(
+                  height: 120,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      for (final d in docs)
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 3),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                Text('${d.data()['mapScore'] ?? 0}', style: t.labelSmall),
+                                const SizedBox(height: 2),
+                                Container(
+                                  height: 4 + 80 * ((d.data()['mapScore'] ?? 0) as num) / 100,
+                                  decoration: BoxDecoration(
+                                    color: Theme.of(context).colorScheme.primary,
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(d.id.length >= 10 ? d.id.substring(5) : d.id,
+                                    style: t.labelSmall),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text('Bars = map visibility score (out of 100)', style: t.bodySmall),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }
