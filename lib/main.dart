@@ -405,10 +405,12 @@ class _HomeShellState extends State<HomeShell> {
                     title: Text(tr(section.title),
                         overflow: TextOverflow.ellipsis),
                     actions: [
-                      IconButton(
-                          tooltip: 'Help',
-                          icon: const Icon(Icons.support_agent),
-                          onPressed: () => showHelpBot(context)),
+                      // Help assistant is for clients only.
+                      if (!isAdmin() && !TeamService.instance.isTeam)
+                        IconButton(
+                            tooltip: 'Help',
+                            icon: const Icon(Icons.support_agent),
+                            onPressed: () => showHelpBot(context)),
                       const RegionClock(),
                     ]),
                 body: SafeArea(left: false, child: body),
@@ -426,10 +428,12 @@ class _HomeShellState extends State<HomeShell> {
       appBar: AppBar(
           title: Text(tr(section.title), overflow: TextOverflow.ellipsis),
           actions: [
-                      IconButton(
-                          tooltip: 'Help',
-                          icon: const Icon(Icons.support_agent),
-                          onPressed: () => showHelpBot(context)),
+                      // Help assistant is for clients only.
+                      if (!isAdmin() && !TeamService.instance.isTeam)
+                        IconButton(
+                            tooltip: 'Help',
+                            icon: const Icon(Icons.support_agent),
+                            onPressed: () => showHelpBot(context)),
                       const RegionClock(),
                     ]),
       drawer: NavigationDrawer(
