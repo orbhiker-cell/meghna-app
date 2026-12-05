@@ -200,7 +200,9 @@ class _LoginScreenState extends State<LoginScreen> {
                       textAlign: TextAlign.center,
                       style: text.bodyMedium,
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 16),
+                    const _GettingStartedCard(),
+                    const SizedBox(height: 20),
                     OutlinedButton.icon(
                       onPressed: _busy
                           ? null
@@ -550,5 +552,73 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     // First time it is a full screen; from the menu it sits inside the app.
     return widget.firstTime ? Scaffold(body: SafeArea(child: body)) : body;
+  }
+}
+
+/// Step-by-step guide shown on the sign-in screen, before a client logs in.
+class _GettingStartedCard extends StatelessWidget {
+  const _GettingStartedCard();
+
+  static const _steps = [
+    ('Create your account',
+        'Tap "Continue with Google", or type your email and a password and tap Create account.'),
+    ('Confirm your email',
+        'We send you an email. Open it and tap the link, then come back and tap "I\'ve confirmed my email". Google sign-in skips this step.'),
+    ('Fill in your profile',
+        'Add your name, business name and mobile number.'),
+    ('Confirm your mobile',
+        'Pick your country, enter your mobile number and tap Send code. Type the 6-digit code from the text message.'),
+    ('Choose your services',
+        'Open "My Services" and tick what you need: Google profile, reviews, social posts, delivery apps and more. Tap Save.'),
+    ('Pick your look',
+        'Open "Theme" to choose one of 5 styles, or upload your own background photo.'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: ExpansionTile(
+        initiallyExpanded: false,
+        leading: Icon(Icons.help_outline, color: scheme.primary),
+        title: const Text('New here? How to get started'),
+        subtitle: const Text('6 quick steps, about 3 minutes'),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        children: [
+          for (var i = 0; i < _steps.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  CircleAvatar(
+                    radius: 12,
+                    backgroundColor: scheme.primary,
+                    child: Text('${i + 1}',
+                        style: TextStyle(
+                            fontSize: 12, color: scheme.onPrimary)),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(_steps[i].$1, style: text.titleSmall),
+                        const SizedBox(height: 2),
+                        Text(_steps[i].$2, style: text.bodySmall),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 12),
+          Text('Need help? Call or WhatsApp 07429 993888.',
+              style: text.bodySmall?.copyWith(color: scheme.primary)),
+        ],
+      ),
+    );
   }
 }
