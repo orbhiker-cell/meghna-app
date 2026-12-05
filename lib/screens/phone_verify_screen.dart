@@ -2,6 +2,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
+import 'countries.dart';
+
 /// Second step after email confirmation: confirm the mobile number with a
 /// 6-digit code sent by text message (Firebase phone verification).
 class PhoneVerifyScreen extends StatefulWidget {
@@ -35,14 +37,41 @@ class _PhoneVerifyScreenState extends State<PhoneVerifyScreen> {
     super.dispose();
   }
 
-  /// Turns UK numbers like 07429 993888 into +447429993888.
-  static String toE164(String raw) {
-    var d = raw.replaceAll(RegExp(r'[^\d+]'), '');
+  Country _country = countryByIso('GB');
+
+  @override
+  void initState() {
+    super.initState();
+    // If the saved number already has a country code, pick that country.
+    final t = _phone.text.replaceAll(RegExp(r'[^\d+]'), '');
+    if (t.startsWith('+')) {
+      final digits = t.substring(1);
+      Country? best;
+      for (final c in countries) {
+        if (digits.startsWith(c.dial) &&
+            (best == null || c.dial.length > best.dial.length)) {
+          best = c;
+        }
+      }
+      if (best != null) {
+        _country = best;
+        _phone.text = digits.substring(best.dial.length);
+      }
+    }
+  }
+
+  /// The number in international form, e.g. +447429993888.
+  String _fullNumber() {
+    var d = _phone.text.replaceAll(RegExp(r'[^\d+]'), '');
     if (d.startsWith('+')) return d;
     if (d.startsWith('00')) return '+${d.substring(2)}';
-    if (d.startsWith('0')) return '+44${d.substring(1)}';
-    if (d.startsWith('44')) return '+$d';
-    return '+$d';
+    d = d.replaceFirst(RegExp(r'^0+'), '');
+    return '+${_country.dial}$d';
+  }
+
+  Future<void> _chooseCountry() async {
+    final c = await showCountryPicker(context);
+    if (c != null && mounted) setState(() => _country = c);
   }
 
   String _friendly(Object e) {
@@ -87,7 +116,7 @@ class _PhoneVerifyScreenState extends State<PhoneVerifyScreen> {
       _error = null;
     });
     try {
-      final r = await user.linkWithPhoneNumber(toE164(_phone.text));
+      final r = await user.linkWithPhoneNumber(_fullNumber());
       if (!mounted) return;
       setState(() => _sent = r);
     } catch (e) {
@@ -141,24 +170,44 @@ class _PhoneVerifyScreenState extends State<PhoneVerifyScreen> {
                 Text(
                   codeSent
                       ? 'We\'ve sent a 6-digit code by text to '
-                          '${toE164(_phone.text)}.'
-                      : 'We\'ll text you a 6-digit code to make sure this '
-                          'number is yours.',
+                          '${_fullNumber()}.'
+                      : 'Choose your country, then enter your mobile number. '
+                          'We\'ll text you a 6-digit code.',
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 24),
                 if (!codeSent)
-                  TextField(
-                    controller: _phone,
-                    keyboardType: TextInputType.phone,
-                    autofillHints: const [AutofillHints.telephoneNumber],
-                    decoration: const InputDecoration(
-                      labelText: 'Mobile number',
-                      hintText: '07123 456789',
-                      prefixIcon: Icon(Icons.phone_outlined),
-                      border: OutlineInputBorder(),
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    SizedBox(
+                      height: 56,
+                      child: OutlinedButton(
+                        onPressed: _busy ? null : _chooseCountry,
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                        ),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Text(_country.flag,
+                              style: const TextStyle(fontSize: 20)),
+                          const SizedBox(width: 6),
+                          Text('+${_country.dial}'),
+                          const Icon(Icons.arrow_drop_down),
+                        ]),
+                      ),
                     ),
-                  )
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _phone,
+                        keyboardType: TextInputType.phone,
+                        autofillHints: const [AutofillHints.telephoneNumber],
+                        decoration: const InputDecoration(
+                          labelText: 'Mobile number',
+                          hintText: '7123 456789',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                  ])
                 else
                   TextField(
                     controller: _code,
