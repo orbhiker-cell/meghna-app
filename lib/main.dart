@@ -1,0 +1,262 @@
+import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/material.dart';
+
+import 'firebase_options.dart';
+import 'screens/auth_screens.dart';
+
+import 'screens/dashboard_screen.dart';
+import 'screens/health_check_screen.dart';
+import 'screens/live_screens.dart';
+import 'screens/module_screens.dart';
+import 'screens/sales_screen.dart';
+import 'screens/connected_screens.dart';
+import 'services/app_config.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await AppConfig.instance.load();
+
+  String? setupProblem;
+  try {
+    await Firebase.initializeApp(
+        options: DefaultFirebaseOptions.currentPlatform);
+  } catch (e) {
+    setupProblem = '$e';
+  }
+
+  runApp(MeghnaMarketingApp(
+    home: setupProblem == null
+        ? const AuthGate(signedIn: HomeShell())
+        // Login (Firebase) not set up yet: open the app without login
+        // so every screen can still be used and tested.
+        : const HomeShell(),
+  ));
+}
+
+/// Shown if Firebase (the login service) isn't set up yet.
+class _SetupNeeded extends StatelessWidget {
+  const _SetupNeeded({required this.message});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              'Login is not set up yet.\n\n$message\n\n'
+              'See README → Login setup.',
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
+      );
+}
+
+/// Brand colours for Meghna Marketing.
+class Brand {
+  static const Color saffron = Color(0xFFE07A1F);
+  static const Color deep = Color(0xFF7A2E0E);
+}
+
+class MeghnaMarketingApp extends StatelessWidget {
+  const MeghnaMarketingApp({super.key, this.home = const HomeShell()});
+
+  /// First screen. The real app passes the login gate; tests use HomeShell.
+  final Widget home;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'Meghna Marketing',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        useMaterial3: true,
+        colorScheme: ColorScheme.fromSeed(seedColor: Brand.saffron),
+      ),
+      darkTheme: ThemeData(
+        useMaterial3: true,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: Brand.saffron,
+          brightness: Brightness.dark,
+        ),
+      ),
+      home: home,
+    );
+  }
+}
+
+/// One entry in the app's navigation.
+class AppSection {
+  const AppSection(this.title, this.icon, this.builder);
+  final String title;
+  final IconData icon;
+  final Widget Function(void Function(int) open) builder;
+}
+
+final List<AppSection> sections = [
+  AppSection('Dashboard', Icons.dashboard_outlined,
+      (open) => DashboardScreen(onOpen: open)),
+  AppSection('Approvals', Icons.task_alt, (_) => const ApprovalsScreen()),
+  AppSection('Automations', Icons.bolt_outlined,
+      (_) => const AutomationsScreen()),
+  AppSection('Reports', Icons.folder_outlined, (_) => const ReportsScreen()),
+  AppSection('Health Check', Icons.health_and_safety_outlined,
+      (_) => const HealthCheckScreen()),
+  AppSection('Google Profile', Icons.storefront_outlined,
+      (_) => AppConfig.instance.isConnected
+          ? const LiveDocScreen(path: 'reports/google_profile/LATEST.md')
+          : const GoogleProfileScreen()),
+  AppSection('Reviews', Icons.star_outline, (_) => AppConfig.instance.isConnected
+      ? const LiveDocScreen(path: 'reports/reviews/LATEST.md')
+      : const ReviewsScreen()),
+  AppSection('Maps Tracker', Icons.map_outlined, (_) => AppConfig.instance.isConnected
+      ? const LiveMapsScreen()
+      : const MapsScreen()),
+  AppSection('Social Autopilot', Icons.photo_camera_outlined,
+      (_) => AppConfig.instance.isConnected
+          ? const LiveDocScreen(path: 'CALENDAR.md')
+          : const SocialScreen()),
+  AppSection('Delivery Booster', Icons.delivery_dining_outlined,
+      (_) => AppConfig.instance.isConnected
+          ? const LiveDeliveryScreen()
+          : const DeliveryScreen()),
+  AppSection('WhatsApp Orders', Icons.chat_outlined,
+      (_) => const WhatsAppScreen()),
+  AppSection('Weekly Report', Icons.insights_outlined,
+      (_) => AppConfig.instance.isConnected
+          ? const LiveDocScreen(path: 'reports/LATEST.md')
+          : const ReportScreen()),
+  AppSection('Sales Coach', Icons.record_voice_over_outlined,
+      (_) => const SalesScreen()),
+  AppSection('My Profile', Icons.person_outline,
+      (_) => const ProfileScreen()),
+  AppSection('Settings', Icons.settings_outlined,
+      (_) => const SettingsScreen()),
+];
+
+/// Adapts navigation to the screen:
+/// phone = drawer, iPad / Mac / desktop = side rail.
+class HomeShell extends StatefulWidget {
+  const HomeShell({super.key});
+
+  @override
+  State<HomeShell> createState() => _HomeShellState();
+}
+
+class _HomeShellState extends State<HomeShell> {
+  int _index = 0;
+
+  void _open(int i) => setState(() => _index = i);
+
+  void _configChanged() => setState(() {});
+
+  @override
+  void initState() {
+    super.initState();
+    // Refresh the screens when the GitHub connection changes.
+    AppConfig.instance.addListener(_configChanged);
+  }
+
+  @override
+  void dispose() {
+    AppConfig.instance.removeListener(_configChanged);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= 720;
+    final section = sections[_index];
+    final body = section.builder(_open);
+
+    if (wide) {
+      return Scaffold(
+        body: Row(
+          children: [
+            SizedBox(
+              width: 240,
+              child: SafeArea(
+                child: ListView(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(12, 16, 12, 16),
+                      child: _Logo(showName: true),
+                    ),
+                    for (var i = 0; i < sections.length; i++)
+                      ListTile(
+                        leading: Icon(sections[i].icon),
+                        title: Text(sections[i].title),
+                        selected: i == _index,
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(24)),
+                        selectedTileColor: Theme.of(context)
+                            .colorScheme
+                            .secondaryContainer,
+                        onTap: () => _open(i),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const VerticalDivider(width: 1),
+            Expanded(
+              child: Scaffold(
+                appBar: AppBar(title: Text(section.title)),
+                body: body,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Scaffold(
+      appBar: AppBar(title: Text(section.title)),
+      drawer: NavigationDrawer(
+        selectedIndex: _index,
+        onDestinationSelected: (i) {
+          Navigator.pop(context);
+          _open(i);
+        },
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(28, 20, 16, 12),
+            child: _Logo(showName: true),
+          ),
+          for (final s in sections)
+            NavigationDrawerDestination(
+              icon: Icon(s.icon),
+              label: Text(s.title),
+            ),
+        ],
+      ),
+      body: body,
+    );
+  }
+}
+
+class _Logo extends StatelessWidget {
+  const _Logo({this.showName = false});
+  final bool showName;
+
+  @override
+  Widget build(BuildContext context) {
+    final mark = CircleAvatar(
+      backgroundColor: Brand.saffron,
+      child: const Text('M',
+          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+    );
+    if (!showName) return mark;
+    return Row(children: [
+      mark,
+      const SizedBox(width: 12),
+      Flexible(
+        child: Text('Meghna Marketing',
+            style: Theme.of(context).textTheme.titleMedium,
+            overflow: TextOverflow.ellipsis),
+      ),
+    ]);
+  }
+}
