@@ -101,7 +101,7 @@ class _HelpBotState extends State<_HelpBot> {
           .timeout(const Duration(seconds: 60));
       final j = jsonDecode(res.body);
       final reply = res.statusCode == 200
-          ? '${j['reply']}'
+          ? '${j['reply']}'.replaceAll('**', '').replaceAll('__', '')
           : '${j is Map ? j['error'] : 'Something went wrong.'}';
       setState(() => _chat.add(('model', reply)));
     } catch (_) {
