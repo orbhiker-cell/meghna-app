@@ -155,7 +155,36 @@ async function runCheck(business, area, keywordsText) {
   md.push('', '## What to do next', '');
   if (todo.length) todo.forEach((t, i) => md.push(`${i + 1}. ${t}`));
   else md.push('Great work: keep posting weekly and replying to every review.');
-  return md.join('\n');
+  const data = {
+    profileScore: score, mapScore, top3, top10, total,
+    rating: p.rating || null, reviews: p.userRatingCount || 0,
+    keywords: kw,
+    ranks: Object.fromEntries(kw.map((k) => [k, ranks[k].map((x) => x || 0)])),
+    competitors: comp.map((c) => ({ name: c.name, rating: c.rating || null, reviews: c.reviews || 0, spots: c.spots, you: c.you })),
+  };
+  return { md: md.join('\n'), data };
+}
+
+// Runs the check for one client and saves the report, the heatmap data and a
+// history point (users/{uid}/seoHistory/{yyyy-mm-dd}).
+async function checkAndSave(ref, u) {
+  const business = String(u.seoBusiness || '').slice(0, 100);
+  const area = String(u.seoArea || '').slice(0, 120);
+  await ref.set({ seoStatus: 'running', seoLastRun: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+  try {
+    const { md, data } = await runCheck(business, area, String(u.seoKeywords || '').slice(0, 200));
+    const now = admin.firestore.FieldValue.serverTimestamp();
+    await ref.set({ seoReport: md.slice(0, 19000), seoReportAt: now, seoStatus: 'ready', seoData: data }, { merge: true });
+    const day = new Date().toISOString().slice(0, 10);
+    await ref.collection('seoHistory').doc(day).set({
+      at: now, profileScore: data.profileScore, mapScore: data.mapScore,
+      top3: data.top3, top10: data.top10, total: data.total,
+      rating: data.rating, reviews: data.reviews,
+    });
+  } catch (e) {
+    await ref.set({ seoStatus: 'failed' }, { merge: true });
+    throw e;
+  }
 }
 
 async function roleOf(email) {
@@ -208,18 +237,26 @@ functions.http('localSeo', async (req, res) => {
     return res.status(400).json({ error: 'Add the business name and area first.' });
   }
 
-  await ref.set({ seoStatus: 'running', seoLastRun: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
   try {
-    const md = await runCheck(business, area, String(u.seoKeywords || '').slice(0, 200));
-    await ref.set({
-      seoReport: md.slice(0, 19000),
-      seoReportAt: admin.firestore.FieldValue.serverTimestamp(),
-      seoStatus: 'ready',
-    }, { merge: true });
+    await checkAndSave(ref, u);
     return res.json({ ok: true });
   } catch (e) {
     console.error('localSeo failed', target, e.message);
-    await ref.set({ seoStatus: 'failed' }, { merge: true });
     return res.status(500).json({ error: e.message.startsWith('Could not find') ? e.message : 'The check failed. Please try again in a few minutes.' });
   }
+});
+
+
+// Weekly automatic tracking for every client with Local SEO set up.
+// Private: only Cloud Scheduler (with the project's service identity) can call it.
+functions.http('weeklyLocalSeo', async (req, res) => {
+  const snap = await db.collection('users').where('seoBusiness', '>', '').limit(60).get();
+  let ok = 0, failed = 0;
+  for (const d of snap.docs) {
+    const u = d.data();
+    if (String(u.seoArea || '').length < 2) continue;
+    try { await checkAndSave(d.ref, u); ok++; } catch (e) { failed++; console.error('weekly failed', d.id, e.message); }
+  }
+  console.log(`weekly local SEO: ${ok} ok, ${failed} failed`);
+  res.json({ ok, failed });
 });
