@@ -586,3 +586,161 @@ functions.http('googleConnect', async (req, res) => {
     return back('failed');
   }
 });
+
+// ---------------------------------------------------------------------------
+// AI posting agent: plans posts every 2 or 3 days for the next 30 days.
+// POST { uid, every: 2|3, days: 30, notes }   (signed in)
+functions.http('aiPlan', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  let c;
+  try { c = await caller(req); } catch (_) { return res.status(401).json({ error: 'Please sign in again.' }); }
+  if (!c.verified) return res.status(403).json({ error: 'Please confirm your email first.' });
+  const b = req.body || {};
+  const target = (typeof b.uid === 'string' && b.uid) || c.uid;
+  if (!/^[A-Za-z0-9]{10,40}$/.test(target)) return res.status(400).json({ error: 'Bad request.' });
+  const uref = db.collection('users').doc(target);
+  const snap = await uref.get();
+  if (!snap.exists) return res.status(404).json({ error: 'Client not found.' });
+  const u = snap.data();
+  const role = await roleOf(c.email);
+  const allowed = target === c.uid || role === 'owner' || role === 'manager' || (role === 'staff' && (u.assignedTo || '') === c.email);
+  if (!allowed) return res.status(403).json({ error: 'Not allowed.' });
+  if (!(await underLimit(`plan_${target}`, 6))) return res.status(429).json({ error: 'Plan limit reached for today. Try tomorrow.' });
+
+  const every = [2, 3].includes(Number(b.every)) ? Number(b.every) : 3;
+  const days = Math.min(Math.max(Number(b.days) || 30, 7), 60);
+  const notes = String(b.notes || '').slice(0, 300);
+  // Dates: tomorrow, then every N days.
+  const existing = new Set((await uref.collection('posts').get()).docs.map((d) => String(d.get('date'))));
+  const dates = [];
+  for (let i = 1; i <= days; i += every) {
+    const d = new Date(Date.now() + i * 86400000).toISOString().slice(0, 10);
+    if (!existing.has(d)) dates.push(d);
+  }
+  if (!dates.length) return res.json({ created: 0, every });
+  const biz = String(u.seoBusiness || u.name || 'our business').slice(0, 100);
+  const area = String(u.seoArea || '').slice(0, 120);
+  const type = String(u.businessType || (u.seoData && u.seoData.kind) || 'local business').slice(0, 60);
+  const prompt = `You are the social media and Google Business Profile post planner for ${biz}, a ${type}${area ? ` in ${area}` : ''}.\n` +
+    `Plan ${dates.length} posts for these dates: ${dates.join(', ')}.\n` +
+    (notes ? `Owner notes: ${notes}\n` : '') +
+    'Mix the themes: best products or services, behind the scenes, team, customer favourite, helpful tip, local area or season, gentle offer reminder (no invented prices or discounts), and a review thank-you.\n' +
+    'Each caption: 40-80 words, warm and human, no em dashes, at most 2 emojis, ends with a short call to action, then a new line with 3 hashtags including one for the area. Also suggest which photo to use.\n' +
+    'Reply ONLY with a JSON array, one object per date in order: [{"date":"YYYY-MM-DD","topic":"short title","photo":"what photo to take","caption":"..."}]';
+  try {
+    await token();
+    const url = `https://aiplatform.googleapis.com/v1/projects/${cachedProject}/locations/global/publishers/google/models/${AI_MODEL}:generateContent`;
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.9, maxOutputTokens: 8192, responseMimeType: 'application/json' },
+      }),
+    });
+    if (!r.ok) throw new Error(`AI ${r.status}: ${(await r.text()).slice(0, 300)}`);
+    const j = await r.json();
+    const text = (((j.candidates || [])[0] || {}).content || {}).parts?.map((p) => p.text || '').join('').trim();
+    let items = JSON.parse(text.replace(/^```json\s*|```$/g, ''));
+    if (!Array.isArray(items)) throw new Error('AI did not return a list');
+    const batch = db.batch();
+    let n = 0;
+    items.slice(0, dates.length).forEach((it, i) => {
+      const date = dates[i];
+      const topic = String(it.topic || 'Post').slice(0, 300);
+      const caption = String(it.caption || '').replace(/—/g, ',').slice(0, 2200);
+      const photo = String(it.photo || '').slice(0, 300);
+      batch.set(uref.collection('posts').doc(), {
+        topic, caption, date, status: 'review',
+        clientNote: photo ? `Photo idea: ${photo}`.slice(0, 500) : '',
+        createdBy: 'ai', createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      n++;
+    });
+    await batch.commit();
+    await uref.set({ postEvery: every }, { merge: true });
+    await logActivity(uref, `AI planned ${n} posts (every ${every} days).`, c.email);
+    return res.json({ created: n, every });
+  } catch (e) {
+    console.error('aiPlan failed', e.message);
+    return res.status(500).json({ error: 'Could not plan posts right now. Please try again.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Daily: publish approved posts that are due to the client's Google profile.
+// Only runs for clients who connected Google (secure/{uid}). Private (Scheduler).
+async function googleAccess(refreshToken) {
+  const body = new URLSearchParams({
+    client_id: await secret('google-oauth-client-id'),
+    client_secret: await secret('google-oauth-client-secret'),
+    refresh_token: refreshToken, grant_type: 'refresh_token',
+  });
+  const r = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body,
+  });
+  const t = await r.json();
+  if (!r.ok) throw new Error(`refresh ${r.status} ${t.error || ''}`);
+  return t.access_token;
+}
+
+async function gget(url, at) {
+  const r = await fetch(url, { headers: { Authorization: `Bearer ${at}` } });
+  if (!r.ok) throw new Error(`${url.split('?')[0]} ${r.status} ${(await r.text()).slice(0, 200)}`);
+  return r.json();
+}
+
+async function findLocation(at, sec, u) {
+  if (sec.gbpLocation && sec.gbpAccount) return { account: sec.gbpAccount, location: sec.gbpLocation };
+  const accts = (await gget('https://mybusinessaccountmanagement.googleapis.com/v1/accounts', at)).accounts || [];
+  const want = String(u.seoBusiness || u.name || '').toLowerCase();
+  for (const a of accts) {
+    const locs = (await gget(`https://mybusinessbusinessinformation.googleapis.com/v1/${a.name}/locations?readMask=name,title&pageSize=100`, at)).locations || [];
+    const hit = locs.find((l) => want && String(l.title || '').toLowerCase().includes(want)) || (accts.length === 1 && locs.length === 1 ? locs[0] : null);
+    if (hit) return { account: a.name, location: hit.name };
+  }
+  throw new Error('No matching Business Profile location found');
+}
+
+functions.http('publishPosts', async (req, res) => {
+  const today = new Date().toISOString().slice(0, 10);
+  const secure = await db.collection('secure').get();
+  let posted = 0, skipped = 0, failed = 0;
+  for (const s of secure.docs) {
+    const sec = s.data();
+    if (!sec.googleRefreshToken) continue;
+    const uref = db.collection('users').doc(s.id);
+    const due = (await uref.collection('posts').where('status', '==', 'approved').get()).docs
+      .filter((d) => String(d.get('date')) <= today);
+    if (!due.length) continue;
+    try {
+      const u = (await uref.get()).data() || {};
+      const at = await googleAccess(sec.googleRefreshToken);
+      const { account, location } = await findLocation(at, sec, u);
+      await s.ref.set({ gbpAccount: account, gbpLocation: location }, { merge: true });
+      const locId = location.split('/').pop();
+      for (const d of due) {
+        const p = d.data();
+        const post = { languageCode: 'en-GB', summary: String(p.caption || p.topic).slice(0, 1500), topicType: 'STANDARD' };
+        if (p.photoUrl) post.media = [{ mediaFormat: 'PHOTO', sourceUrl: p.photoUrl }];
+        const r = await fetch(`https://mybusiness.googleapis.com/v4/${account}/locations/${locId}/localPosts`, {
+          method: 'POST', headers: { Authorization: `Bearer ${at}`, 'Content-Type': 'application/json' }, body: JSON.stringify(post),
+        });
+        if (r.ok) {
+          await d.ref.update({ status: 'posted', updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+          await logActivity(uref, `Posted to Google: "${String(p.topic).slice(0, 80)}".`);
+          posted++;
+        } else {
+          failed++;
+          console.error('post failed', s.id, r.status, (await r.text()).slice(0, 300));
+        }
+      }
+    } catch (e) {
+      skipped++;
+      console.error('publish skipped', s.id, e.message);
+    }
+  }
+  console.log(`publishPosts: ${posted} posted, ${failed} failed, ${skipped} skipped`);
+  res.json({ posted, failed, skipped });
+});
