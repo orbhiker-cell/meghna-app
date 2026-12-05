@@ -210,7 +210,8 @@ const clientSections = {
 
 /// Menu entries this person can see.
 /// Extra screens for team members (managers and staff).
-const teamSections = {'Customers', 'Settings', 'My Tasks'};
+// Settings holds the backend (GitHub) key, so it is owner-only.
+const teamSections = {'Customers', 'My Tasks'};
 
 List<int> visibleIndexes() {
   final admin = isAdmin();
