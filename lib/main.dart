@@ -17,6 +17,7 @@ import 'screens/local_seo_screen.dart';
 import 'screens/team_screen.dart';
 import 'screens/my_tasks_screen.dart';
 import 'screens/growth_screens.dart';
+import 'screens/restaurant_hub.dart';
 import 'services/team.dart';
 import 'theme.dart';
 import 'services/app_config.dart';
@@ -150,6 +151,8 @@ final List<AppSection> sections = [
       (_) => const HealthCheckScreen()),
   AppSection('Sales Coach', Icons.record_voice_over_outlined,
       (_) => const SalesScreen()),
+  AppSection('Meghna Grill', Icons.restaurant_outlined,
+      (_) => const RestaurantHubScreen()),
   // Client screens.
   AppSection('My Services', Icons.checklist_outlined,
       (_) => const MyServicesScreen()),
@@ -187,6 +190,7 @@ const ownerSections = {
   'Team',
   'Health Check',
   'Sales Coach',
+  'Meghna Grill',
 };
 
 /// Screens a client can open (their own business only).
