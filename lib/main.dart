@@ -2,6 +2,7 @@ import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'firebase_options.dart';
 import 'screens/auth_screens.dart';
@@ -22,11 +23,13 @@ import 'services/team.dart';
 import 'theme.dart';
 import 'services/app_config.dart';
 import 'services/session_guard.dart';
+import 'services/language.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await AppConfig.instance.load();
   await ThemeController.instance.load();
+  await LanguageController.instance.load();
 
   String? setupProblem;
   try {
@@ -101,10 +104,19 @@ class MeghnaMarketingApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: ThemeController.instance,
+      listenable: Listenable.merge(
+          [ThemeController.instance, LanguageController.instance]),
       builder: (context, _) => MaterialApp(
         title: 'Meghna Marketing',
         debugShowCheckedModeBanner: false,
+        // Language follows the device region unless the person picks one.
+        locale: LanguageController.instance.locale,
+        supportedLocales: [for (final l in appLanguages) Locale(l.code)],
+        localizationsDelegates: const [
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
         theme: ThemeController.instance.theme,
         builder: (context, child) => Listener(
           // Any tap or scroll counts as "still using the app".
@@ -179,6 +191,8 @@ final List<AppSection> sections = [
   AppSection('Team', Icons.badge_outlined, (_) => const TeamScreen()),
   AppSection('Customers', Icons.groups_outlined,
       (_) => const CustomersScreen()),
+  AppSection('Language & Clock', Icons.translate,
+      (_) => const LanguageClockScreen()),
 ];
 
 /// Screens a client (not the owner) is allowed to open.
@@ -191,6 +205,7 @@ const clientSections = {
   'Theme',
   'My Profile',
   'App Lock',
+  'Language & Clock',
 };
 
 /// Menu entries this person can see.
@@ -233,12 +248,14 @@ class _HomeShellState extends State<HomeShell> {
     super.initState();
     // Refresh the screens when the GitHub connection changes.
     AppConfig.instance.addListener(_configChanged);
+    LanguageController.instance.addListener(_configChanged);
     TeamService.instance.addListener(_configChanged);
   }
 
   @override
   void dispose() {
     AppConfig.instance.removeListener(_configChanged);
+    LanguageController.instance.removeListener(_configChanged);
     TeamService.instance.removeListener(_configChanged);
     super.dispose();
   }
@@ -272,7 +289,7 @@ class _HomeShellState extends State<HomeShell> {
                     for (final i in vis)
                       ListTile(
                         leading: Icon(sections[i].icon),
-                        title: Text(sections[i].title),
+                        title: Text(tr(sections[i].title)),
                         selected: i == _index,
                         shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(24)),
@@ -288,7 +305,9 @@ class _HomeShellState extends State<HomeShell> {
             const VerticalDivider(width: 1),
             Expanded(
               child: Scaffold(
-                appBar: AppBar(title: Text(section.title)),
+                appBar: AppBar(
+                    title: Text(tr(section.title)),
+                    actions: const [RegionClock()]),
                 body: body,
               ),
             ),
@@ -298,7 +317,9 @@ class _HomeShellState extends State<HomeShell> {
     }
 
     return Scaffold(
-      appBar: AppBar(title: Text(section.title)),
+      appBar: AppBar(
+          title: Text(tr(section.title)),
+          actions: const [RegionClock()]),
       drawer: NavigationDrawer(
         selectedIndex: vis.indexOf(_index),
         onDestinationSelected: (p) {
@@ -313,7 +334,7 @@ class _HomeShellState extends State<HomeShell> {
           for (final i in vis)
             NavigationDrawerDestination(
               icon: Icon(sections[i].icon),
-              label: Text(sections[i].title),
+              label: Text(tr(sections[i].title)),
             ),
         ],
       ),
