@@ -5,7 +5,7 @@ import '../services/language.dart';
 import 'services_screen.dart' show adminEmail;
 
 /// Meghna Marketing agency home: your clients, leads and team at a glance.
-/// (Each restaurant, Meghna Grill included, is just one client in Customers.)
+/// (Each business, Meghna Grill included, is just one client in Customers.)
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({super.key, required this.onOpen});
 
@@ -31,7 +31,7 @@ class DashboardScreen extends StatelessWidget {
       padding: const EdgeInsets.all(16),
       children: [
         Text('Meghna Marketing', style: text.headlineSmall),
-        Text('Local marketing for restaurants and shops',
+        Text('Local marketing for every business',
             style: text.bodyMedium),
         const SizedBox(height: 16),
         StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(

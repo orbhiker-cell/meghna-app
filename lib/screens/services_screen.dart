@@ -30,6 +30,26 @@ class ServiceItem {
   final IconData icon;
 }
 
+/// Kinds of business the app works for.
+const businessTypes = [
+  'Restaurant / cafe',
+  'Takeaway',
+  'Hair / beauty salon',
+  'Barber',
+  'Dentist / clinic',
+  'Gym / fitness',
+  'Shop / retail',
+  'Hotel / B&B',
+  'Builder / trades',
+  'Plumber / electrician',
+  'Cleaning service',
+  'Car garage',
+  'Estate agent',
+  'Accountant / lawyer',
+  'School / tutor',
+  'Other local business',
+];
+
 /// What Meghna Marketing offers. Edit this list to change the services.
 const serviceCatalog = [
   ServiceItem('google_profile', 'Google Business Profile',
@@ -48,25 +68,25 @@ const serviceCatalog = [
       'Instagram, Facebook, TikTok and Google posts, planned and posted for you.',
       Icons.photo_camera_outlined),
   ServiceItem('reels_video', 'Reels and short videos',
-      'Short food videos made for Instagram, TikTok and YouTube Shorts.',
+      'Short videos of your business for Instagram, TikTok and YouTube Shorts.',
       Icons.movie_outlined),
-  ServiceItem('delivery_apps', 'Delivery app growth',
-      'Uber Eats, Deliveroo and Just Eat menus, photos, offers and ads.',
+  ServiceItem('delivery_apps', 'Online orders and bookings',
+      'Delivery apps, booking pages and online shop listings kept up to date.',
       Icons.delivery_dining_outlined),
   ServiceItem('website_seo', 'Website and SEO',
       'Website updates and search fixes so customers find you online.',
       Icons.language_outlined),
-  ServiceItem('whatsapp_orders', 'WhatsApp ordering',
-      'Customers order on WhatsApp, straight into your till.',
+  ServiceItem('whatsapp_orders', 'WhatsApp for business',
+      'Customers book, order or ask questions on WhatsApp, answered fast.',
       Icons.chat_outlined),
   ServiceItem('virtual_tour', '360° Google virtual tour',
-      'A walk-through of your restaurant on Google Maps.',
+      'A walk-through of your business on Google Maps.',
       Icons.threesixty),
   ServiceItem('paid_ads', 'Paid ads',
       'Google, Meta and delivery-app ads set up and watched for results.',
       Icons.campaign_outlined),
-  ServiceItem('press_creators', 'Food creators and press',
-      'Invite local food creators and journalists to review you.',
+  ServiceItem('press_creators', 'Local creators and press',
+      'Invite local creators, influencers and journalists to feature you.',
       Icons.mic_none_outlined),
 ];
 
@@ -824,7 +844,7 @@ class _TasksBoxState extends State<_TasksBox> {
 
 
 /// Owner adds a client profile without the client needing a login
-/// (e.g. your own restaurant). The client can still get a login later.
+/// (e.g. your own business). The client can still get a login later.
 class _AddClientDialog extends StatefulWidget {
   const _AddClientDialog();
 
@@ -838,6 +858,7 @@ class _AddClientDialogState extends State<_AddClientDialog> {
   final _keywords = TextEditingController();
   final _email = TextEditingController();
   final _phone = TextEditingController();
+  String _type = 'Restaurant / cafe';
   bool _busy = false;
 
   @override
@@ -868,6 +889,7 @@ class _AddClientDialogState extends State<_AddClientDialog> {
         'seoBusiness': _cut(name, 100),
         'seoArea': _cut(area, 120),
         'seoKeywords': _cut(_keywords.text.trim(), 200),
+        'businessType': _type,
         'managed': true,
         'plan': 'none',
         'updatedAt': FieldValue.serverTimestamp(),
@@ -895,6 +917,17 @@ class _AddClientDialogState extends State<_AddClientDialog> {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(controller: _name, decoration: d('Business name')),
           const SizedBox(height: 10),
+          DropdownButtonFormField<String>(
+            value: _type,
+            isExpanded: true,
+            decoration: d('Type of business'),
+            items: [
+              for (final t in businessTypes)
+                DropdownMenuItem(value: t, child: Text(t)),
+            ],
+            onChanged: (v) => setState(() => _type = v ?? _type),
+          ),
+          const SizedBox(height: 10),
           TextField(
               controller: _area,
               decoration: d('Area or postcode', "e.g. St John's Wood, London")),
@@ -902,7 +935,7 @@ class _AddClientDialogState extends State<_AddClientDialog> {
           TextField(
               controller: _keywords,
               decoration: d('Search words (optional)',
-                  'e.g. indian restaurant near me, curry nw8')),
+                  'e.g. hair salon near me, dentist nw8')),
           const SizedBox(height: 10),
           TextField(controller: _email, decoration: d('Contact email (optional)')),
           const SizedBox(height: 10),

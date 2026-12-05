@@ -154,7 +154,7 @@ class _LocalSeoScreenState extends State<LocalSeoScreen> {
             controller: _keywords,
             decoration: const InputDecoration(
                 labelText: 'Searches to check (optional)',
-                helperText: 'e.g. indian restaurant, curry, biryani',
+                helperText: 'e.g. hair salon, plumber, dentist, indian restaurant',
                 border: OutlineInputBorder()),
           ),
           const SizedBox(height: 16),

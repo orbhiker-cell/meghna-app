@@ -59,7 +59,7 @@ final List<CheckSection> rubric = [
         [Choice('Yes', 4), Choice('No', 0)]),
   ]),
   const CheckSection('Maps visibility (15)', [
-    Check('Position for main search, from the restaurant', [
+    Check('Position for main search, from the business', [
       Choice('Top 3', 10),
       Choice('4 - 10', 5),
       Choice('Lower / not found', 0),
@@ -75,7 +75,7 @@ final List<CheckSection> rubric = [
     const Check('Phone, address, hours on home page', _yesNo3),
     const Check('Menu as a web page (not only PDF)', _yesNo3),
     const Check('Clear Book / Order / Call button', _yesNo3),
-    yn('Restaurant schema markup', 2),
+    yn('Business schema markup on the website', 2),
   ]),
   CheckSection('Delivery apps (10)', [
     yn('Listed on Uber Eats, Deliveroo and/or Just Eat', 4),
@@ -87,7 +87,7 @@ final List<CheckSection> rubric = [
     yn('Book/order link in bio', 2),
   ]),
   CheckSection('AI search (5)', [
-    yn('Mentioned when asking AI for best restaurant in the area', 5),
+    yn('Mentioned when asking AI for the best business of this kind in the area', 5),
   ]),
 ];
 
@@ -144,7 +144,7 @@ class _HealthCheckScreenState extends State<HealthCheckScreen> {
         TextField(
           controller: _name,
           decoration: const InputDecoration(
-            labelText: 'Restaurant name and area',
+            labelText: 'Business name and area',
             border: OutlineInputBorder(),
           ),
           onChanged: (_) => setState(() {}),
@@ -233,11 +233,11 @@ class _HealthCheckScreenState extends State<HealthCheckScreen> {
   }
 
   void _showReport() {
-    final name = _name.text.trim().isEmpty ? 'Your restaurant' : _name.text;
+    final name = _name.text.trim().isEmpty ? 'Your business' : _name.text;
     final fixes = _topFixes
         .map((f) => '- ${f.$1.question} (+${f.$2} points)')
         .join('\n');
-    final report = 'Restaurant Health Check - $name\n\n'
+    final report = 'Business Health Check - $name\n\n'
         'Score: $_score/100 ($_grade)\n\n'
         'Top fixes:\n$fixes\n\n'
         'Want help fixing these? Yuvaraj, Meghna Marketing - 020 7624 2595.';

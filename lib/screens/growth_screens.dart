@@ -1303,8 +1303,8 @@ class ReviewCardScreen extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             const Text(
-              'Tip: put a card on every table, by the till and in takeaway '
-              'bags. Ask happy customers to scan it before they leave.',
+              'Tip: put a card at the counter, on tables or in waiting areas, '
+              'and on receipts or bags. Ask happy customers to scan it before they leave.',
               textAlign: TextAlign.center,
             ),
           ],
@@ -1382,7 +1382,7 @@ class LeadsScreen extends StatelessWidget {
             leading: const Icon(Icons.link),
             title: const Text('Your free Health Check link'),
             subtitle: const Text(
-                'Share it with restaurants and shops. They get a free score, '
+                'Share it with any local business. They get a free score, '
                 'then leave their details to book a call. They appear below.'),
             trailing: IconButton(
               tooltip: 'Open',
