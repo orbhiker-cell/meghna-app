@@ -75,7 +75,7 @@ class _TeamScreenState extends State<TeamScreen> {
             '(or Google). Add their email here first.\n'
             '• Manager: sees and works on every client.\n'
             '• Staff: sees only the clients you assign to them (in Customers).\n'
-            'Team members never see your GitHub key, Meghna Grill data or this screen.\n'
+            'Team members never see your backend keys, leads or this screen.\n'
             'All work (tasks, notes, reports, settings) is saved in your main '
             'account under each company. When someone leaves, switch them off '
             'or remove them: their access ends and all their work stays.'),

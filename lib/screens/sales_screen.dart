@@ -260,7 +260,7 @@ class _FollowUps extends StatelessWidget {
   static const _messages = [
     (
       'Same day, after the visit',
-      'Hi [name], Yuvaraj here from Meghna Grill. Thanks for your time '
+      'Hi [name], Yuvaraj here from Meghna Marketing. Thanks for your time '
           'today. I\'ll send your free health check by [day]. No obligation '
           'at all.'
     ),
@@ -413,8 +413,8 @@ class _BookLessons extends StatelessWidget {
     (
       '\$100M Offers (to read next)',
       'Alex Hormozi',
-      'Build offers people find hard to refuse, for Meghna Grill deals and '
-          'Meghna Marketing packages.'
+      'Build offers people find hard to refuse, for Meghna Marketing '
+          'packages.'
     ),
     (
       'Building a StoryBrand (to read next)',

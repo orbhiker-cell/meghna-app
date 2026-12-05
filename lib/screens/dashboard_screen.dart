@@ -1,78 +1,125 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 
-import '../data/demo_data.dart';
-import '../services/app_config.dart';
 import '../services/language.dart';
-import 'connected_screens.dart';
+import 'services_screen.dart' show adminEmail;
 
-/// Home screen: quick stats plus a tile for every module.
+/// Meghna Marketing agency home: your clients, leads and team at a glance.
+/// (Each restaurant, Meghna Grill included, is just one client in Customers.)
 class DashboardScreen extends StatelessWidget {
   const DashboardScreen({super.key, required this.onOpen});
 
-  /// Opens a module by its index in the navigation list.
-  final void Function(int) onOpen;
-
-  /// Position of the Settings screen in the menu.
-  static const settingsIndex = 14;
+  /// Opens a menu screen by its title.
+  final void Function(String title) onOpen;
 
   static const _tiles = [
-    (1, Icons.task_alt, 'Approvals', 'Approve review replies and posts'),
-    (2, Icons.bolt_outlined, 'Automations', 'Marketing jobs that run by themselves'),
-    (3, Icons.folder_outlined, 'Reports', 'Ranking, review and order results'),
-    (4, Icons.health_and_safety_outlined, 'Health Check',
-        'Free score out of 100 for any restaurant'),
-    (5, Icons.storefront_outlined, 'Business Profile',
-        'Posts, hours, menu and order links kept fresh'),
-    (6, Icons.star_outline, 'Reviews', 'Every customer review answered fast'),
-    (7, Icons.map_outlined, 'Map Ranking', 'Weekly position vs nearby rivals'),
-    (8, Icons.photo_camera_outlined, 'Social Autopilot',
-        'One photo, posted on every channel'),
-    (9, Icons.delivery_dining_outlined, 'Delivery Booster',
-        'More orders from delivery apps'),
-    (10, Icons.chat_outlined, 'Chat Orders', 'Orders by message, straight to the till'),
-    (11, Icons.insights_outlined, 'Weekly Report', 'Clear results every week'),
-    (12, Icons.record_voice_over_outlined, 'Sales Coach',
-        'Pitch, answers and follow-ups to win clients'),
+    (Icons.groups_outlined, 'Customers', 'Every client, their plan, work and results'),
+    (Icons.person_search_outlined, 'Leads', 'New businesses from your free check link'),
+    (Icons.task_alt, 'My Tasks', 'Work given to you and your team'),
+    (Icons.badge_outlined, 'Team', 'Staff logins and who works on what'),
+    (Icons.health_and_safety_outlined, 'Health Check', 'Score any business out of 100'),
+    (Icons.record_voice_over_outlined, 'Sales Coach', 'Pitch, answers and follow-ups to win clients'),
+    (Icons.translate, 'Language & Clock', 'Languages and world clocks'),
+    (Icons.palette_outlined, 'Theme', 'Colours and look of the app'),
   ];
 
   @override
   Widget build(BuildContext context) {
     final text = Theme.of(context).textTheme;
-    final unreplied = DemoData.reviews.where((r) => !r.replied).length;
-    final rank = DemoData.rankHistory.last.position;
-
+    final db = FirebaseFirestore.instance;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Text('${DemoData.client.name} · ${DemoData.client.area}',
-            style: text.headlineSmall),
-        const SizedBox(height: 4),
-        const SizedBox(height: 8),
-        // Backend link (GitHub) stays hidden: only a gentle prompt
-        // when live data is not switched on yet.
-        if (!AppConfig.instance.isConnected)
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.cloud_off_outlined),
-              title: const Text('Live data is not switched on yet'),
-              subtitle: const Text('Showing sample numbers for now.'),
-              trailing: FilledButton(
-                onPressed: () => onOpen(settingsIndex),
-                child: const Text('Switch on'),
-              ),
-            ),
-          ),
+        Text('Meghna Marketing', style: text.headlineSmall),
+        Text('Local marketing for restaurants and shops',
+            style: text.bodyMedium),
         const SizedBox(height: 16),
-        if (!AppConfig.instance.isConnected)
-        Wrap(spacing: 12, runSpacing: 12, children: [
-          _Stat(label: 'Maps position', value: '#$rank'),
-          _Stat(label: 'Reviews to answer', value: '$unreplied'),
-          _Stat(
-              label: 'Channels posting',
-              value: '${DemoData.socialChannels.length}'),
-        ]),
+        StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: db.collection('team').snapshots(),
+          builder: (context, teamSnap) {
+            final team = {
+              for (final d in teamSnap.data?.docs ?? const []) d.id.toLowerCase()
+            };
+            return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: db.collection('users').snapshots(),
+              builder: (context, snap) {
+                final clients = (snap.data?.docs ?? const [])
+                    .where((d) {
+                      final e = '${d.data()['email'] ?? ''}'.toLowerCase();
+                      return e != adminEmail && !team.contains(e);
+                    })
+                    .toList();
+                final paying = clients
+                    .where((d) => ['basic', 'growth', 'pro']
+                        .contains(d.data()['plan']))
+                    .length;
+                final paused =
+                    clients.where((d) => d.data()['paused'] == true).toList();
+                final alerts = clients
+                    .where((d) =>
+                        ((d.data()['seoAlerts'] as List?) ?? const [])
+                            .isNotEmpty)
+                    .toList();
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(spacing: 12, runSpacing: 12, children: [
+                      _Stat(
+                          icon: Icons.groups,
+                          label: 'Clients',
+                          value: '${clients.length}',
+                          onTap: () => onOpen('Customers')),
+                      _Stat(
+                          icon: Icons.workspace_premium,
+                          label: 'On a plan',
+                          value: '$paying',
+                          onTap: () => onOpen('Customers')),
+                      const _LeadsStat(),
+                      const _TasksStat(),
+                      _Stat(
+                          icon: Icons.badge,
+                          label: 'Team members',
+                          value: '${team.length}',
+                          onTap: () => onOpen('Team')),
+                    ]),
+                    if (alerts.isNotEmpty || paused.isNotEmpty) ...[
+                      const SizedBox(height: 20),
+                      Text('Needs attention', style: text.titleMedium),
+                      const SizedBox(height: 6),
+                      for (final d in alerts.take(5))
+                        Card(
+                          child: ListTile(
+                            leading: const Icon(Icons.campaign_outlined,
+                                color: Colors.orange),
+                            title: Text(
+                                '${d.data()['seoBusiness'] ?? d.data()['name'] ?? 'Client'}'),
+                            subtitle: Text(
+                                '${(d.data()['seoAlerts'] as List).first}',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis),
+                            onTap: () => onOpen('Customers'),
+                          ),
+                        ),
+                      for (final d in paused.take(5))
+                        Card(
+                          child: ListTile(
+                            leading: const Icon(Icons.pause_circle_outline,
+                                color: Colors.red),
+                            title: Text(
+                                '${d.data()['seoBusiness'] ?? d.data()['name'] ?? 'Client'}'),
+                            subtitle: const Text('Account paused'),
+                            onTap: () => onOpen('Customers'),
+                          ),
+                        ),
+                    ],
+                  ],
+                );
+              },
+            );
+          },
+        ),
         const SizedBox(height: 24),
-        Text('Modules', style: text.titleMedium),
+        Text('Tools', style: text.titleMedium),
         const SizedBox(height: 8),
         LayoutBuilder(builder: (context, c) {
           final cols = c.maxWidth > 900 ? 4 : c.maxWidth > 560 ? 3 : 2;
@@ -86,47 +133,91 @@ class DashboardScreen extends StatelessWidget {
             children: [
               for (var k = 0; k < _tiles.length; k++)
                 _ModuleTile(
-                  icon: _tiles[k].$2,
-                  title: tr(_tiles[k].$3),
-                  subtitle: _tiles[k].$4,
+                  icon: _tiles[k].$1,
+                  title: tr(_tiles[k].$2),
+                  subtitle: _tiles[k].$3,
                   color: _tileColors[k % _tileColors.length],
-                  onTap: () => onOpen(_tiles[k].$1),
+                  onTap: () => onOpen(_tiles[k].$2),
                 ),
             ],
           );
         }),
-        if (AppConfig.instance.isConnected) ...[
-          const SizedBox(height: 24),
-          const LiveDashboardPanel(),
-        ],
       ],
     );
   }
 }
 
+class _LeadsStat extends StatelessWidget {
+  const _LeadsStat();
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance
+          .collection('leads')
+          .where('status', isEqualTo: 'new')
+          .snapshots(),
+      builder: (context, snap) => _Stat(
+        icon: Icons.person_search,
+        label: 'New leads',
+        value: '${snap.data?.docs.length ?? 0}',
+      ),
+    );
+  }
+}
+
+class _TasksStat extends StatelessWidget {
+  const _TasksStat();
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance
+          .collectionGroup('tasks')
+          .limit(500)
+          .snapshots(),
+      builder: (context, snap) => _Stat(
+        icon: Icons.task_alt,
+        label: 'Open tasks',
+        value:
+            '${(snap.data?.docs ?? const []).where((d) => d.data()['status'] == 'open').length}',
+      ),
+    );
+  }
+}
+
 class _Stat extends StatelessWidget {
-  const _Stat({required this.label, required this.value});
+  const _Stat(
+      {required this.icon, required this.label, required this.value, this.onTap});
+  final IconData icon;
   final String label;
   final String value;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Container(
-      width: 170,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: scheme.primaryContainer,
-        borderRadius: BorderRadius.circular(16),
+    return InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: onTap,
+      child: Container(
+        width: 160,
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: scheme.primaryContainer,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(icon, color: scheme.onPrimaryContainer),
+          const SizedBox(height: 6),
+          Text(value,
+              style: Theme.of(context)
+                  .textTheme
+                  .headlineMedium
+                  ?.copyWith(color: scheme.onPrimaryContainer)),
+          Text(label, style: TextStyle(color: scheme.onPrimaryContainer)),
+        ]),
       ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(value,
-            style: Theme.of(context)
-                .textTheme
-                .headlineMedium
-                ?.copyWith(color: scheme.onPrimaryContainer)),
-        Text(label, style: TextStyle(color: scheme.onPrimaryContainer)),
-      ]),
     );
   }
 }
