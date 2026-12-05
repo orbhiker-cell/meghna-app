@@ -12,6 +12,7 @@ import 'screens/module_screens.dart';
 import 'screens/sales_screen.dart';
 import 'screens/connected_screens.dart';
 import 'screens/services_screen.dart';
+import 'screens/connect_screen.dart';
 import 'theme.dart';
 import 'services/app_config.dart';
 
@@ -139,6 +140,8 @@ final List<AppSection> sections = [
       (_) => const MyServicesScreen()),
   AppSection('Theme', Icons.palette_outlined,
       (_) => const ThemePickerScreen()),
+  AppSection('Connect Accounts', Icons.link,
+      (_) => const ConnectAccountsScreen()),
   AppSection('Customers', Icons.groups_outlined,
       (_) => const CustomersScreen()),
 ];
