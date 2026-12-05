@@ -1,6 +1,9 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
 import 'services_screen.dart' show adminEmail;
@@ -155,6 +158,34 @@ class _ConnectAccountsScreenState extends State<ConnectAccountsScreen> {
     }
   }
 
+  bool _connecting = false;
+
+  /// One click: opens Google's own sign-in, then comes back to the app.
+  Future<void> _connectGoogle() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    setState(() => _connecting = true);
+    try {
+      final res = await http.post(
+          Uri.parse('https://europe-west2-meghna-marketing.cloudfunctions.net/googleConnectStart'),
+          headers: {
+            'Authorization': 'Bearer ${await user.getIdToken()}',
+            'Content-Type': 'application/json',
+          },
+          body: '{}');
+      final j = jsonDecode(res.body);
+      if (res.statusCode != 200) throw Exception(j is Map ? j['error'] : 'Failed');
+      await launchUrl(Uri.parse('${j['url']}'), webOnlyWindowName: '_self');
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('$e'.replaceFirst('Exception: ', ''))));
+      }
+    } finally {
+      if (mounted) setState(() => _connecting = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
@@ -182,6 +213,45 @@ class _ConnectAccountsScreenState extends State<ConnectAccountsScreen> {
               style: TextStyle(color: scheme.error)),
         ],
         const SizedBox(height: 12),
+        Card(
+          color: scheme.primaryContainer,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Icon(Icons.bolt, color: scheme.onPrimaryContainer),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text('Connect Google in one click',
+                        style: t.titleMedium
+                            ?.copyWith(color: scheme.onPrimaryContainer)),
+                  ),
+                  if (_done['google'] == true)
+                    const Icon(Icons.check_circle, color: Colors.green),
+                ]),
+                const SizedBox(height: 6),
+                Text(
+                    'Sign in with the Google account that owns your business and tap Allow. '
+                    'We get access to your Business Profile and Search Console. '
+                    'We never see your password and you can remove access any time.',
+                    style: TextStyle(color: scheme.onPrimaryContainer)),
+                const SizedBox(height: 10),
+                FilledButton.icon(
+                  onPressed: _connecting ? null : _connectGoogle,
+                  icon: const Icon(Icons.login),
+                  label: Text(_done['google'] == true
+                      ? 'Reconnect Google'
+                      : 'Connect with Google'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text('Or connect each account by hand:', style: t.bodySmall),
+        const SizedBox(height: 8),
         for (final p in connectPlatforms)
           Card(
             clipBehavior: Clip.antiAlias,
