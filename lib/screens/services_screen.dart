@@ -308,6 +308,20 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   icon: const Icon(Icons.refresh),
                 ),
               ]),
+              if (isAdmin())
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: FilledButton.icon(
+                    onPressed: () async {
+                      final added = await showDialog<bool>(
+                          context: context,
+                          builder: (_) => const _AddClientDialog());
+                      if (added == true) setState(() => _f = _load());
+                    },
+                    icon: const Icon(Icons.add_business),
+                    label: const Text('Add client profile'),
+                  ),
+                ),
               const SizedBox(height: 8),
               for (final d in docs)
                 Builder(builder: (context) {
@@ -804,6 +818,104 @@ class _TasksBoxState extends State<_TasksBox> {
           ],
         ],
       ),
+    );
+  }
+}
+
+
+/// Owner adds a client profile without the client needing a login
+/// (e.g. your own restaurant). The client can still get a login later.
+class _AddClientDialog extends StatefulWidget {
+  const _AddClientDialog();
+
+  @override
+  State<_AddClientDialog> createState() => _AddClientDialogState();
+}
+
+class _AddClientDialogState extends State<_AddClientDialog> {
+  final _name = TextEditingController();
+  final _area = TextEditingController();
+  final _keywords = TextEditingController();
+  final _email = TextEditingController();
+  final _phone = TextEditingController();
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    for (final c in [_name, _area, _keywords, _email, _phone]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  String _cut(String v, int n) => v.length > n ? v.substring(0, n) : v;
+
+  Future<void> _save() async {
+    final name = _name.text.trim();
+    final area = _area.text.trim();
+    if (name.length < 2 || area.length < 2) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Add the business name and area.')));
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final ref = FirebaseFirestore.instance.collection('users').doc();
+      await ref.set({
+        'name': _cut(name, 100),
+        'email': _cut(_email.text.trim().toLowerCase(), 200),
+        'phone': _cut(_phone.text.trim(), 30),
+        'seoBusiness': _cut(name, 100),
+        'seoArea': _cut(area, 120),
+        'seoKeywords': _cut(_keywords.text.trim(), 200),
+        'managed': true,
+        'plan': 'none',
+        'updatedAt': FieldValue.serverTimestamp(),
+        'servicesUpdated': FieldValue.serverTimestamp(),
+      });
+      await logActivity(ref.id, 'Client profile added by the owner.');
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Could not add: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    InputDecoration d(String l, [String? h]) => InputDecoration(
+        labelText: l, hintText: h, border: const OutlineInputBorder());
+    return AlertDialog(
+      title: const Text('Add client profile'),
+      content: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: _name, decoration: d('Business name')),
+          const SizedBox(height: 10),
+          TextField(
+              controller: _area,
+              decoration: d('Area or postcode', "e.g. St John's Wood, London")),
+          const SizedBox(height: 10),
+          TextField(
+              controller: _keywords,
+              decoration: d('Search words (optional)',
+                  'e.g. indian restaurant near me, curry nw8')),
+          const SizedBox(height: 10),
+          TextField(controller: _email, decoration: d('Contact email (optional)')),
+          const SizedBox(height: 10),
+          TextField(controller: _phone, decoration: d('Phone (optional)')),
+        ]),
+      ),
+      actions: [
+        TextButton(
+            onPressed: _busy ? null : () => Navigator.pop(context, false),
+            child: const Text('Cancel')),
+        FilledButton(
+            onPressed: _busy ? null : _save, child: const Text('Add client')),
+      ],
     );
   }
 }
