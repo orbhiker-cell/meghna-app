@@ -100,6 +100,12 @@ class AuthService {
   Future<void> saveProfile(UserProfile p) async {
     final u = user;
     if (u == null) throw StateError('Not signed in');
+    // Right after the email is confirmed, the login pass still says
+    // "not confirmed". Refresh it so the database lets the save through.
+    try {
+      await u.reload();
+      await u.getIdToken(true);
+    } catch (_) {}
     await _doc(u.uid).set(p.toMap(), SetOptions(merge: true));
     if (p.name.trim().isNotEmpty && u.displayName != p.name.trim()) {
       await u.updateDisplayName(p.name.trim());
