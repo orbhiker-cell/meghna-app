@@ -116,7 +116,9 @@ String friendlyAuthError(Object e) {
       case 'email-already-in-use':
         return 'An account with this email already exists. Try signing in.';
       case 'weak-password':
-        return 'Please use a stronger password (at least 8 characters).';
+      case 'password-does-not-meet-requirements':
+        return 'Please use a stronger password: at least 10 characters, '
+            'with a capital letter, a small letter and a number.';
       case 'user-not-found':
       case 'wrong-password':
       case 'invalid-credential':
