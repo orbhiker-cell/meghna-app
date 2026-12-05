@@ -1,7 +1,7 @@
 name: meghna_marketing
 description: Meghna Marketing - all-in-one marketing app for restaurants.
 publish_to: 'none'
-version: 0.9.0+9
+version: 0.9.1+10
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -9,6 +9,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  intl: any
+  timezone: '>=0.9.4 <1.0.0'
   http: ^1.2.0
   firebase_core: ^3.6.0
   firebase_auth: ^5.3.0
