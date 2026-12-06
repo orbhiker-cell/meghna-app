@@ -332,6 +332,8 @@ class ClientToolsRow extends StatelessWidget {
             ('Map grid', Icons.grid_on, MapGridScreen(uid: uid)),
             ('AI search', Icons.auto_awesome, AiSearchScreen(uid: uid)),
             ('Search Console', Icons.query_stats, Scaffold(body: ListView(padding: const EdgeInsets.all(16), children: [SearchConsoleCard(uid: uid)]))),
+            ('Website visitors', Icons.bar_chart, Scaffold(body: ListView(padding: const EdgeInsets.all(16), children: [Ga4Card(uid: uid)]))),
+            ('Proof of work', Icons.insights, ProofScreen(uid: uid)),
             ('Competitors', Icons.leaderboard_outlined, CompetitorWatchScreen(uid: uid)),
           ])
             ActionChip(
@@ -2018,8 +2020,11 @@ class ServiceReports extends StatelessWidget {
                 case 'website_seo':
                   return [
                     SearchConsoleCard(uid: id),
+                    const SizedBox(height: 12),
+                    Ga4Card(uid: id),
                     const SizedBox(height: 8),
                     ServiceResultsBlock(uid: id, sid: sid),
+                    open('What our work changed', Icons.insights, ProofScreen(uid: uid)),
                     open('AI search check', Icons.auto_awesome, AiSearchScreen(uid: uid)),
                   ];
                 case 'whatsapp_orders':

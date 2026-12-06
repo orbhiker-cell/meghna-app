@@ -2789,6 +2789,7 @@ class _SearchConsoleCardState extends State<SearchConsoleCard> {
                   ]),
                 ),
             ],
+            _SearchWins(uid: widget.uid, g: g),
             if (g['at'] is Timestamp) _Note('${g['site']} · updated ${_when(g['at'])} · refreshes every Monday'),
           ],
           if (connected && g.isEmpty && _isStaffSide)
@@ -2812,6 +2813,271 @@ class _SearchConsoleCardState extends State<SearchConsoleCard> {
               ),
             ),
         ]);
+      },
+    );
+  }
+}
+
+// ===========================================================================
+// Search wins: searches where the site shows but sits just off the top 3,
+// with AI advice for each.
+class _SearchWins extends StatefulWidget {
+  const _SearchWins({required this.uid, required this.g});
+  final String uid;
+  final Map g;
+  @override
+  State<_SearchWins> createState() => _SearchWinsState();
+}
+
+class _SearchWinsState extends State<_SearchWins> {
+  bool _busy = false;
+
+  Future<void> _tips() async {
+    setState(() => _busy = true);
+    try {
+      await _callApi('searchWinsAi', {'uid': widget.uid});
+    } catch (e) {
+      if (mounted) _toast(context, _err(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wins = ((widget.g['wins'] as List?) ?? const []).map((e) => e as Map).toList();
+    if (wins.isEmpty) return const SizedBox.shrink();
+    final tips = {for (final t in ((widget.g['tips'] as List?) ?? const [])) '${(t as Map)['q']}': t};
+    final t = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: _Section('Search wins to go after', icon: Icons.trending_up, [
+        const Text('These searches already show the website, but just below the top 3, where most clicks go. '
+            'Moving them up is the quickest way to get more customers from Google.'),
+        const SizedBox(height: 8),
+        for (final w in wins)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('"${w['q']}"', style: t.titleSmall),
+              Text('Position ${w['p']} · shown ${w['i']} times · ${w['c']} clicks'
+                  '${(w['gain'] ?? 0) > 0 ? ' · about ${w['gain']} more clicks a month in the top 3' : ''}',
+                  style: t.bodySmall),
+              if (tips['${w['q']}'] != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    const Icon(Icons.lightbulb_outline, size: 16),
+                    const SizedBox(width: 6),
+                    Expanded(
+                        child: Text('${tips['${w['q']}']['action']}'
+                            '${'${tips['${w['q']}']['where']}'.isEmpty ? '' : ' (${tips['${w['q']}']['where']})'}')),
+                  ]),
+                ),
+            ]),
+          ),
+        const _Note('"More clicks" is a rough guide: top 3 results usually get about 15 in every 100 searches.'),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: FilledButton.tonalIcon(
+            onPressed: _busy ? null : _tips,
+            icon: _busy
+                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.auto_awesome, size: 18),
+            label: Text(tips.isEmpty ? 'Get AI advice for each search' : 'Write new advice'),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+// ===========================================================================
+// Google Analytics 4 card: visitors, where they came from, key actions.
+class Ga4Card extends StatefulWidget {
+  const Ga4Card({super.key, required this.uid});
+  final String uid;
+  @override
+  State<Ga4Card> createState() => _Ga4CardState();
+}
+
+class _Ga4CardState extends State<Ga4Card> {
+  bool _busy = false;
+
+  Future<void> _run(String fn) async {
+    setState(() => _busy = true);
+    try {
+      final j = await _callApi(fn, {'uid': widget.uid});
+      if (fn == 'googleConnectStart') await launchUrl(Uri.parse('${j['url']}'), webOnlyWindowName: '_self');
+    } catch (e) {
+      if (mounted) _toast(context, _err(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(widget.uid).snapshots(),
+      builder: (context, snap) {
+        final u = snap.data?.data() ?? {};
+        final a = (u['ga4Data'] as Map?) ?? const {};
+        final connected = ((u['connections'] as Map?) ?? const {})['google'] == true;
+        String chg(num now, num? before) {
+          if (before == null || before == 0) return '';
+          final pc = ((now - before) / before * 100).round();
+          return pc == 0 ? 'same as before' : '${pc > 0 ? '+' : ''}$pc% vs previous 4 weeks';
+        }
+
+        final channels = ((a['channels'] as List?) ?? const []).map((e) => e as Map).toList();
+        final pages = ((a['pages'] as List?) ?? const []).map((e) => e as Map).toList();
+        final events = ((a['events'] as List?) ?? const []).map((e) => e as Map).toList();
+        final t = Theme.of(context).textTheme;
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (a.isEmpty)
+            const _Note('See how many people visit the website, where they come from (Google, Maps, social, ads) '
+                'and how many book, call or order. Uses Google Analytics.')
+          else ...[
+            Text('Website visitors, last 4 weeks', style: t.labelLarge),
+            const SizedBox(height: 6),
+            _Metrics([
+              ('Visits', '${a['sessions']}', chg((a['sessions'] ?? 0) as num, a['prevSessions'] as num?)),
+              ('People', '${a['users']}', chg((a['users'] ?? 0) as num, a['prevUsers'] as num?)),
+              ('Key actions', '${a['keyEvents']}', chg((a['keyEvents'] ?? 0) as num, a['prevKeyEvents'] as num?)),
+            ]),
+            if (channels.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text('Where visitors came from', style: t.titleSmall),
+              for (final c in channels)
+                Row(children: [
+                  Expanded(child: Text('${c['n']}')),
+                  Text('${c['s']} visits${(c['k'] ?? 0) > 0 ? ' · ${c['k']} actions' : ''}', style: t.bodySmall),
+                ]),
+            ],
+            if (events.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text('Key actions', style: t.titleSmall),
+              for (final e in events)
+                Row(children: [Expanded(child: Text('${e['n']}')), Text('${e['k']}', style: t.bodySmall)]),
+            ] else if ((a['keyEvents'] ?? 0) == 0)
+              const _Note('No key actions are set up in Google Analytics yet (for example booking, call or order clicks). '
+                  'Setting these up shows which marketing brings real customers.'),
+            if (pages.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text('Most visited first pages', style: t.titleSmall),
+              for (final p in pages)
+                Row(children: [Expanded(child: Text('${p['p']}', overflow: TextOverflow.ellipsis)), Text('${p['s']}', style: t.bodySmall)]),
+            ],
+            if (a['at'] is Timestamp) _Note('${a['property']} · updated ${_when(a['at'])} · refreshes every Monday'),
+          ],
+          Wrap(spacing: 8, children: [
+            if (connected)
+              TextButton.icon(
+                onPressed: _busy ? null : () => _run('ga4Now'),
+                icon: const Icon(Icons.refresh, size: 18),
+                label: Text(a.isEmpty ? 'Get website visitor figures' : 'Refresh'),
+              ),
+            if (_isStaffSide)
+              TextButton.icon(
+                onPressed: _busy ? null : () => _run('googleConnectStart'),
+                icon: const Icon(Icons.link, size: 18),
+                label: Text(connected ? 'Reconnect Google (adds Analytics)' : 'Connect Google for this client'),
+              ),
+          ]),
+        ]);
+      },
+    );
+  }
+}
+
+// ===========================================================================
+// "What our work changed": each profile change and posted post, with Google
+// clicks and times shown in the 14 days before and after.
+class ProofScreen extends StatelessWidget {
+  const ProofScreen({super.key, this.uid});
+  final String? uid;
+
+  @override
+  Widget build(BuildContext context) {
+    final id = uid ?? _me();
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(id).snapshots(),
+      builder: (context, us) {
+        final hist = (((us.data?.data() ?? {})['gscData'] as Map?)?['hist'] as Map?) ?? const {};
+        return FutureBuilder<List<QuerySnapshot<Map<String, dynamic>>>>(
+          future: Future.wait([
+            _user(id).collection('profileChanges').orderBy('at', descending: true).limit(40).get(),
+            _user(id).collection('posts').where('status', isEqualTo: 'posted').limit(200).get(),
+          ]),
+          builder: (context, snap) {
+            if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+            final items = <(DateTime, String)>[];
+            for (final d in snap.data![0].docs) {
+              final at = d.data()['at'];
+              if (at is Timestamp) items.add((at.toDate(), 'Profile change: ${d.data()['field'] ?? ''}'));
+            }
+            for (final d in snap.data![1].docs) {
+              final dt = DateTime.tryParse('${d.data()['date'] ?? ''}');
+              final topic = '${d.data()['topic'] ?? d.data()['caption'] ?? 'Post'}';
+              if (dt != null) items.add((dt, 'Post: ${topic.length > 60 ? '${topic.substring(0, 60)}…' : topic}'));
+            }
+            items.sort((a, b) => b.$1.compareTo(a.$1));
+            final days = hist.keys.map((k) => '$k').toList()..sort();
+            final last = days.isEmpty ? null : DateTime.parse(days.last);
+            String key(DateTime d) => d.toIso8601String().substring(0, 10);
+            (double, double, int) avg(DateTime from, int n) {
+              var c = 0.0, i = 0.0, k = 0;
+              for (var x = 0; x < n; x++) {
+                final v = hist[key(from.add(Duration(days: x)))];
+                if (v is List && v.length == 2) {
+                  c += (v[0] as num).toDouble();
+                  i += (v[1] as num).toDouble();
+                  k++;
+                }
+              }
+              return k == 0 ? (0, 0, 0) : (c / k, i / k, k);
+            }
+
+            String pct(double a, double b) {
+              if (a == 0) return b > 0 ? 'up from zero' : 'no change';
+              final p = ((b - a) / a * 100).round();
+              return '${p > 0 ? '+' : ''}$p%';
+            }
+
+            final t = Theme.of(context).textTheme;
+            return ListView(padding: const EdgeInsets.all(16), children: [
+              const Text('Every change to the Google profile and every post, with how many people found the business '
+                  'on Google in the 2 weeks before and after.'),
+              const SizedBox(height: 4),
+              const _Note('Google figures arrive about 3 days late. Changes close together share the same weeks, '
+                  'and seasons and holidays also move the numbers, so read this as a guide, not exact proof.'),
+              if (hist.isEmpty)
+                const _Note('No Google history yet. Connect Google and get the Search Console figures first.'),
+              if (items.isEmpty) const Padding(padding: EdgeInsets.only(top: 12), child: Text('No changes or posted posts yet.')),
+              for (final it in items)
+                Builder(builder: (context) {
+                  final d0 = DateTime(it.$1.year, it.$1.month, it.$1.day);
+                  final before = avg(d0.subtract(const Duration(days: 14)), 14);
+                  final after = avg(d0.add(const Duration(days: 1)), 14);
+                  final ready = last != null && after.$3 > 0;
+                  return Card(
+                    child: ListTile(
+                      title: Text(it.$2),
+                      subtitle: Text(!ready || before.$3 == 0
+                          ? '${key(d0)} · still measuring (Google figures not in yet)'
+                          : '${key(d0)} · clicks a day ${before.$1.toStringAsFixed(1)} → ${after.$1.toStringAsFixed(1)} '
+                              '(${pct(before.$1, after.$1)}) · shown a day ${before.$2.toStringAsFixed(0)} → '
+                              '${after.$2.toStringAsFixed(0)} (${pct(before.$2, after.$2)})'
+                              '${after.$3 < 14 ? ' · ${after.$3} of 14 days so far' : ''}'),
+                      leading: Icon(it.$2.startsWith('Post') ? Icons.campaign_outlined : Icons.edit_note),
+                    ),
+                  );
+                }),
+              if (items.isNotEmpty) Text('Showing the last 40 profile changes and posted posts.', style: t.bodySmall),
+            ]);
+          },
+        );
       },
     );
   }
