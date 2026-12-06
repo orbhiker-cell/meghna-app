@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import 'package:http/http.dart' as http;
 import 'connected_screens.dart' show MarkdownView;
+import 'countries.dart';
 
 const backendUrl =
     'https://europe-west2-meghna-marketing.cloudfunctions.net/localSeo';
@@ -52,6 +53,7 @@ class _LocalSeoScreenState extends State<LocalSeoScreen> {
   final _area = TextEditingController();
   final _keywords = TextEditingController();
   Map<String, dynamic> _data = {};
+  String _country = 'GB';
   bool _loading = true;
   String? _busy;
 
@@ -82,6 +84,7 @@ class _LocalSeoScreenState extends State<LocalSeoScreen> {
       _business.text = (m['seoBusiness'] as String?) ?? _business.text;
       _area.text = (m['seoArea'] as String?) ?? _area.text;
       _keywords.text = (m['seoKeywords'] as String?) ?? _keywords.text;
+      _country = (m['seoCountry'] as String?) ?? _country;
       _loading = false;
     });
   }
@@ -98,6 +101,7 @@ class _LocalSeoScreenState extends State<LocalSeoScreen> {
     await _doc.set({
       'seoBusiness': b.substring(0, b.length.clamp(0, 100)),
       'seoArea': a.substring(0, a.length.clamp(0, 120)),
+      'seoCountry': _country,
       'seoKeywords': _keywords.text.trim().substring(
           0, _keywords.text.trim().length.clamp(0, 200)),
       'seoStatus': 'requested',
@@ -143,10 +147,24 @@ class _LocalSeoScreenState extends State<LocalSeoScreen> {
                 border: OutlineInputBorder()),
           ),
           const SizedBox(height: 12),
+          Card(
+            margin: EdgeInsets.zero,
+            child: ListTile(
+              leading: Text(countryByIso(_country).flag, style: const TextStyle(fontSize: 26)),
+              title: Text(countryByIso(_country).name),
+              subtitle: const Text('Country where the business is'),
+              trailing: const Icon(Icons.expand_more),
+              onTap: () async {
+                final c = await showCountryPicker(context);
+                if (c != null) setState(() => _country = c.iso);
+              },
+            ),
+          ),
+          const SizedBox(height: 12),
           TextField(
             controller: _area,
             decoration: const InputDecoration(
-                labelText: 'Address or postcode',
+                labelText: 'Address, city or postcode',
                 border: OutlineInputBorder()),
           ),
           const SizedBox(height: 12),

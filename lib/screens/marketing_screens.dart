@@ -9,12 +9,22 @@ part of 'growth_screens.dart';
 String joinLink(String uid, {String ref = ''}) =>
     'https://orbhiker-cell.github.io/meghna-app/join.html?c=$uid${ref.isEmpty ? '' : '&ref=$ref'}';
 
-/// UK mobile to WhatsApp format (07... -> 447...).
+/// Phone to WhatsApp format: +CC kept, local 0... numbers get the
+/// client's country code (07... in the UK -> 447...).
+String _dial = '44';
 String _waPhone(String p) {
-  var d = p.replaceAll(RegExp(r'[^0-9]'), '');
-  if (d.startsWith('00')) d = d.substring(2);
-  if (d.startsWith('0')) d = '44${d.substring(1)}';
+  final plus = p.trim().startsWith('+');
+  final d = p.replaceAll(RegExp(r'[^0-9]'), '');
+  if (plus) return d;
+  if (d.startsWith('00')) return d.substring(2);
+  if (d.startsWith('0')) return '$_dial${d.substring(1)}';
+  if (d.length <= 10) return '$_dial$d';
   return d;
+}
+
+/// Remembers the client's country code for WhatsApp links.
+void _useCountry(Map<String, dynamic> u) {
+  _dial = countryByIso('${u['seoCountry'] ?? 'GB'}').dial;
 }
 
 Future<void> _openUrl(BuildContext context, String url) async {
@@ -141,6 +151,7 @@ class ReviewsScreen extends StatelessWidget {
             .map((e) => (e as Map).cast<String, dynamic>())
             .toList();
         final biz = '${u['seoBusiness'] ?? u['name'] ?? 'us'}';
+        _useCountry(u);
         return ListView(padding: const EdgeInsets.all(16), children: [
           _Metrics([
             ('Rating', '${d['rating'] ?? '-'}', ''),
@@ -394,6 +405,12 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    _user(_id).get().then((s) => _useCountry(s.data() ?? {}));
+  }
+
+  @override
   Widget build(BuildContext context) {
     final link = joinLink(_id);
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
@@ -579,39 +596,54 @@ Future<String?> _ask(BuildContext context, String title, String hint) {
 // ---------------------------------------------------------------------------
 // 5. Seasonal campaign calendar.
 class _Moment {
-  const _Moment(this.date, this.name, this.idea, {this.food = false, this.approx = false});
+  const _Moment(this.date, this.name, this.idea,
+      {this.food = false, this.approx = false, this.only = const []});
   final String date;
   final String name;
   final String idea;
   final bool food;
   final bool approx;
+  /// Countries this day is for. Empty = everywhere.
+  final List<String> only;
 }
 
 const _moments = <_Moment>[
+  // Dates for 2027. Moon-based festivals can move by a day.
   _Moment('2026-12-25', 'Christmas Day', 'Christmas opening hours, festive menu or gift ideas, and a warm thank-you to customers'),
-  _Moment('2026-12-26', 'Boxing Day', 'Boxing Day offer or opening hours'),
+  _Moment('2026-12-26', 'Boxing Day', 'Boxing Day offer or opening hours', only: ['GB', 'IE', 'AU', 'NZ', 'CA', 'ZA']),
   _Moment('2026-12-31', 'New Year\'s Eve', 'New Year\'s Eve plans, bookings and thank you for the year'),
   _Moment('2027-01-05', 'New Year, new you', 'A fresh start offer for January'),
-  _Moment('2027-01-25', 'Burns Night', 'Burns Night special', food: true),
+  _Moment('2027-01-15', 'Pongal and Makar Sankranti', 'Happy Pongal greetings and festive special', only: ['IN', 'LK', 'MY', 'SG']),
+  _Moment('2027-01-25', 'Burns Night', 'Burns Night special', food: true, only: ['GB']),
+  _Moment('2027-01-26', 'Australia Day', 'Australia Day post', only: ['AU']),
+  _Moment('2027-01-26', 'Republic Day (India)', 'Republic Day greetings', only: ['IN']),
   _Moment('2027-02-06', 'Chinese New Year', 'Celebrate Chinese New Year with customers'),
-  _Moment('2027-02-09', 'Pancake Day', 'Pancake Day treat', food: true),
+  _Moment('2027-02-08', 'Ramadan begins', 'Ramadan Kareem greetings and opening hours for iftar', approx: true),
+  _Moment('2027-02-09', 'Pancake Day', 'Pancake Day treat', food: true, only: ['GB', 'IE', 'AU', 'NZ', 'CA']),
   _Moment('2027-02-14', 'Valentine\'s Day', 'Valentine\'s Day offer for couples, book early'),
-  _Moment('2027-03-07', 'Mother\'s Day (UK)', 'Treat Mum: Mother\'s Day offer or gift'),
+  _Moment('2027-03-07', 'Mother\'s Day (UK)', 'Treat Mum: Mother\'s Day offer or gift', only: ['GB', 'IE']),
   _Moment('2027-03-10', 'Eid al-Fitr', 'Eid Mubarak greetings and Eid offer', approx: true),
-  _Moment('2027-03-17', 'St Patrick\'s Day', 'St Patrick\'s Day fun post'),
+  _Moment('2027-03-17', 'St Patrick\'s Day', 'St Patrick\'s Day fun post', only: ['GB', 'IE', 'US', 'CA', 'AU']),
   _Moment('2027-03-22', 'Holi', 'Happy Holi, festival of colours', approx: true),
   _Moment('2027-03-28', 'Easter Sunday', 'Easter opening hours and Easter offer'),
-  _Moment('2027-04-14', 'Tamil New Year and Vaisakhi', 'New Year greetings and festive special'),
-  _Moment('2027-05-03', 'Early May bank holiday', 'Bank holiday weekend opening hours and offer'),
+  _Moment('2027-04-14', 'Tamil New Year and Vaisakhi', 'New Year greetings and festive special', only: ['IN', 'LK', 'GB', 'MY', 'SG', 'CA']),
+  _Moment('2027-05-03', 'Early May bank holiday', 'Bank holiday weekend opening hours and offer', only: ['GB']),
+  _Moment('2027-05-09', 'Mother\'s Day', 'Treat Mum: Mother\'s Day offer or gift', only: ['US', 'CA', 'AU', 'NZ', 'IN', 'DE', 'IT', 'JP', 'SG', 'MY', 'ZA']),
   _Moment('2027-05-17', 'Eid al-Adha', 'Eid al-Adha greetings', approx: true),
-  _Moment('2027-05-31', 'Spring bank holiday', 'Bank holiday opening hours and offer'),
+  _Moment('2027-05-31', 'Spring bank holiday', 'Bank holiday opening hours and offer', only: ['GB']),
+  _Moment('2027-05-31', 'Memorial Day', 'Memorial Day weekend hours and offer', only: ['US']),
   _Moment('2027-06-20', 'Father\'s Day', 'Treat Dad: Father\'s Day offer'),
-  _Moment('2027-07-23', 'School summer holidays', 'Summer holiday offer for families'),
-  _Moment('2027-08-30', 'Summer bank holiday', 'Last summer bank holiday offer'),
+  _Moment('2027-07-01', 'Canada Day', 'Canada Day post', only: ['CA']),
+  _Moment('2027-07-04', 'Independence Day (US)', '4th of July post and hours', only: ['US']),
+  _Moment('2027-07-23', 'School summer holidays', 'Summer holiday offer for families', only: ['GB']),
+  _Moment('2027-08-15', 'Independence Day (India)', 'Independence Day greetings', only: ['IN']),
+  _Moment('2027-08-30', 'Summer bank holiday', 'Last summer bank holiday offer', only: ['GB']),
+  _Moment('2027-09-06', 'Labor Day', 'Labor Day weekend offer', only: ['US', 'CA']),
   _Moment('2027-09-06', 'Back to school', 'Back to school or back to work offer'),
   _Moment('2027-10-29', 'Diwali', 'Happy Diwali greetings and festive special', approx: true),
   _Moment('2027-10-31', 'Halloween', 'Halloween fun post or spooky special'),
-  _Moment('2027-11-05', 'Bonfire Night', 'Bonfire Night post'),
+  _Moment('2027-11-05', 'Bonfire Night', 'Bonfire Night post', only: ['GB']),
+  _Moment('2027-11-25', 'Thanksgiving', 'Thanksgiving greetings and hours', only: ['US']),
   _Moment('2027-11-26', 'Black Friday', 'Black Friday offer, limited time'),
   _Moment('2027-12-25', 'Christmas Day', 'Christmas opening hours and festive menu or gift ideas'),
 ];
@@ -661,7 +693,11 @@ class _SeasonalCampaignsScreenState extends State<SeasonalCampaignsScreen> {
         final food = ['restaurant', 'takeaway', 'cafe', 'food', 'bakery', 'bar', 'pub']
             .any(type.contains);
         final today = DateTime.now().toIso8601String().substring(0, 10);
-        final list = _moments.where((m) => m.date.compareTo(today) >= 0 && (!m.food || food)).toList();
+        final cc = '${u['seoCountry'] ?? 'GB'}';
+        final list = _moments
+            .where((m) => m.date.compareTo(today) >= 0 && (!m.food || food) &&
+                (m.only.isEmpty || m.only.contains(cc)))
+            .toList();
         return ListView(padding: const EdgeInsets.all(16), children: [
           const Text('Big days coming up. Tap "Make post" and AI writes it and puts it in your '
               'Content Calendar 5 days before, ready to check and approve.'),
@@ -950,7 +986,7 @@ const serviceResultFields = <String, List<String>>{
   'website_seo': ['Website visits', 'Google search clicks', 'Calls from website'],
   'whatsapp_orders': ['Messages sent', 'Orders from WhatsApp'],
   'virtual_tour': ['Tour views', 'Photos added'],
-  'paid_ads': ['Ad spend £', 'Clicks', 'Leads or bookings'],
+  'paid_ads': ['Ad spend', 'Clicks', 'Leads or bookings'],
   'press_creators': ['Creator visits', 'Articles and mentions', 'People reached'],
 };
 
@@ -988,9 +1024,9 @@ class ServiceResultsBlock extends StatelessWidget {
           for (final f in fields)
             if (shown[f] is num) (f, _fmt(shown[f] as num), chg(f)),
         ];
-        if (sid == 'paid_ads' && shown['Ad spend £'] is num && shown['Leads or bookings'] is num &&
+        if (sid == 'paid_ads' && shown['Ad spend'] is num && shown['Leads or bookings'] is num &&
             (shown['Leads or bookings'] as num) > 0) {
-          items.add(('Cost per lead', '£${((shown['Ad spend £'] as num) / (shown['Leads or bookings'] as num)).toStringAsFixed(2)}', ''));
+          items.add(('Cost per lead', '${((shown['Ad spend'] as num) / (shown['Leads or bookings'] as num)).toStringAsFixed(2)}', ''));
         }
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (items.isNotEmpty) ...[
@@ -1052,7 +1088,7 @@ class ServiceResultsBlock extends StatelessWidget {
     if (ok != true) return;
     final values = <String, num>{};
     for (final f in fields) {
-      final n = num.tryParse(ctrls[f]!.text.replaceAll(RegExp(r'[£,\s]'), ''));
+      final n = num.tryParse(ctrls[f]!.text.replaceAll(RegExp(r'[£\$€₹,\s]'), ''));
       if (n != null) values[f] = n;
     }
     final m = _month(DateTime.now());
