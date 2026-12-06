@@ -1151,6 +1151,123 @@ functions.http('aiWrite', async (req, res) => {
 // ---------------------------------------------------------------------------
 // AI search check: does Gemini with Google Search recommend this business?
 // POST { uid }  -> saves users/{uid}.aiVisibility
+// ---------------------------------------------------------------------------
+// AI PR: find local media (papers, blogs, food writers, podcasts, guides) that
+// AI tools and people read, draft pitches, and watch for new mentions.
+function jsonList(text) {
+  const m = String(text || '').match(/\[[\s\S]*\]/);
+  try { const v = JSON.parse(m ? m[0] : '[]'); return Array.isArray(v) ? v : []; } catch (_) { return []; }
+}
+const cleanUrl = (u) => { const s = String(u || '').trim(); return /^https?:\/\/[^\s]+$/.test(s) ? s.slice(0, 300) : ''; };
+
+function aiCitedSites(u) {
+  const count = {};
+  for (const r of (((u.aiVisibility || {}).results) || [])) {
+    for (const s of (r.sources || [])) {
+      const d = String(s.title || '').toLowerCase().replace(/^www\./, '').trim();
+      if (d && d.includes('.')) count[d] = (count[d] || 0) + 1;
+    }
+  }
+  return Object.entries(count).sort((a, b) => b[1] - a[1]).slice(0, 15).map(([site, n]) => ({ site, n }));
+}
+
+async function prFindFor(ref, u) {
+  const { biz, area, type } = bizInfo(u);
+  if (!area) throw new Error('no area');
+  const cited = aiCitedSites(u).map((x) => x.site);
+  const prompt = [
+    `Find up to 15 real media outlets and writers that cover ${type}s in ${area}` + (u.seoCountry ? ` (country code ${region(u.seoCountry)})` : '') + '.',
+    'Include local newspapers and news sites, food or lifestyle blogs and magazines, "best of" guide sites, local podcasts and social creators who review places.',
+    cited.length ? `AI search tools already quote these sites for this area, include them if they publish reviews or guides: ${cited.join(', ')}.` : '',
+    'Only outlets that really exist. For each give: name, type (newspaper, blog, magazine, guide, podcast, creator, directory), url (homepage), contactUrl (their contact, tips or submit page if known, else the homepage), why (one short line on why they fit), aiCited (true if it is one of the AI-quoted sites).',
+    'Do not include personal email addresses or phone numbers.',
+    'Reply with only a JSON array of objects.',
+  ].filter(Boolean).join('\n');
+  const r = await gemini(prompt, { search: true, temperature: 0.2 });
+  const list = jsonList(r.text).slice(0, 15).map((o) => ({
+    name: String(o.name || '').slice(0, 100), type: String(o.type || 'blog').toLowerCase().slice(0, 20),
+    url: cleanUrl(o.url), contactUrl: cleanUrl(o.contactUrl) || cleanUrl(o.url),
+    why: String(o.why || '').slice(0, 200), aiCited: o.aiCited === true,
+  })).filter((o) => o.name && o.url);
+  const col = ref.collection('prList');
+  const have = new Set((await col.get()).docs.map((d) => String(d.get('url') || '').replace(/\/+$/, '').toLowerCase()));
+  let added = 0;
+  for (const o of list) {
+    const key = o.url.replace(/\/+$/, '').toLowerCase();
+    if (have.has(key)) continue;
+    have.add(key);
+    await col.add({ ...o, status: 'new', by: 'ai', at: admin.firestore.FieldValue.serverTimestamp() });
+    added++;
+  }
+  await logActivity(ref, `AI PR: found ${list.length} media outlets (${added} new) for the media list.`);
+  return { found: list.length, added };
+}
+
+async function prMonitorFor(ref, u) {
+  const { biz, area } = bizInfo(u);
+  if (!biz) return [];
+  const prompt = `Find news articles, blog posts, guides and lists published in the last 60 days that mention "${biz}"` +
+    (area ? ` in ${area}` : '') + '. Only real pages that name this exact business. For each: title, source (site name), url, date (YYYY-MM-DD if known). Reply with only a JSON array; [] if none.';
+  const r = await gemini(prompt, { search: true, temperature: 0.1 });
+  const found = jsonList(r.text).slice(0, 15).map((o) => ({
+    title: String(o.title || '').slice(0, 200), source: String(o.source || '').slice(0, 80),
+    url: cleanUrl(o.url), date: String(o.date || '').slice(0, 10),
+  })).filter((o) => o.title && o.url);
+  const old = (((u.prData || {}).mentions) || []);
+  const oldUrls = new Set(old.map((m) => m.url));
+  const fresh = found.filter((m) => !oldUrls.has(m.url));
+  const mentions = [...fresh.map((m) => ({ ...m, isNew: true })), ...old.map((m) => ({ ...m, isNew: false }))].slice(0, 40);
+  await ref.set({ prData: { mentions, checkedAt: admin.firestore.FieldValue.serverTimestamp(), cited: aiCitedSites(u) } }, { merge: true });
+  if (fresh.length) await logActivity(ref, `Media monitoring: ${fresh.length} new mention${fresh.length > 1 ? 's' : ''} found.`);
+  return fresh;
+}
+
+functions.http('prFind', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  if (!(await underLimit(`prf_${x.ref.id}`, 5))) return res.status(429).json({ error: 'You can do this 5 times a day. Please try tomorrow.' });
+  try {
+    const out = await prFindFor(x.ref, x.u);
+    try { await prMonitorFor(x.ref, x.u); } catch (e) { console.error('prMonitor', e.message); }
+    return res.json({ ok: true, ...out });
+  } catch (e) {
+    console.error('prFind', e.message);
+    return res.status(e.message === 'no area' ? 400 : 500).json({ error: e.message === 'no area' ? 'Add the business area first.' : 'Could not search right now. Please try again.' });
+  }
+});
+
+functions.http('prPitch', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  if (!(await underLimit(`prp_${x.ref.id}`, 20))) return res.status(429).json({ error: 'You can do this 20 times a day. Please try tomorrow.' });
+  const id = String(x.b.id || '');
+  if (!/^[A-Za-z0-9]{10,40}$/.test(id)) return res.status(400).json({ error: 'Pick an outlet.' });
+  const d = await x.ref.collection('prList').doc(id).get();
+  if (!d.exists) return res.status(404).json({ error: 'Not found.' });
+  const o = d.data();
+  const { biz, area, type } = bizInfo(x.u);
+  const angle = String(x.b.angle || '').slice(0, 300);
+  const prompt = [
+    `Write a short, friendly pitch email from the owner of ${biz}, a ${type} in ${area}, to ${o.name} (${o.type}${o.why ? `: ${o.why}` : ''}).`,
+    angle ? `Story angle the owner wants: ${angle}.` : 'Pick one honest, newsworthy angle (history, a signature dish or product, a local story, an event or offer). Do not invent facts, awards or numbers.',
+    'Offer a visit, tasting or interview. 120 to 170 words. Plain English, no hype words, no emojis.',
+    'Format: first line "Subject: ...", then a blank line, then the email body. End with "[Your name]" and "[Your phone]" placeholders.',
+  ].join('\n');
+  try {
+    const r = await gemini(prompt, { temperature: 0.6 });
+    const pitch = String(r.text || '').trim().slice(0, 3000);
+    await d.ref.update({ pitch, status: o.status === 'new' ? 'drafted' : o.status, pitchAt: admin.firestore.FieldValue.serverTimestamp() });
+    return res.json({ pitch });
+  } catch (e) {
+    console.error('prPitch', e.message);
+    return res.status(500).json({ error: 'Could not write the pitch right now.' });
+  }
+});
+
 async function runAiVisibility(ref, u, by = 'system') {
   const { biz, area, type } = bizInfo(u);
   if (!area) throw new Error('no area');
@@ -2115,6 +2232,9 @@ async function runClientJob(job, ref, payload = {}) {
   if (job === 'plan') {
     if (u.connections && u.connections.facebook) {
       try { await metaSync(ref); } catch (e) { console.error('meta weekly', ref.id, e.message); }
+    }
+    if (u.seoBusiness) {
+      try { await prMonitorFor(ref, u); } catch (e) { console.error('pr weekly', ref.id, e.message); }
     }
     if (u.connections && u.connections.google) {
       try { await gscFor(ref, u); } catch (e) { console.error('gsc weekly', ref.id, e.message); }
