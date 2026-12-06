@@ -1628,7 +1628,11 @@ functions.http('syncGithubSchedule', async (req, res) => {
   if (multi && uid === 'dUa485g8USOpFH63tIfHm3yhpVP2') return res.status(400).json({ error: 'Meghna Grill uses its own repo.' });
   const ref = db.collection('users').doc(uid);
   const usnap = await ref.get();
-  if (!usnap.exists || !isClientDoc(usnap.data())) return res.status(404).json({ error: 'Client not found.' });
+  const cu = usnap.exists ? usnap.data() : {};
+  // Clients added by the owner are "managed" (no login of their own) and count too.
+  if (!usnap.exists || cu.paused === true || String(cu.email || '').toLowerCase() === OWNER || !(cu.seoBusiness || cu.managed)) {
+    return res.status(404).json({ error: 'Client not found (or paused).' });
+  }
   const source = multi ? 'repo' : 'github';
   const list = Array.isArray((req.body || {}).posts) ? req.body.posts.slice(0, 200) : [];
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
