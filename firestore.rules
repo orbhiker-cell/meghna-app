@@ -54,7 +54,7 @@ service cloud.firestore {
                'seoBusiness', 'seoArea', 'seoKeywords', 'seoStatus',
                'seoRequested', 'seoReport', 'seoReportAt', 'assignedTo',
                'seoLastRun', 'seoData', 'seoAlerts', 'plan', 'paused', 'managed', 'businessType', 'postEvery', 'seoCountry', 'group',
-               'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'onboardSeen', 'orderApps', 'metaPage', 'seoKeywordList', 'seoKeywordsAuto', 'prData'])
+               'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'onboardSeen', 'orderApps', 'metaPage', 'seoKeywordList', 'seoKeywordsAuto', 'prData', 'autoReport'])
         && okString(d, 'name', 100)
         && okString(d, 'email', 200)
         && okString(d, 'phone', 30)
@@ -111,6 +111,14 @@ service cloud.firestore {
         && request.resource.data.seoKeywordList is list
         && request.resource.data.seoKeywordList.size() <= 30
         && okString(request.resource.data, 'seoKeywords', 200);
+
+      // The team can switch the automatic monthly report on or off.
+      allow update: if canWork(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['autoReport'])
+        && request.resource.data.autoReport is map
+        && request.resource.data.autoReport.keys().hasOnly(['title', 'sections'])
+        && request.resource.data.autoReport.sections is list
+        && request.resource.data.autoReport.sections.size() <= 15;
 
       // Only the owner assigns clients, sets their plan, or pauses them.
       allow update: if isAdmin()
@@ -296,7 +304,7 @@ service cloud.firestore {
       match /reports/{id} {
         allow read: if isOwner(uid) || canWork(uid);
         allow create: if canWork(uid)
-          && request.resource.data.keys().hasOnly(['title', 'month', 'sections', 'by', 'at'])
+          && request.resource.data.keys().hasOnly(['title', 'month', 'sections', 'business', 'by', 'at'])
           && request.resource.data.title is string && request.resource.data.title.size() <= 80
           && request.resource.data.month is string && request.resource.data.month.size() == 7
           && request.resource.data.sections is list && request.resource.data.sections.size() <= 15
@@ -416,6 +424,15 @@ service cloud.firestore {
     // Proposals with e-sign: the owner and managers create them; the
     // business accepts through the server (proposal page).
     // Plan prices per country (Pricing page). Owner edits; signed-in users read.
+    match /reportTemplates/{id} {
+      allow read: if isAdmin() || isTeam();
+      allow write: if isAdmin();
+    }
+
+    match /{path=**}/reports/{id} {
+      allow read: if isAdmin();
+    }
+
     match /pricing/{id} {
       allow read: if signedIn();
       allow write: if isAdmin();
