@@ -1009,3 +1009,74 @@ functions.http('aiProfile', async (req, res) => {
     return res.status(500).json({ error: 'Could not make suggestions right now. Please try again.' });
   }
 });
+
+
+// ---------------------------------------------------------------------------
+// Daily morning update for every client, written into their Messages.
+// Private: Cloud Scheduler calls it every morning.
+const DAILY_TIPS = [
+  'Reply to every Google review within 24 hours. Google notices.',
+  'Add 2 or 3 new photos to your Google profile this week.',
+  'Ask your happiest customer today for a Google review. Use Reviews in the app.',
+  'Check your opening hours are right for the next bank holiday or festival.',
+  'Share your join link or QR code so more customers get your offers.',
+  'A short video of your work or food gets far more views than a photo.',
+  'Make sure your website, Facebook and Google all show the same phone number.',
+  'Thank a customer by name in your next post. People love it.',
+  'Reward customers who bring friends. See Top referrers in My Customers.',
+  'Look at Competitors to see who is above you on the map, and why.',
+];
+
+async function digestFor(doc) {
+  const u = doc.data();
+  const ref = doc.ref;
+  const notify = await ref.collection('settings').doc('notify').get();
+  if (notify.exists && notify.get('daily') === false) return false;
+  const d = u.seoData || {};
+  const prev = u.digestState || {};
+  const since = prev.at && prev.at.toDate ? prev.at.toDate() : new Date(Date.now() - 86400000);
+  const today = new Date().toISOString().slice(0, 10);
+  const name = String(u.name || u.seoBusiness || '').split(' ')[0] || 'there';
+  const lines = [`Good morning ${name}! Here is your update for today.`];
+
+  if (d.rating) {
+    const diff = typeof prev.reviews === 'number' ? (d.reviews || 0) - prev.reviews : 0;
+    lines.push(`⭐ Google: ${d.rating} stars from ${d.reviews || 0} reviews${diff > 0 ? ` (${diff} new)` : ''}.`);
+  }
+  if (typeof d.mapScore === 'number') lines.push(`📍 Map visibility: ${d.mapScore}/100.`);
+  for (const a of (u.seoAlerts || []).filter((x) => /star review/.test(x)).slice(0, 2)) lines.push(`⚠️ ${a}`);
+
+  const posts = await ref.collection('posts').where('date', '>=', today).orderBy('date').limit(20).get();
+  const todayPosts = posts.docs.filter((p) => p.get('date') === today);
+  const waiting = posts.docs.filter((p) => p.get('status') === 'review');
+  if (todayPosts.length) lines.push(`📅 Posting today: ${todayPosts.map((p) => String(p.get('topic') || '').slice(0, 60)).join(', ')}.`);
+  if (waiting.length) lines.push(`✅ ${waiting.length} post${waiting.length > 1 ? 's' : ''} waiting for your OK in Content Calendar.`);
+  else if (posts.empty) lines.push('📅 No posts planned yet. Open Content Calendar and tap the AI plan.');
+
+  const joined = await ref.collection('customers').where('at', '>', since).limit(50).get();
+  if (!joined.empty) lines.push(`🎉 ${joined.size} new customer${joined.size > 1 ? 's' : ''} joined your offers list.`);
+
+  const day = Math.floor(Date.now() / 86400000);
+  lines.push(`💡 Tip: ${DAILY_TIPS[day % DAILY_TIPS.length]}`);
+
+  await ref.collection('messages').add({
+    text: lines.join('\n').slice(0, 2000), by: 'auto', byName: 'Meghna Marketing',
+    fromTeam: true, auto: true, daily: true, at: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  await ref.set({ digestState: { at: admin.firestore.FieldValue.serverTimestamp(), reviews: d.reviews || 0 } }, { merge: true });
+  return true;
+}
+
+functions.http('dailyDigest', async (req, res) => {
+  const snap = await db.collection('users').limit(300).get();
+  let sent = 0, skipped = 0, failed = 0;
+  for (const doc of snap.docs) {
+    const u = doc.data();
+    const isClient = (u.seoBusiness || (Array.isArray(u.services) && u.services.length) || u.managed) &&
+      String(u.email || '').toLowerCase() !== OWNER && u.paused !== true && !u.managed;
+    if (!isClient) { skipped++; continue; }
+    try { (await digestFor(doc)) ? sent++ : skipped++; } catch (e) { failed++; console.error('digest failed', doc.id, e.message); }
+  }
+  console.log(`daily digest: ${sent} sent, ${skipped} skipped, ${failed} failed`);
+  res.json({ sent, skipped, failed });
+});
