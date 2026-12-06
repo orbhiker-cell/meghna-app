@@ -3524,7 +3524,7 @@ class _PricingScreenState extends State<PricingScreen> {
     final list = _c.keys
         .where((iso) => _q.isEmpty || countryByIso(iso).name.toLowerCase().contains(_q.toLowerCase()))
         .toList()
-      ..sort((a, b) => countryByIso(a).name.compareTocountryByIso(b).name);
+      ..sort((a, b) => countryByIso(a).name.compareTo(countryByIso(b).name));
     Widget priceField(TextEditingController c, String prefix, String? hint) => SizedBox(
           width: 110,
           child: TextField(
