@@ -3264,7 +3264,7 @@ class UpcomingPostsCard extends StatelessWidget {
                         overflow: TextOverflow.ellipsis),
                     trailing: Text(_statusText['${d.data()['status']}'] ?? '',
                         style: t.bodySmall?.copyWith(color: _statusColor('${d.data()['status']}'))),
-                    onTap: () => d.data()['source'] == 'github'
+                    onTap: () => const ['github', 'repo'].contains(d.data()['source'])
                         ? _toast(context, 'This post is booked in the posting schedule and will go out automatically.')
                         : _editPost(context, id, d.id, d.data()),
                   ),
@@ -3277,4 +3277,46 @@ class UpcomingPostsCard extends StatelessWidget {
       },
     );
   }
+}
+
+// ===========================================================================
+// How to plan a client's posts in the shared GitHub repo (meghna-clients).
+String githubSlug(String name) {
+  final s = name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-').replaceAll(RegExp(r'^-+|-+$'), '');
+  return s.isEmpty ? 'client' : (s.length > 40 ? s.substring(0, 40) : s);
+}
+
+Future<void> showGithubSetup(BuildContext context, String uid, String name) {
+  final slug = githubSlug(name);
+  final line = '"$slug": "$uid"';
+  return showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text('GitHub schedule · $name'),
+      content: SingleChildScrollView(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          const Text('Plan this client\'s posts in the private GitHub repo "meghna-clients". '
+              'They show in the client\'s app, and approved posts go to their Google profile at the set time.'),
+          const SizedBox(height: 12),
+          const Text('1. Add this line to clients.json (once):'),
+          SelectableText(line, style: const TextStyle(fontFamily: 'monospace')),
+          TextButton.icon(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: line));
+              _toast(ctx, 'Copied');
+            },
+            icon: const Icon(Icons.copy, size: 16),
+            label: const Text('Copy line'),
+          ),
+          const SizedBox(height: 8),
+          Text('2. For each post, add a folder:\nclients/$slug/scheduled/2026-12-24_1800-christmas-offer/'),
+          const SizedBox(height: 4),
+          const Text('with a photo (1.jpg) and the caption (caption.txt). The folder name is the date and time (UK time).'),
+          const SizedBox(height: 8),
+          const Text('3. That\'s it. The app updates within minutes, and again every hour.'),
+        ]),
+      ),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+    ),
+  );
 }

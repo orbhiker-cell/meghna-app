@@ -343,6 +343,12 @@ class ClientToolsRow extends StatelessWidget {
             ),
           if (isAdmin())
             ActionChip(
+              avatar: const Icon(Icons.code, size: 18),
+              label: const Text('GitHub schedule'),
+              onPressed: () => showGithubSetup(context, uid, name),
+            ),
+          if (isAdmin())
+            ActionChip(
               avatar: const Icon(Icons.store_mall_directory_outlined, size: 18),
               label: Text('${data['group'] ?? ''}'.isEmpty ? 'Group' : 'Group: ${data['group']}'),
               onPressed: () => setClientGroup(context, uid, '${data['group'] ?? ''}'),
@@ -673,7 +679,7 @@ class ContentCalendarScreen extends StatelessWidget {
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis),
                     isThreeLine: true,
-                    onTap: () => d.data()['source'] == 'github'
+                    onTap: () => const ['github', 'repo'].contains(d.data()['source'])
                         ? _toast(context, 'This post comes from the GitHub posting schedule. Change it there.')
                         : _editPost(context, _uid, d.id, d.data()),
                   ),
