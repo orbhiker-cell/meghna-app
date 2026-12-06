@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -26,6 +26,18 @@ jobs:
       - run: flutter pub get
       - run: flutter build web --release --base-href /meghna-app/
       - run: cp build/web/index.html build/web/404.html
+      # Second copy for Firebase Hosting (meghna-marketing.web.app), much faster
+      # than GitHub Pages. Saved to the web-build branch; deploy-web.sh publishes it.
+      - run: flutter build web --release --base-href / --output build/web-root
+      - name: Save the Firebase copy to the web-build branch
+        run: |
+          cd build/web-root
+          git init -q -b web-build
+          git config user.name "build-bot"
+          git config user.email "build-bot@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Web build ${GITHUB_SHA::7}"
+          git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" web-build
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/web
