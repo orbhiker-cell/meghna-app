@@ -11,5 +11,6 @@ done
 for f in weeklyActionPlan monthlyReport; do
   (gcloud functions deploy $f $F --entry-point=$f --no-allow-unauthenticated --timeout=1800s --max-instances=1 >/tmp/$f.log 2>&1 && echo "$f OK" || echo "$f FAIL") &
 done
+(gcloud functions deploy publishPosts $F --entry-point=publishPosts --no-allow-unauthenticated --timeout=900s --max-instances=1 >/tmp/publish.log 2>&1 && echo "publishPosts OK" || echo "publishPosts FAIL") &
 wait
 echo ALL-DEPLOYED
