@@ -5476,3 +5476,274 @@ class _KeywordsEditorState extends State<KeywordsEditor> {
     );
   }
 }
+
+// ============================================================ AI PR
+// Media that AI tools quote, a media list with AI pitches, and mentions.
+const prStatuses = <String, String>{
+  'new': 'New', 'drafted': 'Pitch ready', 'sent': 'Sent', 'replied': 'Replied', 'featured': 'Featured ⭐', 'no': 'Not interested',
+};
+
+class AiPrScreen extends StatefulWidget {
+  const AiPrScreen({super.key, required this.uid});
+  final String uid;
+  @override
+  State<AiPrScreen> createState() => _AiPrScreenState();
+}
+
+class _AiPrScreenState extends State<AiPrScreen> {
+  bool _finding = false;
+  CollectionReference<Map<String, dynamic>> get _list => _user(widget.uid).collection('prList');
+
+  Future<void> _find() async {
+    setState(() => _finding = true);
+    try {
+      final j = await _callApi('prFind', {'uid': widget.uid});
+      if (mounted) _toast(context, 'Found ${j['found']} outlets, ${j['added']} new added to your media list.');
+    } catch (e) {
+      if (mounted) _toast(context, '$e'.replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _finding = false);
+    }
+  }
+
+  Future<void> _pitch(String id, Map<String, dynamic> o) async {
+    final angle = TextEditingController();
+    String? text = (o['pitch'] as String?);
+    var busy = false;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setD) {
+        Future<void> write() async {
+          setD(() => busy = true);
+          try {
+            final j = await _callApi('prPitch', {'uid': widget.uid, 'id': id, 'angle': angle.text.trim()});
+            setD(() => text = '${j['pitch']}');
+          } catch (e) {
+            if (ctx.mounted) _toast(ctx, '$e'.replaceFirst('Exception: ', ''));
+          } finally {
+            setD(() => busy = false);
+          }
+        }
+
+        final t = text;
+        final subject = t != null && t.startsWith('Subject:') ? t.split('\n').first.substring(8).trim() : 'Story idea';
+        final body = t != null && t.startsWith('Subject:') ? t.split('\n').skip(1).join('\n').trim() : (t ?? '');
+        return AlertDialog(
+          title: Text('Pitch to ${o['name']}'),
+          content: SizedBox(
+            width: 520,
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                TextField(
+                  controller: angle,
+                  decoration: const InputDecoration(
+                      labelText: 'Story angle (optional)', hintText: 'e.g. family-run since 1964, new tasting menu'),
+                ),
+                const SizedBox(height: 8),
+                FilledButton.tonalIcon(
+                  onPressed: busy ? null : write,
+                  icon: const Icon(Icons.auto_awesome),
+                  label: Text(busy ? 'Writing…' : (t == null ? 'Write pitch with AI' : 'Write again')),
+                ),
+                if (t != null) ...[
+                  const SizedBox(height: 12),
+                  SelectableText(t),
+                  const SizedBox(height: 8),
+                  Text('Read it, fill in your name and phone, then send it from your own email to the outlet '
+                      '(use their contact page to find the right address).',
+                      style: Theme.of(ctx).textTheme.bodySmall),
+                ],
+              ]),
+            ),
+          ),
+          actions: [
+            if (t != null) ...[
+              TextButton(
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: t));
+                  _toast(ctx, 'Copied');
+                },
+                child: const Text('Copy'),
+              ),
+              TextButton(
+                onPressed: () => launchUrl(Uri(scheme: 'mailto', queryParameters: {'subject': subject, 'body': body})),
+                child: const Text('Open in email'),
+              ),
+              TextButton(
+                onPressed: () async {
+                  await _list.doc(id).update({'status': 'sent'});
+                  await logActivity(widget.uid, 'PR pitch sent to ${o['name']}.');
+                  if (ctx.mounted) Navigator.pop(ctx);
+                },
+                child: const Text('Mark as sent'),
+              ),
+            ],
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          ],
+        );
+      }),
+    );
+  }
+
+  Future<void> _addManual() async {
+    final name = TextEditingController(), url = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Add an outlet'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: name, decoration: const InputDecoration(labelText: 'Name (paper, blog, creator)')),
+          TextField(controller: url, decoration: const InputDecoration(labelText: 'Website or profile link')),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Add')),
+        ],
+      ),
+    );
+    if (ok != true || name.text.trim().isEmpty) return;
+    final u = url.text.trim().startsWith('http') ? url.text.trim() : (url.text.trim().isEmpty ? '' : 'https://${url.text.trim()}');
+    await _list.add({
+      'name': name.text.trim().length > 100 ? name.text.trim().substring(0, 100) : name.text.trim(),
+      'type': 'other', 'url': u, 'contactUrl': u, 'status': 'new', 'by': _myEmail(),
+      'at': FieldValue.serverTimestamp(),
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(widget.uid).snapshots(),
+      builder: (context, us) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: _list.orderBy('at', descending: true).limit(100).snapshots(),
+        builder: (context, ls) {
+          final u = us.data?.data() ?? const <String, dynamic>{};
+          final pr = (u['prData'] as Map?) ?? const {};
+          final mentions = ((pr['mentions'] as List?) ?? const []).whereType<Map>().toList();
+          // AI-cited sites: from the saved PR data, or straight from the last AI search check.
+          var cited = ((pr['cited'] as List?) ?? const []).whereType<Map>().toList();
+          if (cited.isEmpty) {
+            final count = <String, int>{};
+            for (final r in (((u['aiVisibility'] as Map?)?['results'] as List?) ?? const []).whereType<Map>()) {
+              for (final s in ((r['sources'] as List?) ?? const []).whereType<Map>()) {
+                final dom = '${s['title'] ?? ''}'.toLowerCase().replaceFirst('www.', '');
+                if (dom.contains('.')) count[dom] = (count[dom] ?? 0) + 1;
+              }
+            }
+            cited = (count.entries.toList()..sort((a, b) => b.value.compareTo(a.value)))
+                .take(15).map((e) => {'site': e.key, 'n': e.value}).toList();
+          }
+          final docs = ls.data?.docs ?? const [];
+          int n(String st) => docs.where((d) => d.data()['status'] == st).length;
+          return DefaultTabController(
+            length: 3,
+            child: Column(children: [
+              const TabBar(tabs: [Tab(text: 'Dashboard'), Tab(text: 'Media list'), Tab(text: 'Mentions')]),
+              Expanded(
+                child: TabBarView(children: [
+                  // Dashboard
+                  ListView(padding: const EdgeInsets.all(16), children: [
+                    _Metrics([
+                      ('Media list', '${docs.length}', '${n('sent')} pitched'),
+                      ('Replies', '${n('replied') + n('featured')}', '${n('featured')} featured'),
+                      ('Mentions found', '${mentions.length}', '${mentions.where((m) => m['isNew'] == true).length} new'),
+                    ]),
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: _finding ? null : _find,
+                      icon: const Icon(Icons.travel_explore),
+                      label: Text(_finding ? 'Searching… (about a minute)' : 'Find media with AI'),
+                    ),
+                    const SizedBox(height: 16),
+                    Text('Sites AI tools quote for this area', style: t.titleMedium),
+                    Text('When ChatGPT-style tools answer "best places near you", they lean on these sites. '
+                        'Getting listed or reviewed on them helps you get recommended.', style: t.bodySmall),
+                    const SizedBox(height: 6),
+                    if (cited.isEmpty)
+                      const Text('Run the AI search check first (Local SEO > AI search) to see these.')
+                    else
+                      Wrap(spacing: 6, runSpacing: 6, children: [
+                        for (final c in cited)
+                          ActionChip(
+                            avatar: const Icon(Icons.auto_awesome, size: 16),
+                            label: Text('${c['site']} · ${c['n']}'),
+                            onPressed: () => launchUrl(Uri.parse('https://${c['site']}'), webOnlyWindowName: '_blank'),
+                          ),
+                      ]),
+                  ]),
+                  // Media list
+                  ListView(padding: const EdgeInsets.all(16), children: [
+                    Row(children: [
+                      Expanded(child: Text('${docs.length} outlets', style: t.titleMedium)),
+                      TextButton.icon(onPressed: _addManual, icon: const Icon(Icons.add), label: const Text('Add')),
+                    ]),
+                    if (docs.isEmpty) const Text('Tap "Find media with AI" on the Dashboard to build your list.'),
+                    for (final d in docs)
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(10),
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Row(children: [
+                              Expanded(
+                                child: Text('${d.data()['name']}', style: t.titleSmall),
+                              ),
+                              if (d.data()['aiCited'] == true)
+                                const Tooltip(message: 'Quoted by AI tools', child: Icon(Icons.auto_awesome, size: 16)),
+                              const SizedBox(width: 6),
+                              DropdownButton<String>(
+                                value: prStatuses.containsKey(d.data()['status']) ? '${d.data()['status']}' : 'new',
+                                isDense: true,
+                                underline: const SizedBox.shrink(),
+                                items: [for (final e in prStatuses.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+                                onChanged: (v) => v == null ? null : d.reference.update({'status': v}),
+                              ),
+                            ]),
+                            Text('${d.data()['type'] ?? ''}${(d.data()['why'] ?? '').toString().isNotEmpty ? ' · ${d.data()['why']}' : ''}',
+                                style: t.bodySmall),
+                            Wrap(spacing: 4, children: [
+                              if ((d.data()['contactUrl'] ?? '').toString().isNotEmpty)
+                                TextButton.icon(
+                                  onPressed: () => launchUrl(Uri.parse('${d.data()['contactUrl']}'), webOnlyWindowName: '_blank'),
+                                  icon: const Icon(Icons.open_in_new, size: 16),
+                                  label: const Text('Contact page'),
+                                ),
+                              TextButton.icon(
+                                onPressed: () => _pitch(d.id, d.data()),
+                                icon: const Icon(Icons.edit_note, size: 18),
+                                label: Text((d.data()['pitch'] ?? '').toString().isEmpty ? 'Write pitch' : 'View pitch'),
+                              ),
+                              TextButton.icon(
+                                onPressed: () => d.reference.delete(),
+                                icon: const Icon(Icons.delete_outline, size: 16),
+                                label: const Text('Remove'),
+                              ),
+                            ]),
+                          ]),
+                        ),
+                      ),
+                  ]),
+                  // Mentions
+                  ListView(padding: const EdgeInsets.all(16), children: [
+                    Text('Where the business was mentioned online', style: t.titleMedium),
+                    Text('Checked every week (news, blogs, guides, lists).', style: t.bodySmall),
+                    const SizedBox(height: 8),
+                    if (mentions.isEmpty) const Text('No mentions found yet. The weekly check will keep looking.'),
+                    for (final m in mentions)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(m['isNew'] == true ? Icons.fiber_new : Icons.article_outlined),
+                        title: Text('${m['title']}'),
+                        subtitle: Text('${m['source'] ?? ''}${(m['date'] ?? '').toString().isNotEmpty ? ' · ${m['date']}' : ''}'),
+                        onTap: () => launchUrl(Uri.parse('${m['url']}'), webOnlyWindowName: '_blank'),
+                      ),
+                  ]),
+                ]),
+              ),
+            ]),
+          );
+        },
+      ),
+    );
+  }
+}
