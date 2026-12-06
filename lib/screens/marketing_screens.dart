@@ -2863,15 +2863,15 @@ class _SearchWinsState extends State<_SearchWins> {
               Text('Position ${w['p']} · shown ${w['i']} times · ${w['c']} clicks'
                   '${(w['gain'] ?? 0) > 0 ? ' · about ${w['gain']} more clicks a month in the top 3' : ''}',
                   style: t.bodySmall),
-              if (tips['${w['q']}'] != null)
+              if (tips['${w['q']}'] case final Map tip)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
                   child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     const Icon(Icons.lightbulb_outline, size: 16),
                     const SizedBox(width: 6),
                     Expanded(
-                        child: Text('${tips['${w['q']}']['action']}'
-                            '${'${tips['${w['q']}']['where']}'.isEmpty ? '' : ' (${tips['${w['q']}']['where']})'}')),
+                        child: Text('${tip['action']}'
+                            '${'${tip['where'] ?? ''}'.isEmpty ? '' : ' (${tip['where']})'}')),
                   ]),
                 ),
             ]),
