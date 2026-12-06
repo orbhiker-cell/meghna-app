@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'connected_screens.dart' show MarkdownView;
 import 'countries.dart';
+import 'growth_screens.dart' show KeywordsEditor;
 
 const backendUrl =
     'https://europe-west2-meghna-marketing.cloudfunctions.net/localSeo';
@@ -102,8 +103,6 @@ class _LocalSeoScreenState extends State<LocalSeoScreen> {
       'seoBusiness': b.substring(0, b.length.clamp(0, 100)),
       'seoArea': a.substring(0, a.length.clamp(0, 120)),
       'seoCountry': _country,
-      'seoKeywords': _keywords.text.trim().substring(
-          0, _keywords.text.trim().length.clamp(0, 200)),
       'seoStatus': 'requested',
       'seoRequested': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
@@ -168,13 +167,8 @@ class _LocalSeoScreenState extends State<LocalSeoScreen> {
                 border: OutlineInputBorder()),
           ),
           const SizedBox(height: 12),
-          TextField(
-            controller: _keywords,
-            decoration: const InputDecoration(
-                labelText: 'Searches to check (optional)',
-                helperText: 'e.g. hair salon, plumber, dentist, indian restaurant',
-                border: OutlineInputBorder()),
-          ),
+          if (FirebaseAuth.instance.currentUser != null)
+            KeywordsEditor(uid: FirebaseAuth.instance.currentUser!.uid),
           const SizedBox(height: 16),
           FilledButton.icon(
             onPressed: _busy != null ? null : _go,

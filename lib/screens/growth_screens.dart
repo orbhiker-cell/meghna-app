@@ -355,6 +355,7 @@ class ClientToolsRow extends StatelessWidget {
             ('Sales report', Icons.point_of_sale, OnlineOrdersScreen(uid: uid)),
             ('Social report', Icons.insights, SocialReportScreen(uid: uid)),
             ('Make a report', Icons.description_outlined, ReportBuilderScreen(uid: uid)),
+            ('Keywords', Icons.key, ListView(padding: const EdgeInsets.all(16), children: [KeywordsEditor(uid: uid)])),
             ('Competitors', Icons.leaderboard_outlined, CompetitorWatchScreen(uid: uid)),
           ])
             ActionChip(

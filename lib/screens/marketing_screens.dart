@@ -5258,3 +5258,221 @@ class _MetaConnectRowState extends State<_MetaConnectRow> {
     );
   }
 }
+
+// ============================================================ Search keywords
+// At least 10 keywords per client (up to 30). The first 4 are the main ones
+// (full Google Maps grid); the rest are checked from the business location.
+// Clients and the team can edit them; AI can suggest more.
+const minKeywords = 10, maxKeywords = 30;
+
+List<String> keywordsOf(Map<String, dynamic> d) {
+  final l = d['seoKeywordList'];
+  if (l is List && l.isNotEmpty) return l.map((e) => '$e').toList();
+  return '${d['seoKeywords'] ?? ''}'.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+}
+
+class KeywordsEditor extends StatefulWidget {
+  const KeywordsEditor({super.key, required this.uid});
+  final String uid;
+  @override
+  State<KeywordsEditor> createState() => _KeywordsEditorState();
+}
+
+class _KeywordsEditorState extends State<KeywordsEditor> {
+  List<String>? _list; // local copy being edited
+  bool _dirty = false, _busy = false, _asking = false;
+  final _add = TextEditingController();
+  List<String> _ideas = [];
+  final Set<String> _picked = {};
+
+  @override
+  void dispose() {
+    _add.dispose();
+    super.dispose();
+  }
+
+  void _addText() {
+    final parts = _add.text.split(',').map((s) => s.trim().toLowerCase()).where((s) => s.length > 1);
+    setState(() {
+      for (final p in parts) {
+        if (_list!.length >= maxKeywords) break;
+        if (!_list!.any((x) => x.toLowerCase() == p)) _list!.add(p.length > 60 ? p.substring(0, 60) : p);
+      }
+      _add.clear();
+      _dirty = true;
+    });
+  }
+
+  Future<void> _suggest() async {
+    setState(() => _asking = true);
+    try {
+      final j = await _callApi('aiKeywords', {'uid': widget.uid, 'have': _list});
+      final ideas = ((j['keywords'] as List?) ?? const []).map((e) => '$e').toList();
+      setState(() {
+        _ideas = ideas;
+        _picked
+          ..clear()
+          ..addAll(ideas.take((minKeywords - _list!.length).clamp(0, ideas.length)));
+      });
+      if (ideas.isEmpty && mounted) _toast(context, 'No new ideas this time. Try again later.');
+    } catch (e) {
+      if (mounted) _toast(context, '$e'.replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _asking = false);
+    }
+  }
+
+  Future<void> _save() async {
+    final l = _list!;
+    if (l.length < minKeywords) {
+      _toast(context, 'Please add at least $minKeywords keywords (you have ${l.length}).');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final main = l.take(4).join(', ');
+      await _user(widget.uid).set({
+        'seoKeywordList': l.take(maxKeywords).toList(),
+        'seoKeywords': main.length > 200 ? main.substring(0, 200) : main,
+        'seoKeywordsAuto': false,
+      }, SetOptions(merge: true));
+      await logActivity(widget.uid, 'Search keywords updated (${l.length}). They are checked in the next weekly report.');
+      setState(() => _dirty = false);
+      if (mounted) _toast(context, 'Saved. Positions update in the next check.');
+    } catch (e) {
+      if (mounted) _toast(context, 'Could not save: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(widget.uid).snapshots(),
+      builder: (context, snap) {
+        final d = snap.data?.data() ?? const <String, dynamic>{};
+        if (snap.hasData && (_list == null || !_dirty)) _list = keywordsOf(d);
+        final list = _list ?? const <String>[];
+        final ranks = {
+          for (final r in (((d['seoData'] as Map?)?['keywordRanks'] as List?) ?? const []).whereType<Map>())
+            '${r['k']}'.toLowerCase(): r['rank'],
+        };
+        final short = list.length < minKeywords;
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                const Icon(Icons.key),
+                const SizedBox(width: 8),
+                Expanded(child: Text('Search keywords', style: t.titleMedium)),
+                Text('${list.length} / $maxKeywords', style: t.labelMedium?.copyWith(color: short ? cs.error : null)),
+              ]),
+              const SizedBox(height: 4),
+              Text(
+                short
+                    ? 'Add at least $minKeywords keywords that customers type into Google. Tap "Suggest with AI" for ideas.'
+                    : '★ = main keywords (first 4): checked across 25 spots on the map. The rest are checked from your location. '
+                        'Tap a keyword to make it main, or ✕ to remove it.',
+                style: t.bodySmall?.copyWith(color: short ? cs.error : null),
+              ),
+              if (d['seoKeywordsAuto'] == true && !_dirty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text('These were picked by AI. Change them any time.', style: t.bodySmall),
+                ),
+              const SizedBox(height: 8),
+              Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final (i, k) in list.indexed)
+                  InputChip(
+                    avatar: i < 4 ? const Icon(Icons.star, size: 16) : null,
+                    label: Text(ranks.containsKey(k.toLowerCase())
+                        ? '$k  ·  ${ranks[k.toLowerCase()] ?? '–'}'
+                        : k),
+                    onPressed: i < 4
+                        ? null
+                        : () => setState(() {
+                              _list!.removeAt(i);
+                              _list!.insert(0, k);
+                              _dirty = true;
+                            }),
+                    onDeleted: () => setState(() {
+                      _list!.removeAt(i);
+                      _dirty = true;
+                    }),
+                  ),
+              ]),
+              if (ranks.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text('The number after each keyword is its latest Google Maps position (1 = top, – = not in top 20).',
+                      style: t.bodySmall),
+                ),
+              const SizedBox(height: 10),
+              Row(children: [
+                Expanded(
+                  child: TextField(
+                    controller: _add,
+                    enabled: list.length < maxKeywords,
+                    decoration: const InputDecoration(
+                        labelText: 'Add keywords', hintText: 'e.g. indian restaurant near me, best biryani',
+                        border: OutlineInputBorder(), isDense: true),
+                    onSubmitted: (_) => _addText(),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                IconButton.filledTonal(onPressed: _addText, icon: const Icon(Icons.add)),
+              ]),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                OutlinedButton.icon(
+                  onPressed: _asking || list.length >= maxKeywords ? null : _suggest,
+                  icon: const Icon(Icons.auto_awesome),
+                  label: Text(_asking ? 'Thinking…' : 'Suggest with AI'),
+                ),
+                FilledButton.icon(
+                  onPressed: _busy || !_dirty ? null : _save,
+                  icon: const Icon(Icons.save),
+                  label: Text(_busy ? 'Saving…' : 'Save keywords'),
+                ),
+              ]),
+              if (_ideas.isNotEmpty) ...[
+                const Divider(height: 24),
+                Text('AI ideas: tick the ones you want', style: t.titleSmall),
+                const SizedBox(height: 6),
+                Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final k in _ideas.where((k) => !list.any((x) => x.toLowerCase() == k.toLowerCase())))
+                    FilterChip(
+                      label: Text(k),
+                      selected: _picked.contains(k),
+                      onSelected: (v) => setState(() => v ? _picked.add(k) : _picked.remove(k)),
+                    ),
+                ]),
+                const SizedBox(height: 6),
+                TextButton.icon(
+                  onPressed: _picked.isEmpty
+                      ? null
+                      : () => setState(() {
+                            for (final k in _picked) {
+                              if (_list!.length < maxKeywords && !_list!.any((x) => x.toLowerCase() == k.toLowerCase())) {
+                                _list!.add(k);
+                              }
+                            }
+                            _ideas = [];
+                            _picked.clear();
+                            _dirty = true;
+                          }),
+                  icon: const Icon(Icons.playlist_add),
+                  label: Text('Add ${_picked.length} selected'),
+                ),
+              ],
+            ]),
+          ),
+        );
+      },
+    );
+  }
+}
