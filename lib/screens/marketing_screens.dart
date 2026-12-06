@@ -2791,6 +2791,15 @@ class _SearchConsoleCardState extends State<SearchConsoleCard> {
             ],
             if (g['at'] is Timestamp) _Note('${g['site']} · updated ${_when(g['at'])} · refreshes every Monday'),
           ],
+          if (connected && g.isEmpty && _isStaffSide)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: _busy ? null : _connect,
+                icon: const Icon(Icons.link, size: 18),
+                label: const Text('Connect Google for this client'),
+              ),
+            ),
           if (connected)
             Align(
               alignment: Alignment.centerLeft,
