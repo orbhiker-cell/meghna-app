@@ -54,7 +54,7 @@ service cloud.firestore {
                'seoBusiness', 'seoArea', 'seoKeywords', 'seoStatus',
                'seoRequested', 'seoReport', 'seoReportAt', 'assignedTo',
                'seoLastRun', 'seoData', 'seoAlerts', 'plan', 'paused', 'managed', 'businessType', 'postEvery', 'seoCountry', 'group',
-               'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid'])
+               'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'onboardSeen'])
         && okString(d, 'name', 100)
         && okString(d, 'email', 200)
         && okString(d, 'phone', 30)
@@ -76,7 +76,8 @@ service cloud.firestore {
         && (!('plan' in d) || d.plan in ['none', 'basic', 'growth', 'pro'])
         && (!('paused' in d) || d.paused is bool)
         && (!('paid' in d) || d.paid is bool)
-        && (!('trialEnds' in d) || d.trialEnds is timestamp);
+        && (!('trialEnds' in d) || d.trialEnds is timestamp)
+        && (!('onboardSeen' in d) || d.onboardSeen is bool);
     }
 
     match /users/{uid} {
@@ -87,11 +88,11 @@ service cloud.firestore {
       // A person creates and edits their own record, but can't assign themselves.
       allow create: if isOwner(uid) && verified() && validUser(request.resource.data)
         && !request.resource.data.keys().hasAny(['assignedTo', 'seoLastRun', 'seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'plan', 'paused', 'group',
-             'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid']);
+             'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard']);
       allow update: if isOwner(uid) && verified() && validUser(request.resource.data)
         && !request.resource.data.diff(resource.data).affectedKeys()
              .hasAny(['assignedTo', 'seoLastRun', 'seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'plan', 'paused', 'group',
-                      'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid']);
+                      'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard']);
 
       // The team can send a client their Local SEO report (only these fields).
       allow update: if canWork(uid)
