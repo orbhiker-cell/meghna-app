@@ -2016,6 +2016,8 @@ class ServiceReports extends StatelessWidget {
                   ];
                 case 'website_seo':
                   return [
+                    SearchConsoleCard(uid: id),
+                    const SizedBox(height: 8),
                     ServiceResultsBlock(uid: id, sid: sid),
                     open('AI search check', Icons.auto_awesome, AiSearchScreen(uid: uid)),
                   ];

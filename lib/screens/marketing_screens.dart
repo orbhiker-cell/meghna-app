@@ -2680,3 +2680,109 @@ class ProposalsScreen extends StatelessWidget {
     );
   }
 }
+
+// ===========================================================================
+// Google Search Console card (Website and SEO report).
+class SearchConsoleCard extends StatefulWidget {
+  const SearchConsoleCard({super.key, required this.uid});
+  final String uid;
+  @override
+  State<SearchConsoleCard> createState() => _SearchConsoleCardState();
+}
+
+class _SearchConsoleCardState extends State<SearchConsoleCard> {
+  bool _busy = false;
+
+  Future<void> _refresh() async {
+    setState(() => _busy = true);
+    try {
+      await _callApi('searchConsoleNow', {'uid': widget.uid});
+    } catch (e) {
+      if (mounted) _toast(context, _err(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(widget.uid).snapshots(),
+      builder: (context, snap) {
+        final u = snap.data?.data() ?? {};
+        final g = (u['gscData'] as Map?) ?? const {};
+        final connected = ((u['connections'] as Map?) ?? const {})['google'] == true;
+        String chg(num now, num? before) {
+          if (before == null || before == 0) return '';
+          final pc = ((now - before) / before * 100).round();
+          return pc == 0 ? 'same as before' : '${pc > 0 ? '+' : ''}$pc% vs previous 4 weeks';
+        }
+
+        final queries = ((g['topQueries'] as List?) ?? const []).map((e) => e as Map).toList();
+        final daily = ((g['daily'] as List?) ?? const []).map((e) => e as Map).toList();
+        final maxC = daily.isEmpty ? 1 : daily.map((d) => (d['c'] ?? 0) as num).fold<num>(1, (a, b) => b > a ? b : a);
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (!connected)
+            const _Note('Connect Google (Connect Accounts) to see how many people find the website on Google, '
+                'what they search for and how many click.')
+          else if (g.isEmpty)
+            const _Note('Google is connected. Tap "Get Search Console figures" to load the last 4 weeks.')
+          else ...[
+            Text('Google Search, ${g['from']} to ${g['to']}', style: Theme.of(context).textTheme.labelLarge),
+            const SizedBox(height: 6),
+            _Metrics([
+              ('Clicks from Google', '${g['clicks']}', chg((g['clicks'] ?? 0) as num, g['prevClicks'] as num?)),
+              ('Times shown', '${g['impressions']}', chg((g['impressions'] ?? 0) as num, g['prevImpressions'] as num?)),
+              ('Click rate', '${g['ctr']}%', ''),
+              ('Average position', '${g['position'] ?? '-'}', 'lower is better'),
+            ]),
+            if (daily.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 70,
+                child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  for (final d in daily)
+                    Expanded(
+                      child: Tooltip(
+                        message: '${d['d']}: ${d['c']} clicks, ${d['i']} shown',
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(horizontal: 1),
+                          height: 4 + 62 * ((d['c'] ?? 0) as num) / maxC,
+                          color: Theme.of(context).colorScheme.primary.withOpacity(0.7),
+                        ),
+                      ),
+                    ),
+                ]),
+              ),
+              Text('Clicks per day', style: Theme.of(context).textTheme.bodySmall),
+            ],
+            if (queries.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text('Top searches', style: Theme.of(context).textTheme.titleSmall),
+              for (final q in queries)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(children: [
+                    Expanded(child: Text('${q['q']}')),
+                    Text('${q['c']} clicks · ${q['i']} shown · #${q['p']}', style: Theme.of(context).textTheme.bodySmall),
+                  ]),
+                ),
+            ],
+            if (g['at'] is Timestamp) _Note('${g['site']} · updated ${_when(g['at'])} · refreshes every Monday'),
+          ],
+          if (connected)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: _busy ? null : _refresh,
+                icon: _busy
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.refresh, size: 18),
+                label: Text(g.isEmpty ? 'Get Search Console figures' : 'Refresh'),
+              ),
+            ),
+        ]);
+      },
+    );
+  }
+}
