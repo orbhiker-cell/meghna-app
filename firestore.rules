@@ -222,6 +222,27 @@ service cloud.firestore {
           && request.resource.data.by == myEmail();
       }
 
+      // Profile editor settings (approval mode, locked fields).
+      match /settings/{id} {
+        allow read: if isOwner(uid) || canWork(uid);
+        allow write: if (isOwner(uid) || canWork(uid))
+          && request.resource.data.keys().hasOnly(['mode', 'locked', 'by', 'at'])
+          && request.resource.data.mode in ['approve', 'auto_small', 'team']
+          && request.resource.data.locked is list && request.resource.data.locked.size() <= 10;
+      }
+
+      // History of profile changes made through the app.
+      match /profileChanges/{id} {
+        allow read: if isOwner(uid) || canWork(uid);
+        allow create: if (isOwner(uid) || canWork(uid))
+          && request.resource.data.keys().hasOnly(['field', 'before', 'after', 'status', 'by', 'at'])
+          && okString(request.resource.data, 'before', 3000)
+          && okString(request.resource.data, 'after', 3000)
+          && request.resource.data.status in ['copied', 'applied', 'undone']
+          && request.resource.data.by == myEmail();
+        allow update, delete: if isAdmin();
+      }
+
       // Directory listings status (team sets it, client can see it).
       match /listings/{id} {
         allow read: if isOwner(uid) || canWork(uid);
