@@ -86,7 +86,7 @@ async function runCheck(business, area, keywordsText) {
   if (!found.length) throw new Error(`Could not find "${business}" near "${area}" on Google Maps.`);
   const p = await details(found[0].id,
     'id,displayName,formattedAddress,location,rating,userRatingCount,websiteUri,nationalPhoneNumber,' +
-    'regularOpeningHours,photos,primaryTypeDisplayName,editorialSummary,businessStatus');
+    'regularOpeningHours,photos,primaryTypeDisplayName,editorialSummary,businessStatus,reviews');
   const tid = p.id || found[0].id;
   const name = (p.displayName && p.displayName.text) || business;
   const { latitude: lat, longitude: lng } = p.location;
@@ -165,6 +165,15 @@ async function runCheck(business, area, keywordsText) {
     keywords: kw,
     ranks: Object.fromEntries(kw.map((k) => [k, ranks[k].map((x) => x || 0)])),
     competitors: comp.map((c) => ({ name: c.name, rating: c.rating || null, reviews: c.reviews || 0, spots: c.spots, you: c.you })),
+    latestReviews: (p.reviews || []).slice(0, 5).map((r) => ({
+      id: String(r.name || '').split('/').pop() || '',
+      author: (r.authorAttribution && r.authorAttribution.displayName) || 'Customer',
+      rating: r.rating || 0,
+      text: String((r.text && r.text.text) || (r.originalText && r.originalText.text) || '').slice(0, 1500),
+      when: r.relativePublishTimeDescription || '',
+      at: r.publishTime || '',
+    })),
+    reviewLink: `https://search.google.com/local/writereview?placeid=${tid}`,
   };
   return { md: md.join('\n'), data };
 }
@@ -212,12 +221,19 @@ async function checkAndSave(ref, u, by = 'system') {
     const { md, data } = await runCheck(business, area, String(u.seoKeywords || '').slice(0, 200));
     const now = admin.firestore.FieldValue.serverTimestamp();
     const alerts = competitorAlerts(u.seoData, data);
+    const seen = new Set(((u.seoData && u.seoData.latestReviews) || []).map((r) => r.id));
+    for (const r of data.latestReviews || []) {
+      if (r.rating && r.rating <= 2 && !seen.has(r.id)) {
+        alerts.unshift(`New ${r.rating}-star review from ${r.author}. Reply soon: open Reviews for an AI reply.`);
+      }
+    }
     await ref.set({ seoReport: md.slice(0, 19000), seoReportAt: now, seoStatus: 'ready', seoData: data, seoAlerts: alerts }, { merge: true });
     const day = new Date().toISOString().slice(0, 10);
     await ref.collection('seoHistory').doc(day).set({
       at: now, profileScore: data.profileScore, mapScore: data.mapScore,
       top3: data.top3, top10: data.top10, total: data.total,
       rating: data.rating, reviews: data.reviews, alerts,
+      competitors: data.competitors,
     });
     await logActivity(ref, `Local SEO check done: map ${data.mapScore}/100, profile ${data.profileScore}/100.`, by);
   } catch (e) {
@@ -746,4 +762,187 @@ functions.http('publishPosts', async (req, res) => {
   }
   console.log(`publishPosts: ${posted} posted, ${failed} failed, ${skipped} skipped`);
   res.json({ posted, failed, skipped });
+});
+
+
+// ---------------------------------------------------------------------------
+// Shared: who may act for a client, and one call to Gemini.
+async function clientFor(req, res) {
+  let c;
+  try { c = await caller(req); } catch (_) { res.status(401).json({ error: 'Please sign in again.' }); return null; }
+  if (!c.verified) { res.status(403).json({ error: 'Please confirm your email first.' }); return null; }
+  const b = req.body || {};
+  const target = (typeof b.uid === 'string' && b.uid) || c.uid;
+  if (!/^[A-Za-z0-9]{10,40}$/.test(target)) { res.status(400).json({ error: 'Bad request.' }); return null; }
+  const ref = db.collection('users').doc(target);
+  const snap = await ref.get();
+  if (!snap.exists) { res.status(404).json({ error: 'Client not found.' }); return null; }
+  const u = snap.data();
+  const role = await roleOf(c.email);
+  const ok = target === c.uid || role === 'owner' || role === 'manager' || (role === 'staff' && (u.assignedTo || '') === c.email);
+  if (!ok) { res.status(403).json({ error: 'Not allowed.' }); return null; }
+  return { c, ref, u, role, b };
+}
+
+async function gemini(prompt, { search = false, temperature = 0.7, maxTokens = 2048 } = {}) {
+  await token();
+  const url = `https://aiplatform.googleapis.com/v1/projects/${cachedProject}/locations/global/publishers/google/models/${AI_MODEL}:generateContent`;
+  const body = { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature, maxOutputTokens: maxTokens } };
+  if (search) body.tools = [{ googleSearch: {} }];
+  const r = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok) throw new Error(`AI ${r.status}: ${(await r.text()).slice(0, 300)}`);
+  const j = await r.json();
+  const cand = (j.candidates || [])[0] || {};
+  const text = ((cand.content || {}).parts || []).map((p) => p.text || '').join('').trim().replace(/—/g, ',');
+  const sources = (((cand.groundingMetadata || {}).groundingChunks) || [])
+    .map((g) => g.web && { title: String(g.web.title || '').slice(0, 120), uri: String(g.web.uri || '') })
+    .filter(Boolean).slice(0, 6);
+  if (!text) throw new Error('empty AI reply');
+  return { text, sources };
+}
+
+const bizInfo = (u) => ({
+  biz: String(u.seoBusiness || u.name || 'our business').slice(0, 100),
+  area: String(u.seoArea || '').slice(0, 120),
+  type: String(u.businessType || (u.seoData && u.seoData.kind) || 'local business').slice(0, 60),
+});
+
+// ---------------------------------------------------------------------------
+// AI writer for review replies, customer offers and review requests.
+// POST { uid, mode: 'reviewReply'|'offer'|'reviewAsk', rating, author, text, idea }
+functions.http('aiWrite', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  if (!(await underLimit(`aiw_${x.c.uid}`, 60))) return res.status(429).json({ error: 'Daily limit reached. Try tomorrow.' });
+  const { biz, area, type } = bizInfo(x.u);
+  const b = x.b;
+  const clean = (v, n) => String(v || '').trim().slice(0, n);
+  let prompt;
+  if (b.mode === 'reviewReply') {
+    const rating = Math.max(1, Math.min(5, Number(b.rating) || 5));
+    prompt = `You reply to Google reviews for ${biz}, a ${type}${area ? ` in ${area}` : ''}.\n` +
+      `Review by ${clean(b.author, 60) || 'a customer'} (${rating} stars): "${clean(b.text, 1500) || '(no text)'}"\n` +
+      'Write the owner\'s reply. Rules: 30-70 words, warm, personal, use their first name, mention one detail from the review, ' +
+      (rating <= 3
+        ? 'apologise sincerely without arguing, do not admit legal fault, invite them to contact us directly to put it right, '
+        : 'thank them and invite them back, ') +
+      'no em dashes, no emojis, no hashtags, do not offer discounts or refunds unless the review asks. Reply with the text only.';
+  } else if (b.mode === 'offer') {
+    const idea = clean(b.idea, 300);
+    if (idea.length < 3) return res.status(400).json({ error: 'Describe the offer first.' });
+    prompt = `Write a short WhatsApp or text message from ${biz}, a ${type}${area ? ` in ${area}` : ''}, to customers who joined its list.\n` +
+      `Offer: ${idea}\nRules: under 45 words, friendly, start with "Hi {name},", say the offer and how to claim it, at most 1 emoji, ` +
+      'no hashtags, no em dashes, do not invent prices, dates or conditions that are not in the offer, end with "Reply STOP to opt out." Reply with the message only.';
+  } else if (b.mode === 'reviewAsk') {
+    prompt = `Write a short text message from ${biz}, a ${type}, asking a customer for a Google review.\n` +
+      'Rules: under 35 words, start with "Hi {name},", thank them for visiting, ask for a quick review, put {link} where the review link goes, ' +
+      'no emojis, no em dashes, no incentives. Reply with the message only.';
+  } else return res.status(400).json({ error: 'Bad request.' });
+  try {
+    const { text } = await gemini(prompt);
+    return res.json({ text });
+  } catch (e) {
+    console.error('aiWrite failed', e.message);
+    return res.status(500).json({ error: 'Could not write it right now. Please try again.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// AI search check: does Gemini with Google Search recommend this business?
+// POST { uid }  -> saves users/{uid}.aiVisibility
+functions.http('aiVisibility', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  if (!(await underLimit(`aiv_${x.ref.id}`, 3))) return res.status(429).json({ error: 'You can run this 3 times a day. Please try tomorrow.' });
+  const { biz, area, type } = bizInfo(x.u);
+  if (!area) return res.status(400).json({ error: 'Add the business area in Local SEO first.' });
+  const t = type.toLowerCase();
+  const qs = [`What are the best ${t}s in ${area}?`, `Recommend a good ${t} near ${area}.`, `Where should I go for a ${t} in ${area}? Give me your top picks.`];
+  const key = biz.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(' ').filter((w) => w.length > 2 && !['the', 'and', 'ltd', 'limited'].includes(w));
+  const mentioned = (s) => {
+    const low = s.toLowerCase();
+    if (low.includes(biz.toLowerCase())) return true;
+    return key.length > 0 && key.every((w) => low.includes(w));
+  };
+  try {
+    const results = [];
+    for (const q of qs) {
+      const r = await gemini(`${q} Answer in a short list of up to 8 places with one line each.`, { search: true, temperature: 0.2 });
+      const m = mentioned(r.text);
+      const line = r.text.split('\n').find((l) => mentioned(l)) || '';
+      results.push({ q, mentioned: m, line: line.slice(0, 300), answer: r.text.slice(0, 1500), sources: r.sources });
+    }
+    const score = Math.round((100 * results.filter((r) => r.mentioned).length) / results.length);
+    const tips = [];
+    if (score < 100) {
+      tips.push('Get more Google reviews that mention what you do and your area (for example "best curry in St John\'s Wood").');
+      tips.push('Make sure your website says your business type, area, opening hours and menu or services in plain text.');
+      tips.push('Get listed on local "best of" lists, food blogs and directories that AI tools read (see Listings).');
+      tips.push('Keep the same name, address and phone everywhere.');
+    }
+    const data = { at: admin.firestore.FieldValue.serverTimestamp(), score, results, tips };
+    await x.ref.set({ aiVisibility: data }, { merge: true });
+    await logActivity(x.ref, `AI search check: recommended in ${results.filter((r) => r.mentioned).length} of ${results.length} answers.`, x.c.email);
+    return res.json({ ok: true, score });
+  } catch (e) {
+    console.error('aiVisibility failed', e.message);
+    return res.status(500).json({ error: 'The AI check failed. Please try again in a few minutes.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Public join page: customers opt in to a business's offers list.
+// GET  ?c=<uid>                         -> { name }
+// POST { c, name, phone, email, birthday, consent, ref } -> { code }
+functions.http('joinList', async (req, res) => {
+  if (cors(req, res, 'GET, POST, OPTIONS', true)) return res.status(204).send('');
+  const ip = (req.get('x-forwarded-for') || req.ip || 'x').split(',')[0].trim();
+  const cid = String((req.method === 'GET' ? req.query.c : (req.body || {}).c) || '');
+  if (!/^[A-Za-z0-9]{10,40}$/.test(cid)) return res.status(400).json({ error: 'This link is not valid.' });
+  const ref = db.collection('users').doc(cid);
+  const snap = await ref.get();
+  if (!snap.exists || snap.get('paused') === true) return res.status(404).json({ error: 'This link is not active.' });
+  const name = String(snap.get('seoBusiness') || snap.get('name') || 'our business').slice(0, 100);
+  if (req.method === 'GET') return res.json({ name });
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const b = req.body || {};
+  const clean = (v, n) => String(v || '').trim().slice(0, n);
+  const cust = {
+    name: clean(b.name, 80),
+    phone: clean(b.phone, 30).replace(/[^0-9+ ]/g, ''),
+    email: clean(b.email, 200).toLowerCase(),
+    birthday: /^\d{2}-\d{2}$/.test(String(b.birthday || '')) ? String(b.birthday) : '',
+  };
+  if (!cust.name) return res.status(400).json({ error: 'Add your name.' });
+  if (!cust.phone && !cust.email) return res.status(400).json({ error: 'Add a mobile number or email.' });
+  if (b.consent !== true) return res.status(400).json({ error: 'Please tick the box to agree to receive offers.' });
+  if (!(await underLimit(`join_${ip}`, 10))) return res.status(429).json({ error: 'Too many sign-ups today.' });
+  const col = ref.collection('customers');
+  const key = cust.phone || cust.email;
+  const dup = await col.where('key', '==', key).limit(1).get();
+  if (!dup.empty) return res.json({ code: dup.docs[0].get('code'), name, again: true });
+  const code = Math.random().toString(36).slice(2, 8).toUpperCase();
+  let referredBy = '';
+  const rc = clean(b.ref, 10).toUpperCase();
+  if (/^[A-Z0-9]{6}$/.test(rc)) {
+    const r = await col.where('code', '==', rc).limit(1).get();
+    if (!r.empty) {
+      referredBy = rc;
+      await r.docs[0].ref.update({ referrals: admin.firestore.FieldValue.increment(1) });
+    }
+  }
+  await col.add({
+    ...cust, key, code, referredBy, referrals: 0, consent: true, source: 'join page',
+    at: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  await logActivity(ref, `New customer joined the offers list: ${cust.name}${referredBy ? ' (referred by a friend)' : ''}.`);
+  return res.json({ code, name });
 });
