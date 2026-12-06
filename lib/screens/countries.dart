@@ -1,3 +1,5 @@
+import 'dart:ui' show PlatformDispatcher;
+import 'package:http/http.dart' as http;
 import 'package:flutter/material.dart';
 
 class Country {
@@ -317,4 +319,26 @@ class _CountrySheetState extends State<_CountrySheet> {
       ]),
     );
   }
+}
+
+/// Guesses the visitor's country (e.g. 'GB', 'IN') without asking for GPS:
+/// first from their internet connection, then from the device language.
+String? _guessedIso;
+Future<String?> guessCountryIso() async {
+  if (_guessedIso != null) return _guessedIso;
+  final known = {for (final c in countries) c.iso};
+  const urls = ['https://api.country.is/', 'https://ipapi.co/country/'];
+  for (final u in urls) {
+    try {
+      final r = await http.get(Uri.parse(u)).timeout(const Duration(seconds: 4));
+      if (r.statusCode != 200) continue;
+      final body = r.body.trim();
+      final m = RegExp(r'"country"\s*:\s*"([A-Za-z]{2})"').firstMatch(body);
+      final iso = (m?.group(1) ?? body).toUpperCase();
+      if (iso.length == 2 && known.contains(iso)) return _guessedIso = iso;
+    } catch (_) {}
+  }
+  final loc = PlatformDispatcher.instance.locale.countryCode?.toUpperCase();
+  if (loc != null && known.contains(loc)) return _guessedIso = loc;
+  return null;
 }

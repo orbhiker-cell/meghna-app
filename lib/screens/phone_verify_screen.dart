@@ -56,9 +56,20 @@ class _PhoneVerifyScreenState extends State<PhoneVerifyScreen> {
       if (best != null) {
         _country = best;
         _phone.text = digits.substring(best.dial.length);
+        _picked = true;
       }
     }
+    // Otherwise pick the country from where the person is.
+    if (!_picked) {
+      guessCountryIso().then((iso) {
+        if (iso != null && !_picked && mounted) {
+          setState(() => _country = countryByIso(iso));
+        }
+      });
+    }
   }
+
+  bool _picked = false;
 
   /// The number in international form, e.g. +447429993888.
   String _fullNumber() {
@@ -71,7 +82,7 @@ class _PhoneVerifyScreenState extends State<PhoneVerifyScreen> {
 
   Future<void> _chooseCountry() async {
     final c = await showCountryPicker(context);
-    if (c != null && mounted) setState(() => _country = c);
+    if (c != null && mounted) setState(() { _country = c; _picked = true; });
   }
 
   String _friendly(Object e) {
