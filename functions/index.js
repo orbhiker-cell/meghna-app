@@ -1105,3 +1105,235 @@ functions.http('dailyDigest', async (req, res) => {
   console.log(`daily digest: ${sent} sent, ${skipped} skipped, ${failed} failed`);
   res.json({ sent, skipped, failed });
 });
+
+// ---------------------------------------------------------------------------
+// Client list helper for scheduled jobs: real clients only.
+function isClientDoc(u) {
+  return (u.seoBusiness || (Array.isArray(u.services) && u.services.length)) &&
+    String(u.email || '').toLowerCase() !== OWNER && u.paused !== true && !u.managed;
+}
+
+// ---------------------------------------------------------------------------
+// Weekly AI action plan: the 3 most useful things to do this week.
+async function makeActionPlan(ref, u) {
+  const d = u.seoData || {};
+  const [posts, photos, cust, orders] = await Promise.all([
+    ref.collection('posts').where('date', '>=', new Date().toISOString().slice(0, 10)).limit(30).get(),
+    ref.collection('photos').limit(40).get(),
+    ref.collection('customers').limit(500).get(),
+    ref.collection('orderDays').orderBy('date', 'desc').limit(28).get(),
+  ]);
+  const low = (d.latestReviews || []).filter((r) => r.rating && r.rating <= 3).length;
+  let sales = 0;
+  orders.forEach((o) => { sales += o.get('sales') || 0; });
+  const { biz, area, type } = bizInfo(u);
+  const facts = [
+    `Business: ${biz}, a ${type}${area ? ` in ${area}` : ''}.`,
+    `Google: ${d.rating || '-'} stars, ${d.reviews || 0} reviews, ${low} of the latest 5 reviews are 3 stars or less.`,
+    `Map visibility ${d.mapScore ?? '-'}/100, top-3 in ${d.top3 ?? '-'} of ${d.total ?? '-'} map spots. Profile score ${d.profileScore ?? '-'}/100.`,
+    `Has description: ${d.about ? 'yes' : 'no'}; opening hours: ${(d.hours || []).length ? 'yes' : 'no'}; website: ${d.website ? 'yes' : 'no'}.`,
+    `Top competitors: ${(d.competitors || []).filter((c) => !c.you).slice(0, 3).map((c) => `${c.name} (${c.rating || '-'}★, ${c.reviews || 0} reviews)`).join('; ') || 'unknown'}.`,
+    `Upcoming planned posts: ${posts.size}. Photo library: ${photos.size} photos. Customers on offers list: ${cust.size}.`,
+    `Online order days recorded in the last 4 weeks: ${orders.size}, sales total ${sales.toFixed(0)}.`,
+    `Alerts: ${(u.seoAlerts || []).slice(0, 3).join(' | ') || 'none'}.`,
+  ].join('\n');
+  const prompt = 'You are a local marketing expert. From these facts, choose the 3 actions that will bring this business the most customers this week.\n' +
+    facts + '\n\nReply with JSON only: {"items":[{"title":"short action","why":"one sentence why it matters, using the facts","how":"one or two concrete steps, mentioning the app screen to use if relevant: Reviews, My Customers, Content Calendar, Photo library, Profile Editor, Listings, Seasonal Campaigns, Online Orders"}]}\n' +
+    'Be specific and practical. No em dashes. Do not invent numbers.';
+  const r = await gemini(prompt, { json: true, temperature: 0.4, maxTokens: 2048 });
+  const j = JSON.parse(r.text.replace(/^```json\s*|```$/g, ''));
+  const items = (Array.isArray(j.items) ? j.items : []).slice(0, 3).map((x) => ({
+    title: String(x.title || '').slice(0, 120), why: String(x.why || '').slice(0, 300), how: String(x.how || '').slice(0, 400),
+  })).filter((x) => x.title);
+  if (!items.length) throw new Error('no plan');
+  await ref.set({ actionPlan: { at: admin.firestore.FieldValue.serverTimestamp(), items } }, { merge: true });
+  return items;
+}
+
+functions.http('actionPlanNow', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  if (!(await underLimit(`apn_${x.ref.id}`, 5))) return res.status(429).json({ error: 'You can do this 5 times a day.' });
+  try {
+    await makeActionPlan(x.ref, x.u);
+    return res.json({ ok: true });
+  } catch (e) {
+    console.error('actionPlanNow', e.message);
+    return res.status(500).json({ error: 'Could not make the plan right now. Please try again.' });
+  }
+});
+
+functions.http('weeklyActionPlan', async (req, res) => {
+  const snap = await db.collection('users').limit(300).get();
+  let ok = 0, failed = 0;
+  for (const doc of snap.docs) {
+    const u = doc.data();
+    if (!isClientDoc(u)) continue;
+    try {
+      const items = await makeActionPlan(doc.ref, u);
+      await doc.ref.collection('messages').add({
+        text: `🗓️ Your 3 actions for this week:\n${items.map((it, i) => `${i + 1}. ${it.title}`).join('\n')}\nOpen My Services to see how.`,
+        by: 'auto', byName: 'Meghna Marketing', fromTeam: true, auto: true,
+        at: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      ok++;
+    } catch (e) { failed++; console.error('plan failed', doc.id, e.message); }
+  }
+  res.json({ ok, failed });
+});
+
+// ---------------------------------------------------------------------------
+// Monthly report: on the 1st, a summary of last month for every client,
+// saved to the client and sent in Messages.
+async function monthSummary(ref, u, month) {
+  const start = `${month}-01`;
+  const endD = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 1));
+  const end = endD.toISOString().slice(0, 10);
+  const [hist, posts, cust, orders, fb] = await Promise.all([
+    ref.collection('seoHistory').orderBy('at').get(),
+    ref.collection('posts').where('date', '>=', start).where('date', '<', end).get(),
+    ref.collection('customers').where('at', '>=', new Date(`${start}T00:00:00Z`)).where('at', '<', endD).get(),
+    ref.collection('orderDays').where('date', '>=', start).where('date', '<', end).get(),
+    ref.collection('feedback').where('at', '>=', new Date(`${start}T00:00:00Z`)).where('at', '<', endD).get(),
+  ]);
+  const inMonth = hist.docs.map((h) => h.data()).filter((h) => h.at && h.at.toDate() >= new Date(`${start}T00:00:00Z`) && h.at.toDate() < endD);
+  const first = inMonth[0], last = inMonth[inMonth.length - 1];
+  let o = 0, s = 0;
+  orders.forEach((x) => { o += x.get('orders') || 0; s += x.get('sales') || 0; });
+  const scores = fb.docs.map((f) => f.get('score')).filter((n) => typeof n === 'number');
+  const nps = scores.length ? Math.round(100 * (scores.filter((n) => n >= 9).length - scores.filter((n) => n <= 6).length) / scores.length) : null;
+  return {
+    month,
+    rating: last ? last.rating : (u.seoData || {}).rating || null,
+    reviewsGained: first && last ? (last.reviews || 0) - (first.reviews || 0) : null,
+    mapScore: last ? last.mapScore : null,
+    mapChange: first && last ? (last.mapScore || 0) - (first.mapScore || 0) : null,
+    posts: posts.docs.filter((p) => ['approved', 'posted'].includes(p.get('status'))).length,
+    newCustomers: cust.size,
+    orders: o, sales: Math.round(s * 100) / 100,
+    nps, feedback: scores.length,
+  };
+}
+
+functions.http('monthlyReport', async (req, res) => {
+  const now = new Date();
+  const prev = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+  const month = prev.toISOString().slice(0, 7);
+  const label = prev.toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const snap = await db.collection('users').limit(300).get();
+  let ok = 0, failed = 0;
+  for (const doc of snap.docs) {
+    const u = doc.data();
+    if (!isClientDoc(u)) continue;
+    try {
+      const m = await monthSummary(doc.ref, u, month);
+      const sign = (n) => (n > 0 ? `+${n}` : `${n}`);
+      const lines = [`📊 Your ${label} report is ready.`];
+      if (m.rating) lines.push(`⭐ Google rating ${m.rating}${m.reviewsGained != null ? `, ${sign(m.reviewsGained)} reviews` : ''}.`);
+      if (m.mapScore != null) lines.push(`📍 Map visibility ${m.mapScore}/100${m.mapChange != null ? ` (${sign(m.mapChange)})` : ''}.`);
+      lines.push(`📅 ${m.posts} posts approved or published. 🎉 ${m.newCustomers} new customers joined your list.`);
+      if (m.orders) lines.push(`🛵 Online orders: ${m.orders}, sales ${m.sales.toFixed(2)}.`);
+      if (m.nps != null) lines.push(`💬 Customer score (NPS) ${m.nps} from ${m.feedback} answers.`);
+      lines.push('Open Monthly Report for the full report and PDF.');
+      await doc.ref.set({ lastMonthly: { ...m, at: admin.firestore.FieldValue.serverTimestamp() } }, { merge: true });
+      await doc.ref.collection('messages').add({
+        text: lines.join('\n'), by: 'auto', byName: 'Meghna Marketing', fromTeam: true, auto: true,
+        at: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      ok++;
+    } catch (e) { failed++; console.error('monthly failed', doc.id, e.message); }
+  }
+  res.json({ ok, failed, month });
+});
+
+// ---------------------------------------------------------------------------
+// Website review widget: public, read-only summary of Google reviews (4-5 stars).
+functions.http('reviewsWidget', async (req, res) => {
+  if (cors(req, res, 'GET, OPTIONS', true)) return res.status(204).send('');
+  const cid = String(req.query.c || '');
+  if (!/^[A-Za-z0-9]{10,40}$/.test(cid)) return res.status(400).json({ error: 'bad id' });
+  const snap = await db.collection('users').doc(cid).get();
+  if (!snap.exists || snap.get('paused') === true) return res.status(404).json({ error: 'not found' });
+  const u = snap.data();
+  const d = u.seoData || {};
+  res.set('Cache-Control', 'public, max-age=3600');
+  return res.json({
+    name: String(u.seoBusiness || u.name || ''),
+    rating: d.rating || null,
+    reviews: d.reviews || 0,
+    link: d.reviewLink || (d.placeId ? `https://search.google.com/local/writereview?placeid=${d.placeId}` : ''),
+    maps: d.placeId ? `https://www.google.com/maps/place/?q=place_id:${d.placeId}` : '',
+    latest: (d.latestReviews || []).filter((r) => r.rating >= 4 && r.text).slice(0, 5)
+      .map((r) => ({ author: r.author, rating: r.rating, text: r.text.slice(0, 400), when: r.when })),
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Customer feedback survey (NPS). Everyone is offered the Google review link;
+// low scores also alert the business privately so they can put it right.
+functions.http('survey', async (req, res) => {
+  if (cors(req, res, 'GET, POST, OPTIONS', true)) return res.status(204).send('');
+  const ip = (req.get('x-forwarded-for') || req.ip || 'x').split(',')[0].trim();
+  const cid = String((req.method === 'GET' ? req.query.c : (req.body || {}).c) || '');
+  if (!/^[A-Za-z0-9]{10,40}$/.test(cid)) return res.status(400).json({ error: 'This link is not valid.' });
+  const ref = db.collection('users').doc(cid);
+  const snap = await ref.get();
+  if (!snap.exists || snap.get('paused') === true) return res.status(404).json({ error: 'This link is not active.' });
+  const u = snap.data();
+  const d = u.seoData || {};
+  const name = String(u.seoBusiness || u.name || 'our business').slice(0, 100);
+  const link = d.reviewLink || (d.placeId ? `https://search.google.com/local/writereview?placeid=${d.placeId}` : '');
+  if (req.method === 'GET') return res.json({ name });
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const b = req.body || {};
+  const score = Math.round(Number(b.score));
+  if (!(score >= 0 && score <= 10)) return res.status(400).json({ error: 'Pick a score from 0 to 10.' });
+  if (!(await underLimit(`svy_${ip}`, 10))) return res.status(429).json({ error: 'Too many answers today.' });
+  const clean = (v, n) => String(v || '').trim().slice(0, n);
+  await ref.collection('feedback').add({
+    score, comment: clean(b.comment, 1000), name: clean(b.name, 80), contact: clean(b.contact, 120),
+    at: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  if (score <= 6) {
+    await ref.collection('messages').add({
+      text: `⚠️ A customer scored you ${score}/10${b.comment ? `: "${clean(b.comment, 300)}"` : ''}. ${b.contact ? `They left contact details (${clean(b.contact, 120)}), so you can reach out and put it right.` : 'See Customer Feedback.'}`,
+      by: 'auto', byName: 'Meghna Marketing', fromTeam: true, auto: true, at: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  }
+  return res.json({ ok: true, name, link });
+});
+
+// ---------------------------------------------------------------------------
+// Proposals with e-sign. The team creates /proposals/{id} in the app; the
+// business opens a public link to read and accept it.
+functions.http('proposal', async (req, res) => {
+  if (cors(req, res, 'GET, POST, OPTIONS', true)) return res.status(204).send('');
+  const pid = String((req.method === 'GET' ? req.query.p : (req.body || {}).p) || '');
+  if (!/^[A-Za-z0-9]{10,40}$/.test(pid)) return res.status(400).json({ error: 'This link is not valid.' });
+  const ref = db.collection('proposals').doc(pid);
+  const snap = await ref.get();
+  if (!snap.exists) return res.status(404).json({ error: 'Proposal not found.' });
+  const p = snap.data();
+  const pub = {
+    business: p.business, contactName: p.contactName || '', plan: p.plan, price: p.price, currency: p.currency || '£',
+    services: p.services || [], notes: p.notes || '', terms: p.terms || '', status: p.status,
+    acceptedName: p.acceptedName || '', acceptedAt: p.acceptedAt ? p.acceptedAt.toDate().toISOString() : '',
+    createdAt: p.createdAt ? p.createdAt.toDate().toISOString() : '',
+  };
+  if (req.method === 'GET') return res.json(pub);
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  if (p.status === 'accepted') return res.json({ ...pub, already: true });
+  const b = req.body || {};
+  const signer = String(b.name || '').trim().slice(0, 80);
+  if (signer.length < 3) return res.status(400).json({ error: 'Type your full name to sign.' });
+  if (b.agree !== true) return res.status(400).json({ error: 'Tick the box to agree.' });
+  const ip = (req.get('x-forwarded-for') || req.ip || '').split(',')[0].trim();
+  await ref.update({
+    status: 'accepted', acceptedName: signer, acceptedIp: ip.slice(0, 60),
+    acceptedAgent: String(req.get('user-agent') || '').slice(0, 200),
+    acceptedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  return res.json({ ...pub, status: 'accepted', acceptedName: signer, acceptedAt: new Date().toISOString() });
+});
