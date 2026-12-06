@@ -53,7 +53,7 @@ service cloud.firestore {
                'theme', 'themeColor', 'themeDark',
                'seoBusiness', 'seoArea', 'seoKeywords', 'seoStatus',
                'seoRequested', 'seoReport', 'seoReportAt', 'assignedTo',
-               'seoLastRun', 'seoData', 'seoAlerts', 'plan', 'paused', 'managed', 'businessType', 'postEvery', 'seoCountry'])
+               'seoLastRun', 'seoData', 'seoAlerts', 'plan', 'paused', 'managed', 'businessType', 'postEvery', 'seoCountry', 'group'])
         && okString(d, 'name', 100)
         && okString(d, 'email', 200)
         && okString(d, 'phone', 30)
@@ -64,6 +64,7 @@ service cloud.firestore {
         && okString(d, 'seoKeywords', 200)
         && okString(d, 'businessType', 60)
         && okString(d, 'seoCountry', 2)
+        && okString(d, 'group', 60)
         && (!('postEvery' in d) || d.postEvery in [2, 3])
         && okString(d, 'seoStatus', 20)
         && okString(d, 'seoReport', 20000)
@@ -82,10 +83,10 @@ service cloud.firestore {
 
       // A person creates and edits their own record, but can't assign themselves.
       allow create: if isOwner(uid) && verified() && validUser(request.resource.data)
-        && !request.resource.data.keys().hasAny(['assignedTo', 'seoLastRun', 'seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'plan', 'paused']);
+        && !request.resource.data.keys().hasAny(['assignedTo', 'seoLastRun', 'seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'plan', 'paused', 'group']);
       allow update: if isOwner(uid) && verified() && validUser(request.resource.data)
         && !request.resource.data.diff(resource.data).affectedKeys()
-             .hasAny(['assignedTo', 'seoLastRun', 'seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'plan', 'paused']);
+             .hasAny(['assignedTo', 'seoLastRun', 'seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'plan', 'paused', 'group']);
 
       // The team can send a client their Local SEO report (only these fields).
       allow update: if canWork(uid)
@@ -96,7 +97,8 @@ service cloud.firestore {
 
       // Only the owner assigns clients, sets their plan, or pauses them.
       allow update: if isAdmin()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['assignedTo', 'plan', 'paused'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['assignedTo', 'plan', 'paused', 'group'])
+        && okString(request.resource.data, 'group', 60)
         && okString(request.resource.data, 'assignedTo', 200)
         && (!('plan' in request.resource.data) || request.resource.data.plan in ['none', 'basic', 'growth', 'pro'])
         && (!('paused' in request.resource.data) || request.resource.data.paused is bool);
@@ -200,7 +202,7 @@ service cloud.firestore {
       match /customers/{id} {
         function validCustomer(d) {
           return d.keys().hasOnly(['name', 'phone', 'email', 'birthday', 'key', 'code',
-                   'referredBy', 'referrals', 'consent', 'source', 'at', 'optedOut'])
+                   'referredBy', 'referrals', 'consent', 'source', 'at', 'optedOut', 'stamps'])
             && d.name is string && d.name.size() <= 80
             && okString(d, 'phone', 30) && okString(d, 'email', 200)
             && d.consent == true;
@@ -208,7 +210,8 @@ service cloud.firestore {
         allow read: if isOwner(uid) || canWork(uid);
         allow create: if (isOwner(uid) || canWork(uid)) && validCustomer(request.resource.data);
         allow update: if (isOwner(uid) || canWork(uid)) && validCustomer(request.resource.data)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['optedOut', 'name', 'phone', 'email', 'birthday']);
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['optedOut', 'name', 'phone', 'email', 'birthday', 'stamps'])
+          && (!('stamps' in request.resource.data) || (request.resource.data.stamps is int && request.resource.data.stamps >= 0));
         allow delete: if isOwner(uid) || canWork(uid);
       }
 
@@ -220,6 +223,13 @@ service cloud.firestore {
           && request.resource.data.values is map
           && okString(request.resource.data, 'note', 500)
           && request.resource.data.by == myEmail();
+      }
+
+      // Customer feedback survey answers (written by the server).
+      match /feedback/{id} {
+        allow read: if isOwner(uid) || canWork(uid);
+        allow delete: if canWork(uid);
+        allow create, update: if false;
       }
 
       // Online order sales per day and app (from report files or typed in).
@@ -336,6 +346,21 @@ service cloud.firestore {
         && okString(request.resource.data, 'name', 100)
         && email == email.lower();
       allow delete: if isAdmin();
+    }
+
+    // Proposals with e-sign: the owner and managers create them; the
+    // business accepts through the server (proposal page).
+    match /proposals/{id} {
+      allow read, delete: if isAdmin() || isManager();
+      allow create: if (isAdmin() || isManager())
+        && request.resource.data.keys().hasOnly(['business', 'contactName', 'email', 'plan', 'price', 'currency',
+             'services', 'notes', 'status', 'createdBy', 'createdAt'])
+        && request.resource.data.status == 'sent'
+        && request.resource.data.price is number
+        && request.resource.data.services is list && request.resource.data.services.size() <= 30
+        && okString(request.resource.data, 'notes', 2000)
+        && request.resource.data.createdBy == myEmail();
+      allow update: if false;
     }
 
     // Leads from the free Health Check page (written only by the server).
