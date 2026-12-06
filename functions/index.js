@@ -1068,6 +1068,14 @@ async function digestFor(doc) {
   if (waiting.length) lines.push(`✅ ${waiting.length} post${waiting.length > 1 ? 's' : ''} waiting for your OK in Content Calendar.`);
   else if (posts.empty) lines.push('📅 No posts planned yet. Open Content Calendar and tap the AI plan.');
 
+  const yday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  const od = await ref.collection('orderDays').where('date', '==', yday).get();
+  if (!od.empty) {
+    let o = 0, sales = 0;
+    od.forEach((x) => { o += x.get('orders') || 0; sales += x.get('sales') || 0; });
+    const cur = { GB: '£', IN: '₹', US: '$', AU: '$', CA: '$', IE: '€', AE: 'AED ' }[u.seoCountry || 'GB'] || '';
+    lines.push(`🛵 Online orders yesterday: ${o} orders, ${cur}${sales.toFixed(2)}.`);
+  }
   const photos = await ref.collection('photos').limit(15).get();
   if (photos.size < 15) lines.push(`📷 Add ${15 - photos.size} more photo${15 - photos.size > 1 ? 's' : ''} to your photo library so posts can go out with pictures.`);
   const joined = await ref.collection('customers').where('at', '>', since).limit(50).get();
