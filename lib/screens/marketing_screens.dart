@@ -1135,3 +1135,335 @@ class _WhatsAppResults extends StatelessWidget {
     );
   }
 }
+
+// ---------------------------------------------------------------------------
+// AI Profile Editor: AI suggests improvements to the Google Business Profile.
+// For now the client copies each change into Google; when Google approves our
+// Business Profile API access, "Apply" will send it straight to Google.
+const _profileFields = <String, String>{
+  'description': 'Description',
+  'categories': 'Categories',
+  'services': 'Services and menu',
+  'attributes': 'Attributes',
+  'photos': 'Photo ideas',
+};
+
+const _modeNames = <String, String>{
+  'approve': 'AI suggests, I approve each change',
+  'auto_small': 'Apply small changes (like holiday hours) by itself',
+  'team': 'Let the Meghna team handle it',
+};
+
+class ProfileEditorScreen extends StatefulWidget {
+  const ProfileEditorScreen({super.key, this.uid});
+  final String? uid;
+  @override
+  State<ProfileEditorScreen> createState() => _ProfileEditorScreenState();
+}
+
+class _ProfileEditorScreenState extends State<ProfileEditorScreen> {
+  bool _busy = false;
+  String get _id => widget.uid ?? _me();
+  DocumentReference<Map<String, dynamic>> get _settings =>
+      _user(_id).collection('settings').doc('profile');
+
+  Future<void> _saveSettings(String mode, List<String> locked) async {
+    try {
+      await _settings.set({
+        'mode': mode,
+        'locked': locked,
+        'by': _myEmail(),
+        'at': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      if (mounted) _toast(context, 'Could not save: $e');
+    }
+  }
+
+  Future<void> _suggest(List<String> locked) async {
+    setState(() => _busy = true);
+    try {
+      await _callApi('aiProfile', {'uid': _id, 'locked': locked});
+    } catch (e) {
+      if (mounted) _toast(context, _err(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _copied(String field, String before, String after) async {
+    Clipboard.setData(ClipboardData(text: after));
+    _toast(context, 'Copied. Paste it in your Google profile.');
+    try {
+      await _user(_id).collection('profileChanges').add({
+        'field': field,
+        'before': before.length > 3000 ? before.substring(0, 3000) : before,
+        'after': after.length > 3000 ? after.substring(0, 3000) : after,
+        'status': 'copied',
+        'by': _myEmail(),
+        'at': FieldValue.serverTimestamp(),
+      });
+    } catch (_) {}
+  }
+
+  Widget _suggestion(String title, String field, String before, String after,
+      {String? note}) {
+    final c = TextEditingController(text: after);
+    final t = Theme.of(context).textTheme;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            const Icon(Icons.auto_awesome, size: 18),
+            const SizedBox(width: 6),
+            Expanded(child: Text(title, style: t.titleSmall)),
+          ]),
+          if (before.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text('Now: $before', style: t.bodySmall, maxLines: 4, overflow: TextOverflow.ellipsis),
+          ],
+          const SizedBox(height: 8),
+          TextField(
+            controller: c,
+            maxLines: null,
+            decoration: const InputDecoration(border: OutlineInputBorder(), labelText: 'Suggested (you can edit)'),
+          ),
+          if (note != null) Padding(padding: const EdgeInsets.only(top: 4), child: Text(note, style: t.bodySmall)),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            FilledButton.icon(
+              onPressed: () => _copied(field, before, c.text),
+              icon: const Icon(Icons.copy, size: 18),
+              label: const Text('Approve and copy'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => _openUrl(context, 'https://business.google.com/locations'),
+              icon: const Icon(Icons.open_in_new, size: 18),
+              label: const Text('Open Google profile'),
+            ),
+          ]),
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(_id).snapshots(),
+      builder: (context, uSnap) => StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+        stream: _settings.snapshots(),
+        builder: (context, sSnap) {
+          final u = uSnap.data?.data() ?? {};
+          final d = (u['seoData'] as Map?) ?? const {};
+          final ai = (u['aiProfile'] as Map?) ?? const {};
+          final st = sSnap.data?.data() ?? {};
+          final mode = _modeNames.containsKey(st['mode']) ? '${st['mode']}' : 'approve';
+          final locked = ((st['locked'] as List?) ?? const []).map((e) => '$e').toList();
+          final hours = ((d['hours'] as List?) ?? const []).map((e) => '$e').toList();
+          final gaps = <String>[
+            if ('${d['about'] ?? ''}'.isEmpty) 'No business description on Google',
+            if (hours.isEmpty) 'No opening hours on Google',
+            if ('${d['website'] ?? ''}'.isEmpty) 'No website link',
+            if ('${d['phone'] ?? ''}'.isEmpty) 'No phone number',
+            if (((d['profileScore'] ?? 100) as num) < 70) 'Profile score is ${d['profileScore']}/100',
+          ];
+          final services = ((ai['services'] as List?) ?? const []).map((e) => (e as Map)).toList();
+          final teamMode = mode == 'team' && !_isStaffSide;
+
+          return ListView(padding: const EdgeInsets.all(16), children: [
+            const Text('AI checks your Google profile and suggests better wording, categories, '
+                'services and more. You approve each change, then paste it into Google.'),
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.secondaryContainer,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Text('Coming soon: one-tap "Apply to Google". It switches on as soon as Google '
+                  'approves our Business Profile access. Until then, use "Approve and copy".'),
+            ),
+            const SizedBox(height: 12),
+            _Section('Settings', icon: Icons.tune, [
+              DropdownButtonFormField<String>(
+                value: mode,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'How changes are made'),
+                items: [
+                  for (final e in _modeNames.entries)
+                    DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis)),
+                ],
+                onChanged: (v) => v == null ? null : _saveSettings(v, locked),
+              ),
+              const SizedBox(height: 12),
+              Text('Lock (AI will not touch these):', style: t.labelLarge),
+              const SizedBox(height: 6),
+              Wrap(spacing: 8, runSpacing: 4, children: [
+                for (final e in _profileFields.entries)
+                  FilterChip(
+                    label: Text(e.value),
+                    avatar: Icon(locked.contains(e.key) ? Icons.lock : Icons.lock_open, size: 16),
+                    selected: locked.contains(e.key),
+                    onSelected: (on) => _saveSettings(mode,
+                        on ? [...locked, e.key] : locked.where((x) => x != e.key).toList()),
+                  ),
+              ]),
+            ]),
+            _Section('Your Google profile now', icon: Icons.storefront_outlined, [
+              if (d.isEmpty)
+                const Text('Run the Local SEO check first so we can read your Google profile.')
+              else ...[
+                Text('${d['name'] ?? ''}', style: t.titleMedium),
+                Text('${d['kind'] ?? ''} · ★ ${d['rating'] ?? '-'} (${d['reviews'] ?? 0} reviews)'),
+                if ('${d['address'] ?? ''}'.isNotEmpty) Text('${d['address']}', style: t.bodySmall),
+                const SizedBox(height: 8),
+                if (gaps.isEmpty)
+                  const Text('No big gaps found. Nice work.')
+                else
+                  for (final g in gaps)
+                    Row(children: [
+                      const Icon(Icons.error_outline, size: 18, color: Colors.orange),
+                      const SizedBox(width: 6),
+                      Expanded(child: Text(g)),
+                    ]),
+              ],
+            ]),
+            Card(
+              color: Colors.amber.withOpacity(0.12),
+              child: const Padding(
+                padding: EdgeInsets.all(12),
+                child: Text('Name, address and phone are never changed by AI. Changing them can make '
+                    'Google suspend or re-check your profile. If they are wrong, message us first.'),
+              ),
+            ),
+            const SizedBox(height: 8),
+            if (teamMode)
+              const Text('You chose "Let the Meghna team handle it". We will make the changes and they will show in the history below.')
+            else
+              FilledButton.icon(
+                onPressed: _busy || d.isEmpty ? null : () => _suggest(locked),
+                icon: _busy
+                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.auto_awesome),
+                label: Text(_busy ? 'AI is reading your profile...' : (ai.isEmpty ? 'Get AI suggestions' : 'Get new suggestions')),
+              ),
+            if (ai['at'] is Timestamp)
+              Padding(padding: const EdgeInsets.only(top: 6), child: Text('Suggestions from ${_when(ai['at'])}', textAlign: TextAlign.center, style: t.bodySmall)),
+            const SizedBox(height: 8),
+            if (!teamMode && ai.isNotEmpty) ...[
+              if (((ai['fixes'] as List?) ?? const []).isNotEmpty)
+                _Section('Quick fixes', icon: Icons.build_circle_outlined, [
+                  for (final f in (ai['fixes'] as List)) Text('• $f'),
+                ]),
+              if ('${ai['description'] ?? ''}'.isNotEmpty && !locked.contains('description'))
+                _suggestion('Description', 'description', '${d['about'] ?? ''}', '${ai['description']}',
+                    note: 'Google allows up to 750 characters. In Google: Edit profile > About > Description.'),
+              if ('${ai['primaryCategory'] ?? ''}'.isNotEmpty && !locked.contains('categories'))
+                _suggestion('Categories', 'categories', '${d['kind'] ?? ''}',
+                    'Main: ${ai['primaryCategory']}\nExtra: ${((ai['extraCategories'] as List?) ?? const []).join(', ')}',
+                    note: 'In Google: Edit profile > Business category. Pick the closest names Google offers.'),
+              if (services.isNotEmpty && !locked.contains('services'))
+                _suggestion('Services and menu', 'services', '',
+                    services.map((s) => '${s['name']}: ${s['description']}').join('\n\n'),
+                    note: 'In Google: Edit services (or Menu). Add each one with its description.'),
+              if (((ai['attributes'] as List?) ?? const []).isNotEmpty && !locked.contains('attributes'))
+                _suggestion('Attributes to turn on (only if true)', 'attributes', '',
+                    ((ai['attributes'] as List)).join('\n'),
+                    note: 'In Google: Edit profile > More. Only switch on what is really true.'),
+              if (((ai['photoIdeas'] as List?) ?? const []).isNotEmpty && !locked.contains('photos'))
+                _Section('Photo ideas for this month', icon: Icons.photo_camera_outlined, [
+                  for (final p in (ai['photoIdeas'] as List)) Text('• $p'),
+                  const SizedBox(height: 6),
+                  const Text('Upload in Google: Add photos. Real, bright photos work best.'),
+                ]),
+            ],
+            const SizedBox(height: 8),
+            _ChangeHistory(uid: _id),
+          ]);
+        },
+      ),
+    );
+  }
+}
+
+class _ChangeHistory extends StatelessWidget {
+  const _ChangeHistory({required this.uid});
+  final String uid;
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _user(uid).collection('profileChanges').orderBy('at', descending: true).limit(30).snapshots(),
+      builder: (context, snap) {
+        final docs = snap.data?.docs ?? const [];
+        return _Section('Change history', icon: Icons.history, [
+          if (docs.isEmpty)
+            const Text('No changes yet.')
+          else
+            for (final d in docs)
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: Text('${_profileFields[d.data()['field']] ?? d.data()['field']} · '
+                    '${d.data()['status'] == 'copied' ? 'approved and copied' : d.data()['status']}'),
+                subtitle: Text('${d.data()['by']} · ${d.data()['at'] is Timestamp ? _when(d.data()['at']) : ''}'),
+                children: [
+                  if ('${d.data()['before'] ?? ''}'.isNotEmpty)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text('Before: ${d.data()['before']}', style: Theme.of(context).textTheme.bodySmall),
+                    ),
+                  Align(alignment: Alignment.centerLeft, child: Text('After: ${d.data()['after']}')),
+                  if ('${d.data()['before'] ?? ''}'.isNotEmpty)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        onPressed: () {
+                          Clipboard.setData(ClipboardData(text: '${d.data()['before']}'));
+                          _toast(context, 'Old text copied. Paste it back in Google to undo.');
+                        },
+                        icon: const Icon(Icons.undo, size: 18),
+                        label: const Text('Copy old text to undo'),
+                      ),
+                    ),
+                ],
+              ),
+        ]);
+      },
+    );
+  }
+}
+
+/// Turns the daily morning update (in Messages) on or off.
+class DailyUpdateSwitch extends StatelessWidget {
+  const DailyUpdateSwitch({super.key, required this.uid});
+  final String uid;
+  @override
+  Widget build(BuildContext context) {
+    final ref = _user(uid).collection('settings').doc('notify');
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: ref.snapshots(),
+      builder: (context, snap) {
+        final on = snap.data?.data()?['daily'] != false;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+          child: SwitchListTile(
+            dense: true,
+            secondary: const Icon(Icons.wb_sunny_outlined),
+            title: const Text('Daily morning update'),
+            subtitle: const Text('Every morning: reviews, posts, new customers and a tip, here in Messages.'),
+            value: on,
+            onChanged: (v) async {
+              try {
+                await ref.set({'daily': v, 'by': _myEmail(), 'at': FieldValue.serverTimestamp()});
+              } catch (e) {
+                if (context.mounted) _toast(context, 'Could not save: $e');
+              }
+            },
+          ),
+        );
+      },
+    );
+  }
+}

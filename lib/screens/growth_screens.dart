@@ -320,6 +320,7 @@ class ClientToolsRow extends StatelessWidget {
                 openPage(context, 'Activity · $name', ActivityScreen(uid: uid)),
           ),
           for (final x in <(String, IconData, Widget)>[
+            ('Profile editor', Icons.edit_note, ProfileEditorScreen(uid: uid)),
             ('Reviews', Icons.reviews_outlined, ReviewsScreen(uid: uid)),
             ('Customers & offers', Icons.local_offer_outlined, CustomerListScreen(uid: uid)),
             ('Seasonal', Icons.celebration_outlined, SeasonalCampaignsScreen(uid: uid)),
@@ -490,6 +491,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ),
         ),
+      DailyUpdateSwitch(uid: _uid),
       Expanded(
         child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
           stream: q.snapshots(),
@@ -1945,6 +1947,8 @@ class ServiceReports extends StatelessWidget {
                     _Note(checked),
                     _Note('Views, calls and directions appear here once Google is connected.'),
                     open('Monthly report', Icons.summarize_outlined, MonthlyReportScreen(uid: uid)),
+                    const SizedBox(height: 6),
+                    open('AI profile editor', Icons.edit_note, ProfileEditorScreen(uid: uid)),
                   ];
                 case 'review_replies':
                   return [
