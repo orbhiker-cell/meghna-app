@@ -760,6 +760,7 @@ functions.http('publishPosts', async (req, res) => {
     if (!sec.googleRefreshToken) continue;
     const uref = db.collection('users').doc(s.id);
     const due = (await uref.collection('posts').where('status', '==', 'approved').get()).docs
+      .filter((d) => d.get('source') !== 'github') // GitHub posts these itself
       .filter(isDue);
     if (!due.length) continue;
     try {
@@ -1578,4 +1579,90 @@ functions.http('searchConsoleNow', async (req, res) => {
     if (m === 'no Search Console site') return res.status(400).json({ error: 'No website found in Search Console for this Google account. Add the website at search.google.com/search-console first.' });
     return res.status(500).json({ error: 'Could not read Search Console right now. Please try again later.' });
   }
+});
+
+// ---------------------------------------------------------------------------
+// Post schedules kept in a client's GitHub repo, shown in the app's calendar.
+// The GitHub Action proves who it is with GitHub's own signed token (OIDC), so
+// no password or key is stored anywhere. Add more repos here for new clients.
+const GITHUB_SCHEDULE_REPOS = {
+  'orbhiker-cell/meghna-marketing': 'dUa485g8USOpFH63tIfHm3yhpVP2', // Meghna Grill
+};
+let ghJwks = null, ghJwksAt = 0;
+async function verifyGithubOidc(token) {
+  const [h64, p64, s64] = String(token || '').split('.');
+  if (!h64 || !p64 || !s64) throw new Error('bad token');
+  const header = JSON.parse(Buffer.from(h64, 'base64url').toString());
+  const claims = JSON.parse(Buffer.from(p64, 'base64url').toString());
+  if (!ghJwks || Date.now() - ghJwksAt > 3600000) {
+    ghJwks = (await (await fetch('https://token.actions.githubusercontent.com/.well-known/jwks')).json()).keys || [];
+    ghJwksAt = Date.now();
+  }
+  const jwk = ghJwks.find((k) => k.kid === header.kid);
+  if (!jwk || header.alg !== 'RS256') throw new Error('unknown key');
+  const crypto = require('crypto');
+  const ok = crypto.verify('RSA-SHA256', Buffer.from(`${h64}.${p64}`), crypto.createPublicKey({ key: jwk, format: 'jwk' }), Buffer.from(s64, 'base64url'));
+  if (!ok) throw new Error('bad signature');
+  const now = Date.now() / 1000;
+  if (claims.iss !== 'https://token.actions.githubusercontent.com') throw new Error('bad issuer');
+  if (claims.aud !== 'meghna-app') throw new Error('bad audience');
+  if (!(claims.exp > now) || (claims.nbf && claims.nbf > now + 60)) throw new Error('expired');
+  return claims;
+}
+
+functions.http('syncGithubSchedule', async (req, res) => {
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  let claims;
+  try { claims = await verifyGithubOidc(String(req.get('authorization') || '').replace(/^Bearer\s+/i, '')); } catch (e) {
+    return res.status(401).json({ error: `Not allowed (${e.message}).` });
+  }
+  const uid = GITHUB_SCHEDULE_REPOS[claims.repository];
+  if (!uid || claims.ref !== 'refs/heads/main') return res.status(403).json({ error: 'This repo is not linked to a client.' });
+  const ref = db.collection('users').doc(uid);
+  const list = Array.isArray((req.body || {}).posts) ? req.body.posts.slice(0, 200) : [];
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
+  const nowHm = new Date().toLocaleTimeString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit', hour12: false });
+  const bucket = admin.storage().bucket('meghna-marketing.firebasestorage.app');
+  const seen = new Set();
+  let saved = 0;
+  for (const p of list) {
+    const folder = String(p.folder || '').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 120);
+    const date = String(p.date || '');
+    if (!folder || !/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+    const time = /^\d\d:\d\d$/.test(String(p.time || '')) ? String(p.time) : '';
+    const id = `gh_${folder}`;
+    seen.add(id);
+    const reel = /reel/i.test(String(p.type || '')) || /reel/i.test(folder);
+    const doc = {
+      topic: String(p.caption || p.type || 'Post').split('\n')[0].slice(0, 300),
+      caption: String(p.caption || '').slice(0, 2200),
+      date, time,
+      channels: Array.isArray(p.channels) && p.channels.length ? p.channels.map(String).slice(0, 6)
+        : (reel ? ['instagram', 'facebook', 'tiktok'] : ['google', 'instagram', 'facebook', 'tiktok']),
+      status: date < today || (date === today && time && time <= nowHm) ? 'posted' : 'approved',
+      source: 'github', createdBy: 'github', updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
+    // Small preview photo, stored in the app's private storage.
+    const thumb = String(p.thumb || '');
+    if (/^[A-Za-z0-9+/=]+$/.test(thumb) && thumb.length < 400000) {
+      try {
+        const file = bucket.file(`posts/${uid}/${id}.jpg`);
+        const tok = require('crypto').randomUUID();
+        await file.save(Buffer.from(thumb, 'base64'), { contentType: 'image/jpeg', metadata: { metadata: { firebaseStorageDownloadTokens: tok } } });
+        doc.photoUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(file.name)}?alt=media&token=${tok}`;
+      } catch (e) { console.error('thumb', folder, e.message); }
+    }
+    await ref.collection('posts').doc(id).set(doc, { merge: true });
+    saved++;
+  }
+  // Posts removed from the GitHub schedule: future ones are deleted, past ones stay as posted.
+  const old = await ref.collection('posts').where('source', '==', 'github').get();
+  let removed = 0;
+  for (const d of old.docs) {
+    if (seen.has(d.id)) continue;
+    if (String(d.get('date')) >= today && d.get('status') !== 'posted') { await d.ref.delete(); removed++; }
+    else if (d.get('status') !== 'posted') await d.ref.update({ status: 'posted' });
+  }
+  if (saved || removed) await logActivity(ref, `Post calendar updated from GitHub: ${saved} posts${removed ? `, ${removed} removed` : ''}.`);
+  return res.json({ ok: true, saved, removed });
 });
