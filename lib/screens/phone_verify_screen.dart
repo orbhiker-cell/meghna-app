@@ -1,6 +1,7 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'countries.dart';
 
@@ -42,6 +43,10 @@ class _PhoneVerifyScreenState extends State<PhoneVerifyScreen> {
   @override
   void initState() {
     super.initState();
+    // Already confirmed on this device (number shared with another account).
+    SharedPreferences.getInstance().then((p) {
+      if (p.getBool(_okKey) == true && mounted) widget.onSkip();
+    }).catchError((_) {});
     // If the saved number already has a country code, pick that country.
     final t = _phone.text.replaceAll(RegExp(r'[^\d+]'), '');
     if (t.startsWith('+')) {
@@ -114,6 +119,15 @@ class _PhoneVerifyScreenState extends State<PhoneVerifyScreen> {
     return '$e';
   }
 
+  String get _okKey => 'phoneOk_${FirebaseAuth.instance.currentUser?.uid ?? ''}';
+
+  Future<void> _rememberOk() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setBool(_okKey, true);
+    } catch (_) {}
+  }
+
   Future<void> _send() async {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
@@ -153,6 +167,21 @@ class _PhoneVerifyScreenState extends State<PhoneVerifyScreen> {
       await sent.confirm(code);
       await FirebaseAuth.instance.currentUser?.reload();
       if (mounted) widget.onVerified();
+    } on FirebaseAuthException catch (e) {
+      // The code was right, but this number already belongs to another of
+      // the person's accounts (one number can sit on one account only).
+      // They proved it's their phone, so let them carry on.
+      if (e.code == 'credential-already-in-use' ||
+          e.code == 'account-exists-with-different-credential') {
+        await _rememberOk();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text('Number confirmed. It is also on your other account, which is fine.')));
+          widget.onSkip();
+        }
+        return;
+      }
+      if (mounted) setState(() => _error = _friendly(e));
     } catch (e) {
       if (mounted) setState(() => _error = _friendly(e));
     } finally {

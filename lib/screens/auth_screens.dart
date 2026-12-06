@@ -153,6 +153,26 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  /// Google sign-in opens its window straight from the tap (no waiting first),
+  /// so browsers don't treat it as an unwanted pop-up.
+  Future<void> _google() async {
+    setState(() => _busy = true);
+    try {
+      // Open the Google window first, in the same tap, then do the rest.
+      final signIn = AuthService.instance.signInWithGoogle();
+      final prep = SessionGuard.instance.beforeSignIn();
+      final stamp = SessionGuard.instance.afterSignIn(); // also covers the full-page fallback
+      await Future.wait([signIn, prep, stamp]);
+      if (FirebaseAuth.instance.currentUser != null) {
+        await SessionGuard.instance.afterSignIn();
+      }
+    } catch (e) {
+      if (mounted) _toast(context, friendlyAuthError(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   void _submit() {
     if (!(_form.currentState?.validate() ?? false)) return;
     final auth = AuthService.instance;
@@ -214,7 +234,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       onPressed: _busy
                           ? null
                           : () =>
-                              _run(AuthService.instance.signInWithGoogle),
+                              _google(),
                       icon: const Text('G',
                           style: TextStyle(
                               fontWeight: FontWeight.bold, fontSize: 18)),
