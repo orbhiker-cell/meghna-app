@@ -3800,3 +3800,260 @@ class TrialAdminRow extends StatelessWidget {
     ]);
   }
 }
+
+// ============================================================ Google onboarding
+// After a client connects Google: we read their Business Profile, they pick
+// services, the first round of work runs, and they see their first results.
+bool needsOnboarding(Map<String, dynamic>? d) {
+  final ob = d?['onboard'];
+  if (ob is! Map || d?['onboardSeen'] == true) return false;
+  return const ['reading', 'choose', 'working', 'done'].contains(ob['stage']);
+}
+
+class GoogleOnboardScreen extends StatefulWidget {
+  const GoogleOnboardScreen({super.key, required this.data});
+  final Map<String, dynamic> data;
+  @override
+  State<GoogleOnboardScreen> createState() => _GoogleOnboardScreenState();
+}
+
+class _GoogleOnboardScreenState extends State<GoogleOnboardScreen> {
+  static const _suggested = ['google_profile', 'review_replies', 'more_reviews', 'maps_ranking'];
+  late final Set<String> _chosen = {
+    ...(((widget.data['services'] as List?) ?? const []).cast<String>()),
+  };
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_chosen.isEmpty) _chosen.addAll(_suggested);
+  }
+
+  Map get _ob => (widget.data['onboard'] as Map?) ?? const {};
+
+  Future<void> _finish() async {
+    try {
+      await _user(_me()).update({'onboardSeen': true});
+    } catch (e) {
+      if (mounted) _toast(context, 'Could not continue: $e');
+    }
+  }
+
+  Future<void> _start() async {
+    if (_chosen.isEmpty) {
+      _toast(context, 'Please choose at least one service.');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await _user(_me()).set({
+        'services': _chosen.toList(),
+        'servicesUpdated': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      await _callApi('startWork', {});
+    } catch (e) {
+      if (mounted) _toast(context, 'Could not start: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final stage = '${_ob['stage']}';
+    final body = switch (stage) {
+      'reading' => _reading(context),
+      'choose' => _choose(context),
+      'working' => _working(context),
+      _ => _results(context),
+    };
+    return Scaffold(
+      appBar: AppBar(title: const Text('Setting up your marketing')),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: ListView(padding: const EdgeInsets.all(16), children: [
+            _StepDots(stage: stage),
+            const SizedBox(height: 16),
+            ...body,
+          ]),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _reading(BuildContext context) => [
+        const SizedBox(height: 40),
+        const Center(child: CircularProgressIndicator()),
+        const SizedBox(height: 16),
+        Text('Reading your Google Business Profile…',
+            textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        const Text('Name, address, category and website. This takes a few seconds.',
+            textAlign: TextAlign.center),
+      ];
+
+  Widget _profileCard(BuildContext context) {
+    final p = _ob['profile'];
+    if (p is! Map) {
+      return const Card(
+        child: ListTile(
+          leading: Icon(Icons.info_outline),
+          title: Text('We could not read your Business Profile automatically'),
+          subtitle: Text('No problem: our team will check it by hand.'),
+        ),
+      );
+    }
+    final lines = [p['category'], p['address'], p['website']]
+        .where((e) => e != null && '$e'.isNotEmpty)
+        .join('\n');
+    return Card(
+      child: ListTile(
+        leading: const Icon(Icons.storefront, size: 36),
+        title: Text('${p['title']}', style: Theme.of(context).textTheme.titleMedium),
+        subtitle: Text(lines),
+        trailing: const Icon(Icons.check_circle, color: Colors.green),
+      ),
+    );
+  }
+
+  List<Widget> _choose(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return [
+      Text('We found your business', style: t.titleLarge),
+      const SizedBox(height: 8),
+      _profileCard(context),
+      const SizedBox(height: 16),
+      Text('What would you like us to do?', style: t.titleLarge),
+      const Text('We have ticked the most popular ones. Change them as you like.'),
+      const SizedBox(height: 8),
+      for (final s in serviceCatalog)
+        CheckboxListTile(
+          value: _chosen.contains(s.id),
+          onChanged: (v) => setState(() => v == true ? _chosen.add(s.id) : _chosen.remove(s.id)),
+          secondary: Icon(s.icon),
+          title: Text(s.name),
+          subtitle: Text(s.description),
+        ),
+      const SizedBox(height: 12),
+      FilledButton.icon(
+        onPressed: _busy ? null : _start,
+        icon: const Icon(Icons.rocket_launch),
+        label: Text(_busy ? 'Starting…' : 'Start work (${_chosen.length} chosen)'),
+      ),
+    ];
+  }
+
+  List<Widget> _working(BuildContext context) {
+    final steps = (_ob['steps'] as Map?) ?? const {};
+    Widget row(String key, String label) {
+      final s = '${steps[key] ?? 'waiting'}';
+      final icon = switch (s) {
+        'ok' => const Icon(Icons.check_circle, color: Colors.green),
+        'failed' => const Icon(Icons.error_outline, color: Colors.orange),
+        'skipped' => const Icon(Icons.remove_circle_outline, color: Colors.grey),
+        'running' => const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.5)),
+        _ => const Icon(Icons.radio_button_unchecked, color: Colors.grey),
+      };
+      final note = switch (s) {
+        'failed' => 'We will try again later',
+        'skipped' => 'Not available yet',
+        _ => null,
+      };
+      return ListTile(leading: icon, title: Text(label), subtitle: note == null ? null : Text(note));
+    }
+
+    return [
+      Text('Working on it', style: Theme.of(context).textTheme.titleLarge),
+      const Text('Your first results usually take 2 to 5 minutes. '
+          'You can leave this screen; the work carries on.'),
+      const SizedBox(height: 8),
+      row('profile', 'Reading your Google profile'),
+      row('seo', 'Checking your Google Maps ranking, reviews and competitors'),
+      row('search', 'Reading your website visits and Google searches'),
+      row('plan', 'Making your first action plan'),
+      const SizedBox(height: 12),
+      OutlinedButton(onPressed: _finish, child: const Text('Carry on in the background')),
+    ];
+  }
+
+  List<Widget> _results(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final seo = (widget.data['seoData'] as Map?) ?? const {};
+    final gsc = (widget.data['gscData'] as Map?) ?? const {};
+    final plan = (((widget.data['actionPlan'] as Map?) ?? const {})['items'] as List?) ?? const [];
+    Widget tile(IconData i, String label, String value, [String? note]) => Card(
+          child: ListTile(
+            leading: Icon(i, size: 32),
+            title: Text(value, style: t.headlineSmall),
+            subtitle: Text(note == null ? label : '$label\n$note'),
+          ),
+        );
+    return [
+      Text('Your first results 🎉', style: t.headlineSmall),
+      const Text('Here is where you stand today. We will track these every week.'),
+      const SizedBox(height: 12),
+      if (seo['profileScore'] != null)
+        tile(Icons.storefront, 'Google profile score', '${seo['profileScore']}/100'),
+      if (seo['mapScore'] != null)
+        tile(Icons.map, 'Google Maps visibility', '${seo['mapScore']}/100',
+            seo['total'] != null ? 'Top 3 in ${seo['top3'] ?? 0} of ${seo['total']} map spots' : null),
+      if (seo['rating'] != null)
+        tile(Icons.star, 'Google rating', '${seo['rating']} ⭐', '${seo['reviews'] ?? 0} reviews'),
+      if (gsc['clicks'] != null)
+        tile(Icons.search, 'Clicks from Google search (last 28 days)', '${gsc['clicks']}',
+            '${gsc['impressions'] ?? 0} times your site was shown'),
+      if (plan.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Text('Your first 3 actions', style: t.titleMedium),
+        for (final (i, it) in plan.take(3).indexed)
+          ListTile(
+            leading: CircleAvatar(child: Text('${i + 1}')),
+            title: Text('${(it as Map)['title'] ?? ''}'),
+          ),
+      ],
+      if (seo.isEmpty && gsc.isEmpty && plan.isEmpty)
+        const Card(
+          child: ListTile(
+            leading: Icon(Icons.hourglass_bottom),
+            title: Text('Your results are still being prepared'),
+            subtitle: Text('They will appear in My Services shortly.'),
+          ),
+        ),
+      const SizedBox(height: 16),
+      FilledButton.icon(
+        onPressed: _finish,
+        icon: const Icon(Icons.dashboard),
+        label: const Text('Go to my dashboard'),
+      ),
+    ];
+  }
+}
+
+class _StepDots extends StatelessWidget {
+  const _StepDots({required this.stage});
+  final String stage;
+  @override
+  Widget build(BuildContext context) {
+    const names = ['Read profile', 'Choose services', 'Work', 'Results'];
+    final at = switch (stage) { 'reading' => 0, 'choose' => 1, 'working' => 2, _ => 3 };
+    final cs = Theme.of(context).colorScheme;
+    return Row(children: [
+      for (var i = 0; i < names.length; i++)
+        Expanded(
+          child: Column(children: [
+            CircleAvatar(
+              radius: 12,
+              backgroundColor: i <= at ? cs.primary : cs.surfaceContainerHighest,
+              child: i < at
+                  ? Icon(Icons.check, size: 14, color: cs.onPrimary)
+                  : Text('${i + 1}', style: TextStyle(fontSize: 12, color: i <= at ? cs.onPrimary : null)),
+            ),
+            const SizedBox(height: 4),
+            Text(names[i], style: Theme.of(context).textTheme.labelSmall, textAlign: TextAlign.center),
+          ]),
+        ),
+    ]);
+  }
+}

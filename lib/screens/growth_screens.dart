@@ -186,6 +186,9 @@ class PausedGate extends StatelessWidget {
             if (!paused && d != null && trialOf(d).ended) {
               return TrialEndedScreen(data: d);
             }
+            if (!paused && needsOnboarding(d)) {
+              return GoogleOnboardScreen(data: d!);
+            }
             if (!paused) return child;
             return Scaffold(
               body: Center(
