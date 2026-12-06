@@ -2256,6 +2256,16 @@ async function runClientJob(job, ref, payload = {}) {
     const m = await monthSummary(ref, u, month);
     const sign = (n) => (n > 0 ? `+${n}` : `${n}`);
     const lines = [`📊 Your ${label} report is ready.`];
+    // Automatic monthly PDF report, if the team switched it on for this client.
+    const ar = u.autoReport || {};
+    if (Array.isArray(ar.sections) && ar.sections.length) {
+      await ref.collection('reports').add({
+        title: String(ar.title || 'Monthly report').slice(0, 80), month,
+        sections: ar.sections.slice(0, 15).map(String), business: String(u.seoBusiness || u.name || '').slice(0, 100),
+        by: 'auto', at: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      lines.push(`📄 Your full PDF report is in My Services > My reports.`);
+    }
     if (m.rating) lines.push(`⭐ Google rating ${m.rating}${m.reviewsGained != null ? `, ${sign(m.reviewsGained)} reviews` : ''}.`);
     if (m.mapScore != null) lines.push(`📍 Map visibility ${m.mapScore}/100${m.mapChange != null ? ` (${sign(m.mapChange)})` : ''}.`);
     if (m.sales > 0) lines.push(`📈 Sales added this month: ${m.sales.toFixed(2)} from ${m.orders} orders.`);
