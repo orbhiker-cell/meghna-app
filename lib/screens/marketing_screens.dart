@@ -2704,6 +2704,18 @@ class _SearchConsoleCardState extends State<SearchConsoleCard> {
     }
   }
 
+  Future<void> _connect() async {
+    setState(() => _busy = true);
+    try {
+      final j = await _callApi('googleConnectStart', {'uid': widget.uid});
+      await launchUrl(Uri.parse('${j['url']}'), webOnlyWindowName: '_self');
+    } catch (e) {
+      if (mounted) _toast(context, _err(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
@@ -2722,10 +2734,19 @@ class _SearchConsoleCardState extends State<SearchConsoleCard> {
         final daily = ((g['daily'] as List?) ?? const []).map((e) => e as Map).toList();
         final maxC = daily.isEmpty ? 1 : daily.map((d) => (d['c'] ?? 0) as num).fold<num>(1, (a, b) => b > a ? b : a);
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (!connected)
+          if (!connected) ...[
             const _Note('Connect Google (Connect Accounts) to see how many people find the website on Google, '
-                'what they search for and how many click.')
-          else if (g.isEmpty)
+                'what they search for and how many click.'),
+            if (_isStaffSide)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.tonalIcon(
+                  onPressed: _busy ? null : _connect,
+                  icon: const Icon(Icons.link, size: 18),
+                  label: const Text('Connect Google for this client'),
+                ),
+              ),
+          ] else if (g.isEmpty)
             const _Note('Google is connected. Tap "Get Search Console figures" to load the last 4 weeks.')
           else ...[
             Text('Google Search, ${g['from']} to ${g['to']}', style: Theme.of(context).textTheme.labelLarge),
