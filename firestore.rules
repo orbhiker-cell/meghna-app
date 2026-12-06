@@ -222,6 +222,20 @@ service cloud.firestore {
           && request.resource.data.by == myEmail();
       }
 
+      // Photo library for scheduled posts (minimum 15 before the AI plans).
+      match /photos/{id} {
+        allow read: if isOwner(uid) || canWork(uid);
+        allow create: if (isOwner(uid) || canWork(uid))
+          && request.resource.data.keys().hasOnly(['url', 'path', 'label', 'useCount', 'at', 'by'])
+          && request.resource.data.url is string && request.resource.data.url.size() <= 1500
+          && okString(request.resource.data, 'label', 120)
+          && request.resource.data.useCount == 0;
+        allow update: if (isOwner(uid) || canWork(uid))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['label'])
+          && okString(request.resource.data, 'label', 120);
+        allow delete: if isOwner(uid) || canWork(uid);
+      }
+
       // Profile editor settings (approval mode, locked fields).
       match /settings/{id} {
         allow read: if isOwner(uid) || canWork(uid);
