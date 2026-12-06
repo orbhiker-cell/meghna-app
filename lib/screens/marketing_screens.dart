@@ -2863,6 +2863,7 @@ class _SearchWinsState extends State<_SearchWins> {
               Text('Position ${w['p']} · shown ${w['i']} times · ${w['c']} clicks'
                   '${(w['gain'] ?? 0) > 0 ? ' · about ${w['gain']} more clicks a month in the top 3' : ''}',
                   style: t.bodySmall),
+              Text('Page: ${Uri.tryParse('${w['page']}')?.path ?? w['page']}', style: t.bodySmall),
               if (tips['${w['q']}'] case final Map tip)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
