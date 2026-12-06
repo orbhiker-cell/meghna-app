@@ -1,5 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../services/session_guard.dart';
 
@@ -323,6 +324,22 @@ class _LoginScreenState extends State<LoginScreen> {
                           ? 'Already have an account? Sign in'
                           : 'New here? Create an account'),
                     ),
+                    const SizedBox(height: 8),
+                    if (_creating)
+                      Text('By creating an account you agree to our Terms and Privacy Policy.',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.bodySmall),
+                    Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      TextButton(
+                          onPressed: () => launchUrl(Uri.parse(
+                              'https://orbhiker-cell.github.io/meghna-app/privacy.html')),
+                          child: const Text('Privacy')),
+                      const Text('·'),
+                      TextButton(
+                          onPressed: () => launchUrl(Uri.parse(
+                              'https://orbhiker-cell.github.io/meghna-app/terms.html')),
+                          child: const Text('Terms')),
+                    ]),
                   ],
                 ),
               ),
