@@ -55,7 +55,16 @@ class AuthService {
   Future<void> signInWithGoogle() async {
     final provider = GoogleAuthProvider()..addScope('email');
     if (kIsWeb) {
-      await _auth.signInWithPopup(provider);
+      try {
+        await _auth.signInWithPopup(provider);
+      } on FirebaseAuthException catch (e) {
+        // Some browsers block the pop-up: sign in on a full page instead.
+        if (e.code == 'popup-blocked' || e.code == 'operation-not-supported-in-this-environment') {
+          await _auth.signInWithRedirect(provider);
+          return;
+        }
+        rethrow;
+      }
     } else {
       await _auth.signInWithProvider(provider);
     }
