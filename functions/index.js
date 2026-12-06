@@ -105,8 +105,11 @@ async function runCheck(business, area, keywordsIn, country) {
   const pts = grid(lat, lng);
   const wins = {};
   const ranks = {};
+  const seen = {}; // keyword -> place id -> rank at each spot (for the reach map)
   for (const k of kw) {
     const row = [];
+    const sk = (seen[k] = {});
+    let spot = 0;
     for (let i = 0; i < pts.length; i += 5) {
       const batch = pts.slice(i, i + 5).map(([a, b]) =>
         search({
@@ -116,6 +119,8 @@ async function runCheck(business, area, keywordsIn, country) {
       for (const res of await Promise.all(batch)) {
         const ids = res.map((x) => x.id);
         ids.slice(0, 3).forEach((id) => (wins[id] = (wins[id] || 0) + 1));
+        ids.forEach((id, j) => { (sk[id] = sk[id] || new Array(pts.length).fill(0))[spot] = j + 1; });
+        spot++;
         const at = ids.indexOf(tid);
         row.push(at >= 0 ? at + 1 : null);
       }
@@ -140,8 +145,13 @@ async function runCheck(business, area, keywordsIn, country) {
 
   const topIds = Object.keys(wins).sort((a, b) => wins[b] - wins[a]).slice(0, 8);
   const comp = await Promise.all(topIds.map(async (id) => {
-    const d = await details(id, 'id,displayName,rating,userRatingCount');
-    return { name: (d.displayName && d.displayName.text) || id, rating: d.rating, reviews: d.userRatingCount, spots: wins[id], you: id === tid };
+    const d = await details(id, 'id,displayName,rating,userRatingCount,location');
+    const loc = d.location || (id === tid ? { latitude: lat, longitude: lng } : null);
+    return {
+      name: (d.displayName && d.displayName.text) || id, rating: d.rating, reviews: d.userRatingCount, spots: wins[id], you: id === tid,
+      lat: loc ? loc.latitude : null, lng: loc ? loc.longitude : null,
+      grid: Object.fromEntries(kw.map((k) => [k, (seen[k] && seen[k][id]) || new Array(pts.length).fill(0)])),
+    };
   }));
 
   const md = [`# Local SEO check: ${name}`, '', p.formattedAddress || area,
@@ -185,7 +195,11 @@ async function runCheck(business, area, keywordsIn, country) {
     rating: p.rating || null, reviews: p.userRatingCount || 0,
     keywords: kw,
     ranks: Object.fromEntries(kw.map((k) => [k, ranks[k].map((x) => x || 0)])),
-    competitors: comp.map((c) => ({ name: c.name, rating: c.rating || null, reviews: c.reviews || 0, spots: c.spots, you: c.you })),
+    competitors: comp.map((c) => ({ name: c.name, rating: c.rating || null, reviews: c.reviews || 0, spots: c.spots, you: c.you,
+      lat: c.lat, lng: c.lng, grid: c.grid })),
+    center: { lat, lng },
+    gridPts: pts.flat(),
+    you: { lat, lng, grid: Object.fromEntries(kw.map((k) => [k, ranks[k].map((x) => x || 0)])) },
     latestReviews: (p.reviews || []).slice(0, 5).map((r) => ({
       id: String(r.name || '').split('/').pop() || '',
       author: (r.authorAttribution && r.authorAttribution.displayName) || 'Customer',
