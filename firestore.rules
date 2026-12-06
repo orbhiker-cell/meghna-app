@@ -54,7 +54,7 @@ service cloud.firestore {
                'seoBusiness', 'seoArea', 'seoKeywords', 'seoStatus',
                'seoRequested', 'seoReport', 'seoReportAt', 'assignedTo',
                'seoLastRun', 'seoData', 'seoAlerts', 'plan', 'paused', 'managed', 'businessType', 'postEvery', 'seoCountry', 'group',
-               'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'onboardSeen', 'orderApps', 'metaPage'])
+               'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'onboardSeen', 'orderApps', 'metaPage', 'seoKeywordList', 'seoKeywordsAuto'])
         && okString(d, 'name', 100)
         && okString(d, 'email', 200)
         && okString(d, 'phone', 30)
@@ -78,7 +78,9 @@ service cloud.firestore {
         && (!('paid' in d) || d.paid is bool)
         && (!('trialEnds' in d) || d.trialEnds is timestamp)
         && (!('onboardSeen' in d) || d.onboardSeen is bool)
-        && (!('orderApps' in d) || (d.orderApps is list && d.orderApps.size() <= 20));
+        && (!('orderApps' in d) || (d.orderApps is list && d.orderApps.size() <= 20))
+        && (!('seoKeywordList' in d) || (d.seoKeywordList is list && d.seoKeywordList.size() <= 30))
+        && (!('seoKeywordsAuto' in d) || d.seoKeywordsAuto is bool);
     }
 
     match /users/{uid} {
@@ -101,6 +103,14 @@ service cloud.firestore {
              .hasOnly(['seoStatus', 'seoReport', 'seoReportAt'])
         && okString(request.resource.data, 'seoReport', 20000)
         && okString(request.resource.data, 'seoStatus', 20);
+
+      // The team can set a client's search keywords (10 to 30).
+      allow update: if canWork(uid)
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['seoKeywordList', 'seoKeywords', 'seoKeywordsAuto'])
+        && request.resource.data.seoKeywordList is list
+        && request.resource.data.seoKeywordList.size() <= 30
+        && okString(request.resource.data, 'seoKeywords', 200);
 
       // Only the owner assigns clients, sets their plan, or pauses them.
       allow update: if isAdmin()
