@@ -3597,3 +3597,206 @@ class _PricingScreenState extends State<PricingScreen> {
     );
   }
 }
+
+// ============================================================ Free trial
+// Every client gets 60 days free. After that the app asks them to start a
+// paid plan. The owner marks a client as paid (or adds days) on their card.
+const trialDays = 60;
+
+class TrialInfo {
+  const TrialInfo(this.state, this.daysLeft, this.ends);
+  final String state; // 'paid', 'trial' or 'ended'
+  final int daysLeft;
+  final DateTime ends;
+  bool get ended => state == 'ended';
+  bool get onTrial => state == 'trial';
+}
+
+TrialInfo trialOf(Map<String, dynamic>? d) {
+  final data = d ?? const {};
+  final now = DateTime.now();
+  final ends = data['trialEnds'] is Timestamp
+      ? (data['trialEnds'] as Timestamp).toDate()
+      : now.add(const Duration(days: trialDays)); // set by the server within a day
+  if (data['paid'] == true || data['managed'] == true) return TrialInfo('paid', 0, ends);
+  if (!now.isBefore(ends)) return TrialInfo('ended', 0, ends);
+  final left = (ends.difference(now).inHours / 24).ceil();
+  return TrialInfo('trial', left, ends);
+}
+
+String _dayMonth(DateTime d) {
+  const m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return '${d.day} ${m[d.month - 1]} ${d.year}';
+}
+
+/// The monthly price of the client's plan (or Basic) in their own currency.
+class _TrialPrice extends StatelessWidget {
+  const _TrialPrice({required this.data, this.style});
+  final Map<String, dynamic> data;
+  final TextStyle? style;
+  @override
+  Widget build(BuildContext context) {
+    final plan = ['basic', 'growth', 'pro'].contains(data['plan']) ? '${data['plan']}' : 'basic';
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance.collection('pricing').doc('plans').snapshots(),
+      builder: (context, ps) {
+        final iso = '${data['seoCountry'] ?? 'GB'}';
+        final pp = planPrice(ps.data?.data(), iso, plan) ?? planPrice(ps.data?.data(), 'GB', plan);
+        if (pp == null) return const SizedBox.shrink();
+        final from = data['plan'] == null || data['plan'] == 'none' ? 'from ' : '';
+        return Text('${planNames[plan]} plan: $from${pp.symbol}${pp.price} a month',
+            style: style, textAlign: TextAlign.center);
+      },
+    );
+  }
+}
+
+/// Client home: how many free days are left.
+class TrialCard extends StatelessWidget {
+  const TrialCard({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final uid = _me();
+    if (uid.isEmpty || _isStaffSide) return const SizedBox.shrink();
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(uid).snapshots(),
+      builder: (context, snap) {
+        final data = snap.data?.data();
+        if (data == null) return const SizedBox.shrink();
+        final tr = trialOf(data);
+        if (!tr.onTrial) return const SizedBox.shrink();
+        final cs = Theme.of(context).colorScheme;
+        final soon = tr.daysLeft <= 7;
+        final used = (trialDays - tr.daysLeft).clamp(0, trialDays);
+        return Card(
+          color: soon ? cs.errorContainer : cs.primaryContainer,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                const Icon(Icons.card_giftcard),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                      'Free trial: ${tr.daysLeft} ${tr.daysLeft == 1 ? 'day' : 'days'} left',
+                      style: Theme.of(context).textTheme.titleMedium),
+                ),
+              ]),
+              const SizedBox(height: 8),
+              LinearProgressIndicator(value: used / trialDays),
+              const SizedBox(height: 8),
+              Text('Everything is free until ${_dayMonth(tr.ends)}. '
+                  'After that, keep it going with a monthly plan.'),
+              _TrialPrice(data: data, style: Theme.of(context).textTheme.bodySmall),
+              if (soon) ...[
+                const SizedBox(height: 8),
+                FilledButton.icon(
+                  onPressed: () => openWhatsApp(
+                      'Hi, my free trial ends on ${_dayMonth(tr.ends)}. I would like to start my plan.'),
+                  icon: const Icon(Icons.chat),
+                  label: const Text('Start my plan'),
+                ),
+              ],
+            ]),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Shown instead of the app once the 60 free days are over and not paid.
+class TrialEndedScreen extends StatelessWidget {
+  const TrialEndedScreen({super.key, required this.data});
+  final Map<String, dynamic> data;
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.card_giftcard, size: 64),
+            const SizedBox(height: 12),
+            Text('Your $trialDays free days have ended',
+                style: Theme.of(context).textTheme.headlineSmall, textAlign: TextAlign.center),
+            const SizedBox(height: 8),
+            const Text(
+              'Thank you for trying Meghna Marketing. Your posts, reports and '
+              'review work are paused for now. Start a monthly plan and '
+              'everything switches straight back on, with nothing lost.',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 12),
+            _TrialPrice(data: data, style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: () => openWhatsApp('Hi, my free trial has ended. I would like to start my plan.'),
+              icon: const Icon(Icons.chat),
+              label: const Text('Start my plan on WhatsApp'),
+            ),
+            TextButton(
+              onPressed: () => FirebaseAuth.instance.signOut(),
+              child: const Text('Sign out'),
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Owner/team view of a client's trial, with owner controls.
+class TrialAdminRow extends StatelessWidget {
+  const TrialAdminRow({super.key, required this.uid, required this.data});
+  final String uid;
+  final Map<String, dynamic> data;
+  @override
+  Widget build(BuildContext context) {
+    final tr = trialOf(data);
+    final label = switch (tr.state) {
+      'paid' => data['managed'] == true && data['paid'] != true ? 'Managed (no trial)' : 'Paid',
+      'ended' => 'Trial ended ${_dayMonth(tr.ends)}',
+      _ => 'Free trial · ${tr.daysLeft} days left',
+    };
+    final color = switch (tr.state) {
+      'paid' => Colors.green,
+      'ended' => Colors.red,
+      _ => tr.daysLeft <= 7 ? Colors.orange : Colors.blue,
+    };
+    Future<void> save(Map<String, Object> v, String note) async {
+      try {
+        await _user(uid).update(v);
+        await logActivity(uid, note);
+      } catch (e) {
+        if (context.mounted) _toast(context, 'Could not save: $e');
+      }
+    }
+
+    return Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      Chip(
+        avatar: Icon(Icons.card_giftcard, size: 18, color: color),
+        label: Text(label, style: TextStyle(color: color)),
+      ),
+      if (isAdmin() && data['managed'] != true) ...[
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          const Text('Paid'),
+          Switch(
+            value: data['paid'] == true,
+            onChanged: (on) => save({'paid': on}, on ? 'Marked as paid.' : 'Marked as not paid.'),
+          ),
+        ]),
+        if (data['paid'] != true)
+          TextButton.icon(
+            icon: const Icon(Icons.more_time, size: 18),
+            label: const Text('+30 days'),
+            onPressed: () {
+              final base = tr.ended ? DateTime.now() : tr.ends;
+              save({'trialEnds': Timestamp.fromDate(base.add(const Duration(days: 30)))},
+                  'Free trial extended to ${_dayMonth(base.add(const Duration(days: 30)))}.');
+            },
+          ),
+      ],
+    ]);
+  }
+}

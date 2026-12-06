@@ -182,6 +182,10 @@ class PausedGate extends StatelessWidget {
           builder: (context, snap) {
             _UpdateWatcher.check(uid, snap.data?.data());
             final paused = snap.data?.data()?['paused'] == true;
+            final d = snap.data?.data();
+            if (!paused && d != null && trialOf(d).ended) {
+              return TrialEndedScreen(data: d);
+            }
             if (!paused) return child;
             return Scaffold(
               body: Center(
@@ -291,6 +295,7 @@ class ClientToolsRow extends StatelessWidget {
             ),
           ],
         ]),
+        TrialAdminRow(uid: uid, data: data),
         if (alerts.isNotEmpty) SeoAlertsCard(alerts: alerts),
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 8, children: [
