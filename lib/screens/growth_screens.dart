@@ -742,7 +742,7 @@ class _PostEditorState extends State<_PostEditor> {
       ? '${widget.data!['time']}'
       : '18:00';
   late final Set<String> _channels = {
-    ...((widget.data?['channels'] as List?) ?? const ['google', 'facebook', 'instagram']).map((e) => '$e')
+    ...((widget.data?['channels'] as List?) ?? const ['google']).map((e) => '$e')
   };
 
   /// Picks a photo and uploads it to private storage for this post.
@@ -919,6 +919,10 @@ class _PostEditorState extends State<_PostEditor> {
                     : (v) => setState(() => v ? _channels.add(c.key) : _channels.remove(c.key)),
               ),
           ]),
+          if (_canEditText)
+            Text('Approved posts go to the Google profile automatically at this time (UK time). '
+                'Other places are posted by the team.',
+                style: Theme.of(context).textTheme.bodySmall),
           const SizedBox(height: 12),
           if (_canEditText)
             Row(children: [
