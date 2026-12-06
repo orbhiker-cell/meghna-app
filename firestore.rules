@@ -225,10 +225,13 @@ service cloud.firestore {
       // Profile editor settings (approval mode, locked fields).
       match /settings/{id} {
         allow read: if isOwner(uid) || canWork(uid);
-        allow write: if (isOwner(uid) || canWork(uid))
+        allow write: if (isOwner(uid) || canWork(uid)) && id == 'profile'
           && request.resource.data.keys().hasOnly(['mode', 'locked', 'by', 'at'])
           && request.resource.data.mode in ['approve', 'auto_small', 'team']
           && request.resource.data.locked is list && request.resource.data.locked.size() <= 10;
+        allow write: if (isOwner(uid) || canWork(uid)) && id == 'notify'
+          && request.resource.data.keys().hasOnly(['daily', 'by', 'at'])
+          && request.resource.data.daily is bool;
       }
 
       // History of profile changes made through the app.
