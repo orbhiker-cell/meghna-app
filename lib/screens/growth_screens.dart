@@ -264,6 +264,16 @@ class ClientToolsRow extends StatelessWidget {
             )
           else
             Chip(label: Text(planNames[plan]!)),
+          if (plan != 'none')
+            StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+              stream: FirebaseFirestore.instance.collection('pricing').doc('plans').snapshots(),
+              builder: (context, ps) {
+                final iso = '${data['seoCountry'] ?? 'GB'}';
+                final pp = planPrice(ps.data?.data(), iso, plan) ?? planPrice(ps.data?.data(), 'GB', plan);
+                if (pp == null) return const SizedBox.shrink();
+                return Text('${pp.symbol}${pp.price}/month', style: t.bodySmall);
+              },
+            ),
           if (isAdmin()) ...[
             Text(paused ? 'Paused' : 'Active',
                 style: TextStyle(color: paused ? Colors.red : Colors.green)),

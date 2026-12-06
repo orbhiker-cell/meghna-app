@@ -2543,11 +2543,24 @@ String proposalLink(String id) => 'https://orbhiker-cell.github.io/meghna-app/pr
 class ProposalsScreen extends StatelessWidget {
   const ProposalsScreen({super.key});
 
-  static Future<void> create(BuildContext context, {String business = '', String email = ''}) async {
+  static Future<void> create(BuildContext context, {String business = '', String email = '', String country = 'GB'}) async {
     final biz = TextEditingController(text: business), contact = TextEditingController();
     final mail = TextEditingController(text: email), price = TextEditingController(text: '149');
     final notes = TextEditingController();
     var plan = 'Growth';
+    var iso = countryMoney.containsKey(country) ? country : 'GB';
+    Map<String, dynamic>? book;
+    try {
+      book = (await _priceDoc.get()).data();
+    } catch (_) {}
+    String symbol() => planPrice(book, iso, plan.toLowerCase())?.symbol ?? (iso == 'GB' ? '£' : countryMoney[iso]?.symbol ?? '£');
+    void setPrice() {
+      final pp = planPrice(book, iso, plan.toLowerCase());
+      if (pp != null) price.text = '${pp.price}';
+    }
+    setPrice();
+    if (!context.mounted) return;
+    final isos = countryMoney.keys.toList()..sort((a, b) => countryByIso(a).name.compareTo(countryByIso(b).name));
     final picked = <String>{};
     final ok = await showDialog<bool>(
       context: context,
@@ -2569,12 +2582,32 @@ class ProposalsScreen extends StatelessWidget {
                     DropdownMenuItem(value: 'Growth', child: Text('Growth')),
                     DropdownMenuItem(value: 'Pro', child: Text('Pro')),
                   ],
-                  onChanged: (v) => setS(() => plan = v ?? plan),
+                  onChanged: (v) => setS(() {
+                    plan = v ?? plan;
+                    setPrice();
+                  }),
+                ),
+                DropdownButtonFormField<String>(
+                  value: iso,
+                  decoration: const InputDecoration(labelText: 'Country (sets the price and currency)'),
+                  items: [
+                    for (final c in isos)
+                      DropdownMenuItem(value: c, child: Text('${countryByIso(c).flag} ${countryByIso(c).name}')),
+                  ],
+                  onChanged: (v) => setS(() {
+                    iso = v ?? iso;
+                    setPrice();
+                  }),
                 ),
                 TextField(
                   controller: price,
                   keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(labelText: 'Price per month', prefixText: '£'),
+                  decoration: InputDecoration(
+                      labelText: 'Price per month',
+                      prefixText: symbol(),
+                      helperText: planPrice(book, iso, plan.toLowerCase()) == null
+                          ? 'No price saved for this country yet (set it in Pricing)'
+                          : 'From your Pricing page. You can change it for this proposal.'),
                 ),
                 const SizedBox(height: 10),
                 const Align(alignment: Alignment.centerLeft, child: Text('Services included:')),
@@ -2611,7 +2644,8 @@ class ProposalsScreen extends StatelessWidget {
         'email': mail.text.trim().toLowerCase(),
         'plan': plan,
         'price': p,
-        'currency': '£',
+        'currency': symbol(),
+        'country': iso,
         'services': picked.toList(),
         'notes': notes.text.trim(),
         'status': 'sent',
@@ -2647,7 +2681,7 @@ class ProposalsScreen extends StatelessWidget {
             for (final d in docs)
               Card(
                 child: ListTile(
-                  title: Text('${d.data()['business']} · ${d.data()['plan']} £${d.data()['price']}/month'),
+                  title: Text('${d.data()['business']} · ${d.data()['plan']} ${d.data()['currency'] ?? '£'}${d.data()['price']}/month'),
                   subtitle: Text(d.data()['status'] == 'accepted'
                       ? '✅ Signed by ${d.data()['acceptedName']}${d.data()['acceptedAt'] is Timestamp ? ' · ${_when(d.data()['acceptedAt'])}' : ''}'
                       : 'Waiting for signature${d.data()['createdAt'] is Timestamp ? ' · sent ${_when(d.data()['createdAt'])}' : ''}'),
@@ -3319,4 +3353,247 @@ Future<void> showGithubSetup(BuildContext context, String uid, String name) {
       actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
     ),
   );
+}
+
+// ===========================================================================
+// Country pricing. The owner sets UK prices once; every other country gets a
+// suggested local price (UK price x local price level x today's exchange
+// rate, rounded), which the owner can change. Saved in pricing/plans.
+class CountryMoney {
+  const CountryMoney(this.code, this.symbol, this.level);
+  final String code; // ISO currency code, for exchange rates
+  final String symbol; // shown before the amount
+  final double level; // rough price level compared with the UK (UK = 1.0)
+}
+
+/// Rough price levels (UK = 1.0), based on how far money goes in each country.
+/// Only a starting point for suggestions; the owner sets the real prices.
+const countryMoney = <String, CountryMoney>{
+  'GB': CountryMoney('GBP', '£', 1.00), 'IE': CountryMoney('EUR', '€', 1.05),
+  'US': CountryMoney('USD', '\$', 1.10), 'CA': CountryMoney('CAD', 'C\$', 0.95),
+  'AU': CountryMoney('AUD', 'A\$', 1.00), 'NZ': CountryMoney('NZD', 'NZ\$', 0.95),
+  'DE': CountryMoney('EUR', '€', 0.95), 'FR': CountryMoney('EUR', '€', 0.95),
+  'NL': CountryMoney('EUR', '€', 1.00), 'BE': CountryMoney('EUR', '€', 0.95),
+  'AT': CountryMoney('EUR', '€', 0.95), 'LU': CountryMoney('EUR', '€', 1.15),
+  'FI': CountryMoney('EUR', '€', 1.00), 'ES': CountryMoney('EUR', '€', 0.75),
+  'IT': CountryMoney('EUR', '€', 0.85), 'PT': CountryMoney('EUR', '€', 0.70),
+  'GR': CountryMoney('EUR', '€', 0.70), 'CH': CountryMoney('CHF', 'CHF ', 1.40),
+  'SE': CountryMoney('SEK', 'kr ', 0.95), 'NO': CountryMoney('NOK', 'kr ', 1.10),
+  'DK': CountryMoney('DKK', 'kr ', 1.10), 'PL': CountryMoney('PLN', 'zł ', 0.55),
+  'CZ': CountryMoney('CZK', 'Kč ', 0.65), 'HU': CountryMoney('HUF', 'Ft ', 0.55),
+  'RO': CountryMoney('RON', 'lei ', 0.50), 'TR': CountryMoney('TRY', '₺', 0.40),
+  'AE': CountryMoney('AED', 'AED ', 0.80), 'SA': CountryMoney('SAR', 'SAR ', 0.65),
+  'QA': CountryMoney('QAR', 'QAR ', 0.80), 'KW': CountryMoney('KWD', 'KWD ', 0.75),
+  'IN': CountryMoney('INR', '₹', 0.25), 'LK': CountryMoney('LKR', 'Rs ', 0.30),
+  'PK': CountryMoney('PKR', 'Rs ', 0.20), 'BD': CountryMoney('BDT', '৳', 0.25),
+  'NP': CountryMoney('NPR', 'Rs ', 0.25), 'SG': CountryMoney('SGD', 'S\$', 0.95),
+  'MY': CountryMoney('MYR', 'RM ', 0.40), 'TH': CountryMoney('THB', '฿', 0.40),
+  'PH': CountryMoney('PHP', '₱', 0.40), 'ID': CountryMoney('IDR', 'Rp ', 0.35),
+  'JP': CountryMoney('JPY', '¥', 0.75), 'KR': CountryMoney('KRW', '₩', 0.75),
+  'CN': CountryMoney('CNY', '¥', 0.55), 'HK': CountryMoney('HKD', 'HK\$', 0.85),
+  'ZA': CountryMoney('ZAR', 'R', 0.45), 'NG': CountryMoney('NGN', '₦', 0.25),
+  'KE': CountryMoney('KES', 'KSh ', 0.35), 'EG': CountryMoney('EGP', 'E£', 0.25),
+  'MX': CountryMoney('MXN', 'MX\$', 0.55), 'BR': CountryMoney('BRL', 'R\$', 0.50),
+};
+
+const planOrder = ['basic', 'growth', 'pro'];
+const defaultUkPrices = {'basic': 99, 'growth': 149, 'pro': 299};
+
+DocumentReference<Map<String, dynamic>> get _priceDoc => FirebaseFirestore.instance.collection('pricing').doc('plans');
+
+/// Rounds to a tidy local price: 9 → 9, 47 → 45, 3,480 → 3,500, 182,300 → 182,500.
+num tidyPrice(double v) {
+  if (v <= 0) return 0;
+  final step = v < 20 ? 1 : v < 200 ? 5 : v < 2000 ? 10 : v < 20000 ? 100 : v < 200000 ? 500 : 5000;
+  return (v / step).round() * step;
+}
+
+/// Today's exchange rates from the pound (free public source, no key).
+Future<Map<String, double>> gbpRates() async {
+  try {
+    final r = await http.get(Uri.parse('https://open.er-api.com/v6/latest/GBP')).timeout(const Duration(seconds: 15));
+    final j = jsonDecode(r.body);
+    return {for (final e in ((j['rates'] as Map?) ?? const {}).entries) '${e.key}': (e.value as num).toDouble()};
+  } catch (_) {
+    return const {};
+  }
+}
+
+/// The saved price for a plan in a country, or null if none is set.
+({String symbol, num price})? planPrice(Map<String, dynamic>? book, String iso, String plan) {
+  if (book == null) return null;
+  final c = ((book['countries'] as Map?) ?? const {})[iso] as Map?;
+  if (c != null && c[plan] is num) return (symbol: '${c['symbol'] ?? countryMoney[iso]?.symbol ?? ''}', price: c[plan] as num);
+  if (iso == 'GB') {
+    final b = ((book['base'] as Map?) ?? const {})[plan];
+    if (b is num) return (symbol: '£', price: b);
+  }
+  return null;
+}
+
+class PricingScreen extends StatefulWidget {
+  const PricingScreen({super.key});
+  @override
+  State<PricingScreen> createState() => _PricingScreenState();
+}
+
+class _PricingScreenState extends State<PricingScreen> {
+  Map<String, double> _rates = const {};
+  bool _loading = true, _saving = false;
+  final _base = {for (final p in planOrder) p: TextEditingController()};
+  final Map<String, Map<String, TextEditingController>> _c = {};
+  String _q = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final results = await Future.wait([_priceDoc.get(), gbpRates()]);
+    final book = (results[0] as DocumentSnapshot<Map<String, dynamic>>).data() ?? {};
+    _rates = results[1] as Map<String, double>;
+    final base = (book['base'] as Map?) ?? const {};
+    for (final p in planOrder) {
+      _base[p]!.text = '${base[p] ?? defaultUkPrices[p]}';
+    }
+    final saved = (book['countries'] as Map?) ?? const {};
+    for (final iso in countryMoney.keys) {
+      if (iso == 'GB') continue;
+      final s = (saved[iso] as Map?) ?? const {};
+      _c[iso] = {for (final p in planOrder) p: TextEditingController(text: s[p] is num ? '${s[p]}' : '')};
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  num? _suggest(String iso, String plan) {
+    final m = countryMoney[iso];
+    final uk = num.tryParse(_base[plan]!.text.trim());
+    final rate = _rates[m?.code ?? ''];
+    if (m == null || uk == null || rate == null) return null;
+    return tidyPrice(uk * m.level * rate);
+  }
+
+  void _fillSuggested({bool onlyEmpty = true}) {
+    setState(() {
+      for (final iso in _c.keys) {
+        for (final p in planOrder) {
+          final s = _suggest(iso, p);
+          if (s != null && (!onlyEmpty || _c[iso]![p]!.text.trim().isEmpty)) _c[iso]![p]!.text = '$s';
+        }
+      }
+    });
+  }
+
+  Future<void> _save() async {
+    setState(() => _saving = true);
+    try {
+      final base = <String, num>{};
+      for (final p in planOrder) {
+        final v = num.tryParse(_base[p]!.text.trim());
+        if (v == null || v < 0) throw Exception('Check the UK price for ${planNames[p]}.');
+        base[p] = v;
+      }
+      final countries = <String, dynamic>{};
+      for (final e in _c.entries) {
+        final row = <String, dynamic>{'symbol': countryMoney[e.key]!.symbol, 'currency': countryMoney[e.key]!.code};
+        var any = false;
+        for (final p in planOrder) {
+          final v = num.tryParse(e.value[p]!.text.trim());
+          if (v != null && v >= 0) {
+            row[p] = v;
+            any = true;
+          }
+        }
+        if (any) countries[e.key] = row;
+      }
+      await _priceDoc.set({'base': base, 'countries': countries, 'updatedAt': FieldValue.serverTimestamp(), 'by': _myEmail()});
+      if (mounted) _toast(context, 'Prices saved for ${countries.length + 1} countries.');
+    } catch (e) {
+      if (mounted) _toast(context, _err(e));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    final t = Theme.of(context).textTheme;
+    final list = _c.keys
+        .where((iso) => _q.isEmpty || countryByIso(iso).name.toLowerCase().contains(_q.toLowerCase()))
+        .toList()
+      ..sort((a, b) => countryByIso(a).name.compareTocountryByIso(b).name);
+    Widget priceField(TextEditingController c, String prefix, String? hint) => SizedBox(
+          width: 110,
+          child: TextField(
+            controller: c,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: InputDecoration(isDense: true, prefixText: prefix, hintText: hint, border: const OutlineInputBorder()),
+          ),
+        );
+    return Scaffold(
+      floatingActionButton: FloatingActionButton.extended(
+        heroTag: null,
+        onPressed: _saving ? null : _save,
+        icon: const Icon(Icons.save),
+        label: const Text('Save prices'),
+      ),
+      body: ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 96), children: [
+        const Text('Set your monthly plan prices per country. Clients and proposals use the price for the client\'s country.'),
+        const SizedBox(height: 12),
+        Text('🇬🇧 United Kingdom (your base prices)', style: t.titleMedium),
+        const SizedBox(height: 6),
+        Wrap(spacing: 12, runSpacing: 8, children: [
+          for (final p in planOrder)
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(planNames[p]!, style: t.labelMedium),
+              priceField(_base[p]!, '£', null),
+            ]),
+        ]),
+        const SizedBox(height: 12),
+        _Note(_rates.isEmpty
+            ? 'Could not load today\'s exchange rates, so there are no suggestions. You can still type prices.'
+            : 'Suggestions = UK price, adjusted for local prices, converted at today\'s exchange rate and rounded. '
+                'Grey numbers are suggestions; type a price to set it.'),
+        Wrap(spacing: 8, children: [
+          FilledButton.tonalIcon(
+            onPressed: _rates.isEmpty ? null : () => _fillSuggested(),
+            icon: const Icon(Icons.auto_fix_high, size: 18),
+            label: const Text('Fill empty countries with suggestions'),
+          ),
+          TextButton(
+            onPressed: _rates.isEmpty ? null : () => _fillSuggested(onlyEmpty: false),
+            child: const Text('Reset all to suggestions'),
+          ),
+        ]),
+        const SizedBox(height: 8),
+        TextField(
+          decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Find a country', isDense: true),
+          onChanged: (v) => setState(() => _q = v.trim()),
+        ),
+        const SizedBox(height: 8),
+        for (final iso in list)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('${countryByIso(iso).flag} ${countryByIso(iso).name} · ${countryMoney[iso]!.code}',
+                    style: t.titleSmall),
+                const SizedBox(height: 6),
+                Wrap(spacing: 12, runSpacing: 8, children: [
+                  for (final p in planOrder)
+                    Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(planNames[p]!, style: t.labelMedium),
+                      priceField(_c[iso]![p]!, countryMoney[iso]!.symbol, _suggest(iso, p)?.toString()),
+                    ]),
+                ]),
+              ]),
+            ),
+          ),
+        const _Note('Countries not listed here use your UK prices in pounds until you add them.'),
+      ]),
+    );
+  }
 }
