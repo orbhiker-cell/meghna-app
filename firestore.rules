@@ -283,6 +283,16 @@ service cloud.firestore {
       }
 
       // Work done outside the app (photos added, website edits...), for Proof of work.
+      match /reports/{id} {
+        allow read: if isOwner(uid) || canWork(uid);
+        allow create: if canWork(uid)
+          && request.resource.data.keys().hasOnly(['title', 'month', 'sections', 'by', 'at'])
+          && request.resource.data.title is string && request.resource.data.title.size() <= 80
+          && request.resource.data.month is string && request.resource.data.month.size() == 7
+          && request.resource.data.sections is list && request.resource.data.sections.size() <= 15
+          && request.resource.data.by == myEmail();
+        allow delete: if canWork(uid);
+      }
       match /socialStats/{id} {
         allow read: if isOwner(uid) || canWork(uid);
         allow write: if (isOwner(uid) || canWork(uid))
