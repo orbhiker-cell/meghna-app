@@ -513,7 +513,7 @@ functions.http('aiHelp', async (req, res) => {
 // or in code). The client's refresh token is stored in secure/{uid}, which the
 // database rules close to everyone (only this server can read it).
 const CONNECT_URL = 'https://europe-west2-meghna-marketing.cloudfunctions.net/googleConnect';
-const APP_URL = 'https://orbhiker-cell.github.io/meghna-app/';
+const APP_URL = 'https://meghna-marketing.web.app/';
 const GOOGLE_SCOPES = [
   'https://www.googleapis.com/auth/business.manage',
   'https://www.googleapis.com/auth/webmasters.readonly',
