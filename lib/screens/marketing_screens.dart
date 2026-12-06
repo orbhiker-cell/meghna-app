@@ -4513,3 +4513,241 @@ class SalesReportCard extends StatelessWidget {
     );
   }
 }
+
+// ============================================================ Social media report
+// One section per platform: posts we made there this month, and the results
+// (followers, reach, engagement, clicks) compared with last month.
+const socialPlatforms = <String, (String, IconData, Color)>{
+  'google': ('Google profile', Icons.storefront, Color(0xFF4285F4)),
+  'instagram': ('Instagram', Icons.camera_alt_outlined, Color(0xFFE1306C)),
+  'facebook': ('Facebook', Icons.facebook, Color(0xFF1877F2)),
+  'tiktok': ('TikTok', Icons.music_note, Color(0xFF111111)),
+  'youtube': ('YouTube', Icons.smart_display_outlined, Color(0xFFFF0000)),
+  'linkedin': ('LinkedIn', Icons.work_outline, Color(0xFF0A66C2)),
+};
+
+String _ymOf(DateTime d) => d.toIso8601String().substring(0, 7);
+String _prevYm(String ym) => _ymOf(DateTime(int.parse(ym.substring(0, 4)), int.parse(ym.substring(5, 7)) - 1, 1));
+
+class SocialReportScreen extends StatefulWidget {
+  const SocialReportScreen({super.key, required this.uid});
+  final String uid;
+  @override
+  State<SocialReportScreen> createState() => _SocialReportScreenState();
+}
+
+class _SocialReportScreenState extends State<SocialReportScreen> {
+  late String _month = _ymOf(DateTime.now());
+
+  CollectionReference<Map<String, dynamic>> get _stats => _user(widget.uid).collection('socialStats');
+
+  Future<void> _edit(String platform, Map<String, dynamic>? cur) async {
+    final f = {
+      for (final k in ['followers', 'reach', 'engagement', 'clicks'])
+        k: TextEditingController(text: cur?[k] == null ? '' : '${cur![k]}'),
+    };
+    const labels = {
+      'followers': 'Followers at the end of the month',
+      'reach': 'Reach / views this month',
+      'engagement': 'Likes, comments and shares',
+      'clicks': 'Clicks (website, calls, directions)',
+    };
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${socialPlatforms[platform]!.$1} · ${_monthLong(_month)}'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text('Copy these from the platform\'s insights page. Leave a box empty if it does not apply.'),
+            for (final e in f.entries)
+              TextField(
+                controller: e.value,
+                keyboardType: TextInputType.number,
+                decoration: InputDecoration(labelText: labels[e.key]),
+              ),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final data = <String, Object>{'month': _month, 'platform': platform, 'by': _myEmail(), 'at': FieldValue.serverTimestamp()};
+    for (final e in f.entries) {
+      final n = int.tryParse(e.value.text.replaceAll(RegExp(r'[^0-9]'), ''));
+      if (n != null) data[e.key] = n;
+    }
+    try {
+      await _stats.doc('${_month}_$platform').set(data);
+      await logActivity(widget.uid, '${socialPlatforms[platform]!.$1} results added for ${_monthLong(_month)}.');
+    } catch (e) {
+      if (mounted) _toast(context, 'Could not save: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final now = DateTime.now();
+    final months = [for (var i = 0; i < 6; i++) _ymOf(DateTime(now.year, now.month - i, 1))];
+    final prev = _prevYm(_month);
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _user(widget.uid).collection('posts').where('date', isGreaterThanOrEqualTo: '$prev-01').snapshots(),
+      builder: (context, ps) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: _stats.where('month', whereIn: [_month, prev]).snapshots(),
+        builder: (context, ss) {
+          final posts = (ps.data?.docs ?? const []).map((d) => d.data()).where((p) => '${p['date']}'.startsWith(_month)).toList();
+          final stats = {for (final d in ss.data?.docs ?? const []) d.id: d.data()};
+          List<String> chOf(Map p) => ((p['channels'] as List?) ?? const ['google']).map((e) => '$e').toList();
+          // Totals across all platforms.
+          var reach = 0, eng = 0, posted = 0;
+          for (final k in socialPlatforms.keys) {
+            final s = stats['${_month}_$k'];
+            reach += ((s?['reach'] ?? 0) as num).toInt();
+            eng += ((s?['engagement'] ?? 0) as num).toInt();
+          }
+          posted = posts.where((p) => p['status'] == 'posted').length;
+          final used = socialPlatforms.keys.where((k) =>
+              posts.any((p) => chOf(p).contains(k)) || stats.containsKey('${_month}_$k') || stats.containsKey('${prev}_$k')).toList();
+          final shown = used.isEmpty ? ['google', 'instagram', 'facebook', 'tiktok'] : used;
+
+          String delta(num? a, num? b) {
+            if (a == null || b == null || b == 0) return '';
+            final p = ((a - b) / b * 100).round();
+            return p == 0 ? 'same as last month' : '${p > 0 ? '+' : ''}$p% vs last month';
+          }
+
+          return ListView(padding: const EdgeInsets.all(16), children: [
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: [
+                for (final m in months)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text(_monthLong(m)),
+                      selected: m == _month,
+                      onSelected: (_) => setState(() => _month = m),
+                    ),
+                  ),
+              ]),
+            ),
+            const SizedBox(height: 12),
+            Text('All platforms · ${_monthLong(_month)}', style: t.titleMedium),
+            const SizedBox(height: 6),
+            _Metrics([
+              ('Posts published', '$posted', '${posts.length} planned'),
+              ('Total reach', reach == 0 ? '-' : '$reach', ''),
+              ('Total engagement', eng == 0 ? '-' : '$eng', ''),
+            ]),
+            const SizedBox(height: 12),
+            for (final k in shown) ...[
+              () {
+                final (name, icon, color) = socialPlatforms[k]!;
+                final mine = posts.where((p) => chOf(p).contains(k)).toList();
+                final done = mine.where((p) => p['status'] == 'posted').length;
+                final ok = mine.where((p) => p['status'] == 'approved').length;
+                final s = stats['${_month}_$k'];
+                final b = stats['${prev}_$k'];
+                num? v(Map? m, String key) => m?[key] as num?;
+                final rate = (v(s, 'reach') ?? 0) > 0 && v(s, 'engagement') != null
+                    ? '${(v(s, 'engagement')! / v(s, 'reach')! * 100).toStringAsFixed(1)}%'
+                    : '-';
+                return Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Row(children: [
+                        CircleAvatar(backgroundColor: color, radius: 16, child: Icon(icon, size: 18, color: Colors.white)),
+                        const SizedBox(width: 10),
+                        Expanded(child: Text(name, style: t.titleMedium)),
+                        TextButton.icon(
+                          onPressed: () => _edit(k, s),
+                          icon: const Icon(Icons.edit, size: 16),
+                          label: Text(s == null ? 'Add results' : 'Edit'),
+                        ),
+                      ]),
+                      const SizedBox(height: 6),
+                      Text('Posts: $done published, $ok approved, ${mine.length} planned this month', style: t.bodySmall),
+                      const SizedBox(height: 8),
+                      if (s == null)
+                        Text('No results added for ${_monthLong(_month)} yet.', style: t.bodySmall)
+                      else
+                        _Metrics([
+                          ('Followers', '${v(s, 'followers') ?? '-'}', delta(v(s, 'followers'), v(b, 'followers'))),
+                          ('Reach / views', '${v(s, 'reach') ?? '-'}', delta(v(s, 'reach'), v(b, 'reach'))),
+                          ('Engagement', '${v(s, 'engagement') ?? '-'}', 'Rate $rate'),
+                          ('Clicks', '${v(s, 'clicks') ?? '-'}', delta(v(s, 'clicks'), v(b, 'clicks'))),
+                        ]),
+                    ]),
+                  ),
+                );
+              }(),
+              const SizedBox(height: 8),
+            ],
+            Wrap(spacing: 8, children: [
+              for (final k in socialPlatforms.keys.where((k) => !shown.contains(k)))
+                ActionChip(
+                  avatar: Icon(socialPlatforms[k]!.$2, size: 16),
+                  label: Text('Add ${socialPlatforms[k]!.$1}'),
+                  onPressed: () => _edit(k, null),
+                ),
+            ]),
+            const SizedBox(height: 8),
+            Text('Results come from each platform\'s own insights page. Live numbers switch on '
+                'automatically once each account is connected.', style: t.bodySmall, textAlign: TextAlign.center),
+          ]);
+        },
+      ),
+    );
+  }
+}
+
+/// Small per-platform summary for the "Social media posting" service card.
+class SocialSummaryCard extends StatelessWidget {
+  const SocialSummaryCard({super.key, required this.uid});
+  final String uid;
+  @override
+  Widget build(BuildContext context) {
+    final month = _ymOf(DateTime.now());
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _user(uid).collection('socialStats').where('month', isEqualTo: month).snapshots(),
+      builder: (context, ss) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: _user(uid).collection('posts').where('date', isGreaterThanOrEqualTo: '$month-01').snapshots(),
+        builder: (context, ps) {
+          final stats = {for (final d in ss.data?.docs ?? const []) '${d.data()['platform']}': d.data()};
+          final posts = (ps.data?.docs ?? const []).map((d) => d.data()).toList();
+          final rows = <Widget>[];
+          for (final e in socialPlatforms.entries) {
+            final n = posts.where((p) => ((p['channels'] as List?) ?? const ['google']).contains(e.key)).length;
+            final s = stats[e.key];
+            if (n == 0 && s == null) continue;
+            rows.add(ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(e.value.$2, color: e.value.$3),
+              title: Text(e.value.$1),
+              subtitle: Text('$n posts this month'
+                  '${s?['reach'] != null ? ' · reach ${s!['reach']}' : ''}'
+                  '${s?['followers'] != null ? ' · ${s!['followers']} followers' : ''}'),
+            ));
+          }
+          return Column(children: [
+            ...rows,
+            const SizedBox(height: 4),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () => openPage(context, 'Social media report', SocialReportScreen(uid: uid)),
+                icon: const Icon(Icons.insights),
+                label: const Text('Social media report (each platform)'),
+              ),
+            ),
+          ]);
+        },
+      ),
+    );
+  }
+}

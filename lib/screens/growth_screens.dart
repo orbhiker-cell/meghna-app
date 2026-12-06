@@ -353,6 +353,7 @@ class ClientToolsRow extends StatelessWidget {
             ('Website visitors', Icons.bar_chart, Scaffold(body: ListView(padding: const EdgeInsets.all(16), children: [Ga4Card(uid: uid)]))),
             ('Proof of work', Icons.insights, ProofScreen(uid: uid)),
             ('Sales report', Icons.point_of_sale, OnlineOrdersScreen(uid: uid)),
+            ('Social report', Icons.insights, SocialReportScreen(uid: uid)),
             ('Competitors', Icons.leaderboard_outlined, CompetitorWatchScreen(uid: uid)),
           ])
             ActionChip(
@@ -2079,6 +2080,7 @@ class ServiceReports extends StatelessWidget {
                       ('Posted', '$posted', ''),
                     ]),
                     _Note(upcoming.isEmpty ? 'No upcoming posts yet.' : 'Next post: ${upcoming.first}'),
+                    SocialSummaryCard(uid: id),
                     open('Content calendar', Icons.calendar_month_outlined, ContentCalendarScreen(uid: uid)),
                     const SizedBox(height: 6),
                     open('Seasonal campaigns', Icons.celebration_outlined, SeasonalCampaignsScreen(uid: uid)),
