@@ -54,7 +54,7 @@ service cloud.firestore {
                'seoBusiness', 'seoArea', 'seoKeywords', 'seoStatus',
                'seoRequested', 'seoReport', 'seoReportAt', 'assignedTo',
                'seoLastRun', 'seoData', 'seoAlerts', 'plan', 'paused', 'managed', 'businessType', 'postEvery', 'seoCountry', 'group',
-               'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data'])
+               'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid'])
         && okString(d, 'name', 100)
         && okString(d, 'email', 200)
         && okString(d, 'phone', 30)
@@ -74,7 +74,9 @@ service cloud.firestore {
         && (!('themeColor' in d) || d.themeColor is int)
         && (!('themeDark' in d) || d.themeDark is bool)
         && (!('plan' in d) || d.plan in ['none', 'basic', 'growth', 'pro'])
-        && (!('paused' in d) || d.paused is bool);
+        && (!('paused' in d) || d.paused is bool)
+        && (!('paid' in d) || d.paid is bool)
+        && (!('trialEnds' in d) || d.trialEnds is timestamp);
     }
 
     match /users/{uid} {
@@ -85,11 +87,11 @@ service cloud.firestore {
       // A person creates and edits their own record, but can't assign themselves.
       allow create: if isOwner(uid) && verified() && validUser(request.resource.data)
         && !request.resource.data.keys().hasAny(['assignedTo', 'seoLastRun', 'seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'plan', 'paused', 'group',
-             'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data']);
+             'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid']);
       allow update: if isOwner(uid) && verified() && validUser(request.resource.data)
         && !request.resource.data.diff(resource.data).affectedKeys()
              .hasAny(['assignedTo', 'seoLastRun', 'seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'plan', 'paused', 'group',
-                      'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data']);
+                      'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid']);
 
       // The team can send a client their Local SEO report (only these fields).
       allow update: if canWork(uid)
@@ -100,11 +102,13 @@ service cloud.firestore {
 
       // Only the owner assigns clients, sets their plan, or pauses them.
       allow update: if isAdmin()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['assignedTo', 'plan', 'paused', 'group'])
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['assignedTo', 'plan', 'paused', 'group', 'paid', 'trialEnds'])
         && okString(request.resource.data, 'group', 60)
         && okString(request.resource.data, 'assignedTo', 200)
         && (!('plan' in request.resource.data) || request.resource.data.plan in ['none', 'basic', 'growth', 'pro'])
-        && (!('paused' in request.resource.data) || request.resource.data.paused is bool);
+        && (!('paused' in request.resource.data) || request.resource.data.paused is bool)
+        && (!('paid' in request.resource.data) || request.resource.data.paid is bool)
+        && (!('trialEnds' in request.resource.data) || request.resource.data.trialEnds is timestamp);
 
       allow delete: if isOwner(uid);
 
