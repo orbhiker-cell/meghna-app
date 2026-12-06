@@ -222,6 +222,19 @@ service cloud.firestore {
           && request.resource.data.by == myEmail();
       }
 
+      // Online order sales per day and app (from report files or typed in).
+      match /orderDays/{id} {
+        allow read: if isOwner(uid) || canWork(uid);
+        allow write: if (isOwner(uid) || canWork(uid))
+          && request.resource.data.keys().hasOnly(['date', 'platform', 'orders', 'sales', 'source', 'by', 'at'])
+          && request.resource.data.date is string && request.resource.data.date.size() == 10
+          && request.resource.data.platform in ['ubereats', 'deliveroo', 'justeat', 'own']
+          && request.resource.data.orders is int && request.resource.data.orders >= 0
+          && request.resource.data.sales is number && request.resource.data.sales >= 0
+          && request.resource.data.by == myEmail();
+        allow delete: if isOwner(uid) || canWork(uid);
+      }
+
       // Photo library for scheduled posts (minimum 15 before the AI plans).
       match /photos/{id} {
         allow read: if isOwner(uid) || canWork(uid);
