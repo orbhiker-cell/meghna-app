@@ -1585,8 +1585,12 @@ functions.http('searchConsoleNow', async (req, res) => {
 // Post schedules kept in a client's GitHub repo, shown in the app's calendar.
 // The GitHub Action proves who it is with GitHub's own signed token (OIDC), so
 // no password or key is stored anywhere. Add more repos here for new clients.
+// A repo mapped to one uid posts by itself (the app only shows the schedule).
+// A repo mapped to '*' holds folders for many clients: it sends a uid with each
+// schedule, and the app posts those to the client's Google profile on time.
 const GITHUB_SCHEDULE_REPOS = {
   'orbhiker-cell/meghna-marketing': 'dUa485g8USOpFH63tIfHm3yhpVP2', // Meghna Grill
+  'orbhiker-cell/meghna-clients': '*', // all other clients
 };
 let ghJwks = null, ghJwksAt = 0;
 async function verifyGithubOidc(token) {
@@ -1616,9 +1620,16 @@ functions.http('syncGithubSchedule', async (req, res) => {
   try { claims = await verifyGithubOidc(String(req.get('authorization') || '').replace(/^Bearer\s+/i, '')); } catch (e) {
     return res.status(401).json({ error: `Not allowed (${e.message}).` });
   }
-  const uid = GITHUB_SCHEDULE_REPOS[claims.repository];
-  if (!uid || claims.ref !== 'refs/heads/main') return res.status(403).json({ error: 'This repo is not linked to a client.' });
+  const mapped = GITHUB_SCHEDULE_REPOS[claims.repository];
+  if (!mapped || claims.ref !== 'refs/heads/main') return res.status(403).json({ error: 'This repo is not linked to a client.' });
+  const multi = mapped === '*';
+  const uid = multi ? String((req.body || {}).uid || '') : mapped;
+  if (!/^[A-Za-z0-9]{10,40}$/.test(uid)) return res.status(400).json({ error: 'Bad client id.' });
+  if (multi && uid === 'dUa485g8USOpFH63tIfHm3yhpVP2') return res.status(400).json({ error: 'Meghna Grill uses its own repo.' });
   const ref = db.collection('users').doc(uid);
+  const usnap = await ref.get();
+  if (!usnap.exists || !isClientDoc(usnap.data())) return res.status(404).json({ error: 'Client not found.' });
+  const source = multi ? 'repo' : 'github';
   const list = Array.isArray((req.body || {}).posts) ? req.body.posts.slice(0, 200) : [];
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
   const nowHm = new Date().toLocaleTimeString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit', hour12: false });
@@ -1630,7 +1641,7 @@ functions.http('syncGithubSchedule', async (req, res) => {
     const date = String(p.date || '');
     if (!folder || !/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
     const time = /^\d\d:\d\d$/.test(String(p.time || '')) ? String(p.time) : '';
-    const id = `gh_${folder}`;
+    const id = `${multi ? 'rp' : 'gh'}_${folder}`;
     seen.add(id);
     const reel = /reel/i.test(String(p.type || '')) || /reel/i.test(folder);
     const doc = {
@@ -1640,11 +1651,17 @@ functions.http('syncGithubSchedule', async (req, res) => {
       channels: Array.isArray(p.channels) && p.channels.length ? p.channels.map(String).slice(0, 6)
         : (reel ? ['instagram', 'facebook', 'tiktok'] : ['google', 'instagram', 'facebook', 'tiktok']),
       status: date < today || (date === today && time && time <= nowHm) ? 'posted' : 'approved',
-      source: 'github', createdBy: 'github', updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      source, createdBy: 'github', updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     };
+    if (multi) {
+      // The app posts these itself, so never mark them posted here.
+      const cur = await ref.collection('posts').doc(id).get();
+      doc.status = cur.exists && cur.get('status') === 'posted' ? 'posted' : 'approved';
+      if (!time) doc.time = '12:00';
+    }
     // Small preview photo, stored in the app's private storage.
     const thumb = String(p.thumb || '');
-    if (/^[A-Za-z0-9+/=]+$/.test(thumb) && thumb.length < 400000) {
+    if (/^[A-Za-z0-9+/=]+$/.test(thumb) && thumb.length < 3000000) {
       try {
         const file = bucket.file(`posts/${uid}/${id}.jpg`);
         const tok = require('crypto').randomUUID();
@@ -1656,12 +1673,12 @@ functions.http('syncGithubSchedule', async (req, res) => {
     saved++;
   }
   // Posts removed from the GitHub schedule: future ones are deleted, past ones stay as posted.
-  const old = await ref.collection('posts').where('source', '==', 'github').get();
+  const old = await ref.collection('posts').where('source', '==', source).get();
   let removed = 0;
   for (const d of old.docs) {
     if (seen.has(d.id)) continue;
-    if (String(d.get('date')) >= today && d.get('status') !== 'posted') { await d.ref.delete(); removed++; }
-    else if (d.get('status') !== 'posted') await d.ref.update({ status: 'posted' });
+    if ((multi || String(d.get('date')) >= today) && d.get('status') !== 'posted') { await d.ref.delete(); removed++; }
+    else if (!multi && d.get('status') !== 'posted') await d.ref.update({ status: 'posted' });
   }
   if (saved || removed) await logActivity(ref, `Post calendar updated from GitHub: ${saved} posts${removed ? `, ${removed} removed` : ''}.`);
   return res.json({ ok: true, saved, removed });
