@@ -689,7 +689,7 @@ functions.http('aiPlan', async (req, res) => {
       const photo = String(it.photo || '').slice(0, 300);
       const pic = chosen[i];
       batch.set(uref.collection('posts').doc(), {
-        topic, caption, date, status: 'review',
+        topic, caption, date, time: '12:00', channels: ['google'], status: 'review',
         clientNote: pic ? '' : (photo ? `Photo idea: ${photo}`.slice(0, 500) : ''),
         ...(pic ? { photoUrl: String(pic.url).slice(0, 1500) } : {}),
         createdBy: 'ai', createdAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -743,7 +743,16 @@ async function findLocation(at, sec, u) {
 }
 
 functions.http('publishPosts', async (req, res) => {
-  const today = new Date().toISOString().slice(0, 10);
+  // Runs every hour. A post goes out on its date once its time (UK time) has passed.
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
+  const nowHm = new Date().toLocaleTimeString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit', hour12: false });
+  const isDue = (d) => {
+    const date = String(d.get('date'));
+    if (date < today) return true;
+    if (date > today) return false;
+    const t = String(d.get('time') || '10:00');
+    return t <= nowHm;
+  };
   const secure = await db.collection('secure').get();
   let posted = 0, skipped = 0, failed = 0;
   for (const s of secure.docs) {
@@ -751,7 +760,7 @@ functions.http('publishPosts', async (req, res) => {
     if (!sec.googleRefreshToken) continue;
     const uref = db.collection('users').doc(s.id);
     const due = (await uref.collection('posts').where('status', '==', 'approved').get()).docs
-      .filter((d) => String(d.get('date')) <= today);
+      .filter(isDue);
     if (!due.length) continue;
     try {
       const u = (await uref.get()).data() || {};
