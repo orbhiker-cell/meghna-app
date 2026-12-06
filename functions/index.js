@@ -81,8 +81,11 @@ function profileScore(p) {
   return { score: checks.reduce((s, c) => s + (c[1] ? c[2] : 0), 0), checks };
 }
 
-async function runCheck(business, area, keywordsText) {
-  const found = await search({ textQuery: `${business} ${area}`, regionCode: 'GB' }, 'places.id');
+const region = (c) => (/^[A-Z]{2}$/.test(String(c || '')) ? String(c) : 'GB');
+
+async function runCheck(business, area, keywordsText, country) {
+  const rc = region(country);
+  const found = await search({ textQuery: `${business} ${area}`, regionCode: rc }, 'places.id');
   if (!found.length) throw new Error(`Could not find "${business}" near "${area}" on Google Maps.`);
   const p = await details(found[0].id,
     'id,displayName,formattedAddress,location,rating,userRatingCount,websiteUri,nationalPhoneNumber,' +
@@ -104,7 +107,7 @@ async function runCheck(business, area, keywordsText) {
     for (let i = 0; i < pts.length; i += 5) {
       const batch = pts.slice(i, i + 5).map(([a, b]) =>
         search({
-          textQuery: k, regionCode: 'GB', pageSize: 20,
+          textQuery: k, regionCode: rc, pageSize: 20,
           locationBias: { circle: { center: { latitude: a, longitude: b }, radius: BIAS_M } },
         }, 'places.id').catch(() => []));
       for (const res of await Promise.all(batch)) {
@@ -136,7 +139,7 @@ async function runCheck(business, area, keywordsText) {
     `- Photos: ${(p.photos || []).length}`, ''];
   for (const [n, ok, pts2, tip] of checks) md.push(`- ${ok ? '✅' : '❌'} ${n} (${ok ? pts2 : 0}/${pts2})${ok ? '' : `: ${tip}`}`);
   md.push('', '## Map ranking', '',
-    'Position in Google Maps at 25 spots about 1 mile around you (1 = top, – = not in top 20).', '');
+    'Position in Google Maps at 25 spots about 1 mile (1.6 km) around you (1 = top, – = not in top 20).', '');
   const labels = ['North', '', 'Middle', '', 'South'];
   for (const k of kw) {
     md.push(`### "${k}"`, '', '| | West | | Centre | | East |', '|---|---|---|---|---|---|');
@@ -150,7 +153,7 @@ async function runCheck(business, area, keywordsText) {
   const todo = checks.filter((c) => !c[1]).map((c) => c[3]);
   if (mapScore < 50) {
     todo.push('Post on your Google profile every week (offers, products, services, events) to climb the map.');
-    todo.push('Make sure your name, address and phone are exactly the same on your website, Facebook, Yelp, TripAdvisor and delivery apps.');
+    todo.push('Make sure your name, address and phone are exactly the same on your website, Facebook, Apple Maps, Bing, Yelp, TripAdvisor and delivery apps.');
   }
   md.push('', '## What to do next', '');
   if (todo.length) todo.forEach((t, i) => md.push(`${i + 1}. ${t}`));
@@ -218,7 +221,7 @@ async function checkAndSave(ref, u, by = 'system') {
   const area = String(u.seoArea || '').slice(0, 120);
   await ref.set({ seoStatus: 'running', seoLastRun: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
   try {
-    const { md, data } = await runCheck(business, area, String(u.seoKeywords || '').slice(0, 200));
+    const { md, data } = await runCheck(business, area, String(u.seoKeywords || '').slice(0, 200), u.seoCountry);
     const now = admin.firestore.FieldValue.serverTimestamp();
     const alerts = competitorAlerts(u.seoData, data);
     const seen = new Set(((u.seoData && u.seoData.latestReviews) || []).map((r) => r.id));
@@ -376,7 +379,7 @@ functions.http('healthCheck', async (req, res) => {
     const area = String(b.area || '').trim().slice(0, 120);
     if (business.length < 2 || area.length < 2) return res.status(400).json({ error: 'Enter the business name and area.' });
     if (!(await underLimit(`hc_${ip}`, 8))) return res.status(429).json({ error: 'You have used today\'s free checks. Please try tomorrow.' });
-    const found = await search({ textQuery: `${business} ${area}`, regionCode: 'GB' }, 'places.id');
+    const found = await search({ textQuery: `${business} ${area}`, regionCode: region(b.country) }, 'places.id');
     if (!found.length) return res.status(404).json({ error: `Could not find "${business}" near "${area}" on Google Maps.` });
     const p = await details(found[0].id,
       'id,displayName,formattedAddress,rating,userRatingCount,websiteUri,nationalPhoneNumber,regularOpeningHours,photos,editorialSummary');
@@ -865,7 +868,9 @@ functions.http('aiVisibility', async (req, res) => {
   const { biz, area, type } = bizInfo(x.u);
   if (!area) return res.status(400).json({ error: 'Add the business area in Local SEO first.' });
   const t = type.toLowerCase();
-  const qs = [`What are the best ${t}s in ${area}?`, `Recommend a good ${t} near ${area}.`, `Where should I go for a ${t} in ${area}? Give me your top picks.`];
+  const where = x.u.seoCountry ? `${area} (country code ${region(x.u.seoCountry)})` : area;
+  const qs0 = [`What are the best ${t}s in ${area}?`, `Recommend a good ${t} near ${area}.`, `Where should I go for a ${t} in ${area}? Give me your top picks.`];
+  const qs = qs0.map((q) => q.replace(area, where));
   const key = biz.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(' ').filter((w) => w.length > 2 && !['the', 'and', 'ltd', 'limited'].includes(w));
   const mentioned = (s) => {
     const low = s.toLowerCase();
