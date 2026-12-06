@@ -609,6 +609,199 @@ functions.http('googleConnect', async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
+// Facebook and Instagram (Meta) connect: the client logs in with Facebook,
+// picks their Page (and its Instagram business account), and we can then post
+// for them and read their results. App secret lives in Secret Manager.
+const META_APP_ID = '3819502618198117';
+const META_CONFIG_ID = '1775376440229947';
+const META_CONNECT_URL = 'https://europe-west2-meghna-marketing.cloudfunctions.net/metaConnect';
+const GRAPH = 'https://graph.facebook.com';
+
+async function graph(path, token, params = {}, method = 'GET') {
+  const q = new URLSearchParams({ ...params, access_token: token });
+  const r = method === 'GET'
+    ? await fetch(`${GRAPH}/${path}?${q}`)
+    : await fetch(`${GRAPH}/${path}`, { method, headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: q });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.error) throw new Error(`graph ${path.split('?')[0]} ${r.status} ${(j.error && j.error.message) || ''}`.slice(0, 300));
+  return j;
+}
+
+functions.http('metaConnectStart', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  const state = require('crypto').randomBytes(24).toString('hex');
+  await db.collection('oauthStates').doc(state).set({ uid: x.ref.id, kind: 'meta', at: admin.firestore.FieldValue.serverTimestamp() });
+  const p = new URLSearchParams({ client_id: META_APP_ID, redirect_uri: META_CONNECT_URL, config_id: META_CONFIG_ID, response_type: 'code', state });
+  return res.json({ url: `https://www.facebook.com/dialog/oauth?${p}` });
+});
+
+functions.http('metaConnect', async (req, res) => {
+  const back = (status) => res.redirect(302, `${APP_URL}?meta=${status}`);
+  const { code, state, error } = req.query || {};
+  if (error) return back('cancelled');
+  if (!code || !state || !/^[a-f0-9]{48}$/.test(String(state))) return back('failed');
+  try {
+    const sref = db.collection('oauthStates').doc(String(state));
+    const s = await sref.get();
+    if (!s.exists || s.get('kind') !== 'meta') return back('expired');
+    const uid = s.get('uid');
+    const at = s.get('at');
+    await sref.delete();
+    if (at && Date.now() - at.toMillis() > 15 * 60 * 1000) return back('expired');
+    const appSecret = await secret('meta-app-secret');
+    const short = await (await fetch(`${GRAPH}/oauth/access_token?${new URLSearchParams({
+      client_id: META_APP_ID, client_secret: appSecret, redirect_uri: META_CONNECT_URL, code: String(code) })}`)).json();
+    if (!short.access_token) throw new Error(`code exchange ${JSON.stringify(short.error || {}).slice(0, 200)}`);
+    const long = await (await fetch(`${GRAPH}/oauth/access_token?${new URLSearchParams({
+      grant_type: 'fb_exchange_token', client_id: META_APP_ID, client_secret: appSecret, fb_exchange_token: short.access_token })}`)).json();
+    const userToken = long.access_token || short.access_token;
+    const me = await graph('me', userToken, { fields: 'id,name' });
+    const acc = await graph('me/accounts', userToken, { fields: 'id,name,access_token,instagram_business_account{id,username}', limit: '50' });
+    const pages = (acc.data || []).map((p) => ({
+      id: String(p.id), name: String(p.name || '').slice(0, 100), token: String(p.access_token || ''),
+      igId: p.instagram_business_account ? String(p.instagram_business_account.id) : '',
+      igUsername: p.instagram_business_account ? String(p.instagram_business_account.username || '') : '',
+    }));
+    const uref = db.collection('users').doc(uid);
+    const u = (await uref.get()).data() || {};
+    const want = String(u.seoBusiness || '').toLowerCase();
+    const pick = pages.find((p) => want && p.name.toLowerCase().includes(want)) || pages[0] || null;
+    await db.collection('secure').doc(uid).set({
+      metaUserId: String(me.id), metaUserToken: userToken, metaPages: pages,
+      metaPageId: pick ? pick.id : '', metaConnectedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+    await uref.set({
+      connections: { facebook: !!pick, instagram: !!(pick && pick.igId) },
+      metaPage: pick ? { name: pick.name, ig: pick.igUsername } : null,
+      connectionsUpdated: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
+    await logActivity(uref, pick
+      ? `Facebook connected: ${pick.name}${pick.igUsername ? ` and Instagram @${pick.igUsername}` : ''}.`
+      : 'Facebook connected, but no Page was shared. Connect again and tick the business Page.');
+    if (pick) { try { await metaSync(uref); } catch (e) { console.error('meta first sync', uid, e.message); } }
+    return back(pick ? 'connected' : 'nopage');
+  } catch (e) {
+    console.error('metaConnect failed', e.message);
+    return back('failed');
+  }
+});
+
+// Meta calls this when someone removes the app or asks for their data to be deleted.
+functions.http('metaDeauth', async (req, res) => {
+  try {
+    const sr = String((req.body && req.body.signed_request) || '');
+    const [sig, payload] = sr.split('.');
+    const appSecret = await secret('meta-app-secret');
+    const expect = require('crypto').createHmac('sha256', appSecret).update(payload || '').digest('base64url');
+    if (!sig || sig !== expect) return res.status(400).json({ error: 'bad request' });
+    const data = JSON.parse(Buffer.from(payload, 'base64url').toString());
+    const fbUser = String(data.user_id || '');
+    const hits = await db.collection('secure').where('metaUserId', '==', fbUser).get();
+    for (const d of hits.docs) {
+      await d.ref.update({ metaUserToken: admin.firestore.FieldValue.delete(), metaPages: admin.firestore.FieldValue.delete(),
+        metaPageId: admin.firestore.FieldValue.delete(), metaUserId: admin.firestore.FieldValue.delete() });
+      await db.collection('users').doc(d.id).set({ connections: { facebook: false, instagram: false }, metaPage: null }, { merge: true });
+    }
+    const codeId = require('crypto').randomBytes(8).toString('hex');
+    return res.json({ url: `${APP_URL}privacy.html`, confirmation_code: codeId });
+  } catch (e) {
+    console.error('metaDeauth', e.message);
+    return res.status(400).json({ error: 'bad request' });
+  }
+});
+
+// Reads this month's Facebook Page and Instagram results into socialStats.
+async function metaSync(uref) {
+  const sec = (await db.collection('secure').doc(uref.id).get()).data() || {};
+  const page = (sec.metaPages || []).find((p) => p.id === sec.metaPageId);
+  if (!page || !page.token) return 'not connected';
+  const now = new Date();
+  const month = now.toISOString().slice(0, 7);
+  const since = Math.floor(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1) / 1000);
+  const until = Math.floor(now.getTime() / 1000);
+  const sumMetric = async (path, token, metric, extra = {}) => {
+    try {
+      const j = await graph(path, token, { metric, period: 'day', since: String(since), until: String(until), ...extra });
+      const m = (j.data || [])[0];
+      if (!m) return null;
+      if (m.total_value && typeof m.total_value.value === 'number') return m.total_value.value;
+      return (m.values || []).reduce((a, v) => a + (typeof v.value === 'number' ? v.value : 0), 0);
+    } catch (_) { return null; }
+  };
+  const save = async (platform, f) => {
+    const doc = { month, platform, by: 'auto', at: admin.firestore.FieldValue.serverTimestamp() };
+    for (const [k, v] of Object.entries(f)) if (typeof v === 'number') doc[k] = Math.round(v);
+    await uref.collection('socialStats').doc(`${month}_${platform}`).set(doc, { merge: true });
+  };
+  // Facebook Page
+  let fb = {};
+  try { fb = await graph(page.id, page.token, { fields: 'followers_count,fan_count' }); } catch (e) { console.error('fb page', e.message); }
+  const fbReach = await sumMetric(`${page.id}/insights`, page.token, 'page_impressions_unique') ?? await sumMetric(`${page.id}/insights`, page.token, 'page_media_view');
+  const fbEng = await sumMetric(`${page.id}/insights`, page.token, 'page_post_engagements');
+  await save('facebook', { followers: fb.followers_count ?? fb.fan_count, reach: fbReach, engagement: fbEng });
+  // Instagram business account
+  if (page.igId) {
+    let ig = {};
+    try { ig = await graph(page.igId, page.token, { fields: 'followers_count,media_count' }); } catch (e) { console.error('ig', e.message); }
+    const reach = await sumMetric(`${page.igId}/insights`, page.token, 'reach', { metric_type: 'total_value' });
+    const eng = await sumMetric(`${page.igId}/insights`, page.token, 'total_interactions', { metric_type: 'total_value' });
+    const clicks = await sumMetric(`${page.igId}/insights`, page.token, 'profile_links_taps', { metric_type: 'total_value' });
+    await save('instagram', { followers: ig.followers_count, reach, engagement: eng, clicks });
+  }
+  return 'ok';
+}
+
+// Posts due posts to Facebook and Instagram for clients who connected Meta.
+async function publishMeta(today, isDue) {
+  let posted = 0, failed = 0;
+  const secs = await db.collection('secure').where('metaPageId', '>', '').get();
+  const from = new Date(Date.now() - 3 * 86400000).toISOString().slice(0, 10);
+  for (const s of secs.docs) {
+    const sec = s.data();
+    const page = (sec.metaPages || []).find((p) => p.id === sec.metaPageId);
+    if (!page || !page.token) continue;
+    const uref = db.collection('users').doc(s.id);
+    const u = (await uref.get()).data() || {};
+    if (u.paused === true || trialEnded(u)) continue;
+    const docs = (await uref.collection('posts').where('date', '>=', from).where('date', '<=', today).get()).docs
+      .filter((d) => ['approved', 'posted'].includes(d.get('status')) && d.get('source') !== 'github')
+      .filter(isDue);
+    for (const d of docs) {
+      const p = d.data();
+      const ch = Array.isArray(p.channels) ? p.channels : ['google'];
+      const done = p.postedTo || {};
+      const text = String(p.caption || p.topic || '').slice(0, 2200);
+      const upd = {};
+      if (ch.includes('facebook') && !done.facebook) {
+        try {
+          if (p.photoUrl) await graph(`${page.id}/photos`, page.token, { url: p.photoUrl, caption: text }, 'POST');
+          else await graph(`${page.id}/feed`, page.token, { message: text }, 'POST');
+          upd['postedTo.facebook'] = true; posted++;
+        } catch (e) { failed++; console.error('fb post', s.id, e.message); }
+      }
+      if (ch.includes('instagram') && !done.instagram && page.igId && p.photoUrl) {
+        try {
+          const c = await graph(`${page.igId}/media`, page.token, { image_url: p.photoUrl, caption: text }, 'POST');
+          await new Promise((r) => setTimeout(r, 4000));
+          await graph(`${page.igId}/media_publish`, page.token, { creation_id: c.id }, 'POST');
+          upd['postedTo.instagram'] = true; posted++;
+        } catch (e) { failed++; console.error('ig post', s.id, e.message); }
+      }
+      if (Object.keys(upd).length) {
+        if (!ch.includes('google')) upd.status = 'posted';
+        upd.updatedAt = admin.firestore.FieldValue.serverTimestamp();
+        await d.ref.update(upd);
+        await logActivity(uref, `Posted to ${Object.keys(upd).filter((k) => k.startsWith('postedTo.')).map((k) => k.slice(9)).join(' and ')}: "${String(p.topic || '').slice(0, 80)}".`);
+      }
+    }
+  }
+  return { posted, failed };
+}
+
+// ---------------------------------------------------------------------------
 // AI posting agent: plans posts every 2 or 3 days for the next 30 days.
 // POST { uid, every: 2|3, days: 30, notes }   (signed in)
 functions.http('aiPlan', async (req, res) => {
@@ -788,8 +981,10 @@ functions.http('publishPosts', async (req, res) => {
       console.error('publish skipped', s.id, e.message);
     }
   }
-  console.log(`publishPosts: ${posted} posted, ${failed} failed, ${skipped} skipped`);
-  res.json({ posted, failed, skipped });
+  let meta = { posted: 0, failed: 0 };
+  try { meta = await publishMeta(today, isDue); } catch (e) { console.error('publishMeta', e.message); }
+  console.log(`publishPosts: ${posted} posted, ${failed} failed, ${skipped} skipped; meta ${meta.posted} posted, ${meta.failed} failed`);
+  res.json({ posted, failed, skipped, meta });
 });
 
 
@@ -1653,7 +1848,7 @@ function wantsJob(job, u) {
   if (!u || u.paused === true || String(u.email || '').toLowerCase() === OWNER) return false;
   if (trialEnded(u)) return false;
   if (job === 'seo') return !!u.seoBusiness && String(u.seoArea || '').length >= 2;
-  if (job === 'plan') return isClientDoc(u) || !!(u.connections && u.connections.google);
+  if (job === 'plan') return isClientDoc(u) || !!(u.connections && (u.connections.google || u.connections.facebook));
   return isClientDoc(u); // digest, monthly
 }
 
@@ -1847,6 +2042,9 @@ async function runClientJob(job, ref, payload = {}) {
     return (await digestFor(snap)) ? 'sent' : 'skipped';
   }
   if (job === 'plan') {
+    if (u.connections && u.connections.facebook) {
+      try { await metaSync(ref); } catch (e) { console.error('meta weekly', ref.id, e.message); }
+    }
     if (u.connections && u.connections.google) {
       try { await gscFor(ref, u); } catch (e) { console.error('gsc weekly', ref.id, e.message); }
       try { await ga4For(ref, u); } catch (e) { console.error('ga4 weekly', ref.id, e.message); }
