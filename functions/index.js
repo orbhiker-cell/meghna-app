@@ -593,6 +593,14 @@ functions.http('googleConnect', async (req, res) => {
       connectionsUpdated: admin.firestore.FieldValue.serverTimestamp(),
     }, { merge: true });
     await logActivity(db.collection('users').doc(uid), `Google connected in one click${gEmail ? ` (${gEmail})` : ''}.`);
+    // Start setting up straight away: read the Business Profile in the background.
+    try {
+      await db.collection('users').doc(uid).set({
+        onboardSeen: false,
+        onboard: { stage: 'reading', startedAt: admin.firestore.FieldValue.serverTimestamp(), steps: { profile: 'running' } },
+      }, { merge: true });
+      await enqueueOne('onboard', uid);
+    } catch (e) { console.error('onboard start', uid, e.message); }
     return back('connected');
   } catch (e) {
     console.error('googleConnect failed', e.message);
@@ -1687,10 +1695,121 @@ async function enqueueAll(job, extra = {}) {
   return { job, queued, failed };
 }
 
+// One task for one client, run now (used right after Google connect).
+async function enqueueOne(job, uid, extra = {}) {
+  const worker = process.env.WORKER_URL;
+  const sa = process.env.TASK_SA;
+  if (!worker || !sa) throw new Error('WORKER_URL / TASK_SA not set');
+  await token();
+  const base = `projects/${cachedProject}/locations/${TASK_REGION}/queues/${TASK_QUEUE}`;
+  const body = Buffer.from(JSON.stringify({ job, uid, ...extra })).toString('base64');
+  const r = await fetch(`https://cloudtasks.googleapis.com/v2/${base}/tasks`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ task: { httpRequest: { httpMethod: 'POST', url: worker,
+      headers: { 'Content-Type': 'application/json' }, body,
+      oidcToken: { serviceAccountEmail: sa, audience: worker } } } }),
+  });
+  if (!r.ok) throw new Error(`enqueue ${r.status} ${(await r.text()).slice(0, 200)}`);
+}
+
+// Step 1 after Google connect: read the Business Profile and fill in the
+// business details. Then the client chooses services (or work starts
+// straight away if services are already chosen).
+async function onboardRead(ref, u) {
+  const sref = db.collection('secure').doc(ref.id);
+  const sec = (await sref.get()).data() || {};
+  const fill = {};
+  let profile = null;
+  try {
+    const at = await googleAccess(sec.googleRefreshToken);
+    const accts = (await gget('https://mybusinessaccountmanagement.googleapis.com/v1/accounts', at)).accounts || [];
+    const want = String(u.seoBusiness || '').toLowerCase();
+    let pick = null, first = null;
+    for (const a of accts) {
+      const locs = (await gget(`https://mybusinessbusinessinformation.googleapis.com/v1/${a.name}/locations?readMask=name,title,storefrontAddress,categories,websiteUri,phoneNumbers&pageSize=100`, at)).locations || [];
+      for (const l of locs) {
+        if (!first) first = { a, l };
+        if (want && String(l.title || '').toLowerCase().includes(want)) { pick = { a, l }; break; }
+      }
+      if (pick) break;
+    }
+    pick = pick || first;
+    if (!pick) throw new Error('No Business Profile on this Google account');
+    const l = pick.l;
+    const ad = l.storefrontAddress || {};
+    await sref.set({ gbpAccount: pick.a.name, gbpLocation: l.name }, { merge: true });
+    profile = {
+      title: String(l.title || '').slice(0, 100),
+      address: [...(ad.addressLines || []), ad.locality, ad.postalCode].filter(Boolean).join(', ').slice(0, 200),
+      category: String((l.categories && l.categories.primaryCategory && l.categories.primaryCategory.displayName) || '').slice(0, 60),
+      website: String(l.websiteUri || '').slice(0, 200),
+      phone: String((l.phoneNumbers && l.phoneNumbers.primaryPhone) || '').slice(0, 30),
+    };
+    const area = [ad.locality, ad.postalCode].filter(Boolean).join(' ');
+    if (!u.seoBusiness && profile.title) fill.seoBusiness = profile.title;
+    if (!u.seoArea && area) fill.seoArea = area.slice(0, 120);
+    if (!u.businessType && profile.category) fill.businessType = profile.category;
+    if (!u.seoCountry && /^[A-Z]{2}$/.test(String(ad.regionCode || ''))) fill.seoCountry = ad.regionCode;
+  } catch (e) { console.error('onboard read', ref.id, e.message); }
+  const hasServices = Array.isArray(u.services) && u.services.length > 0;
+  await ref.set({ ...fill, onboard: { stage: hasServices ? 'working' : 'choose', profile,
+    steps: { profile: profile ? 'ok' : 'failed' } } }, { merge: true });
+  if (profile) await logActivity(ref, `Google profile read: ${profile.title}.`);
+  if (hasServices) return onboardWork(ref);
+  return 'choose';
+}
+
+// Step 2: the first round of work, so the client sees real results quickly.
+async function onboardWork(ref) {
+  const ts = () => admin.firestore.FieldValue.serverTimestamp();
+  const step = (k, v) => ref.update({ [`onboard.steps.${k}`]: v });
+  await ref.set({ onboard: { stage: 'working', workAt: ts(), steps: { seo: 'running', search: 'waiting', plan: 'waiting' } } }, { merge: true });
+  let u = (await ref.get()).data() || {};
+  if (u.seoBusiness && String(u.seoArea || '').length >= 2) {
+    try { await checkAndSave(ref, u); await step('seo', 'ok'); } catch (e) { console.error('onboard seo', ref.id, e.message); await step('seo', 'failed'); }
+  } else await step('seo', 'skipped');
+  await step('search', 'running');
+  u = (await ref.get()).data() || {};
+  let found = false;
+  try { await gscFor(ref, u); found = true; } catch (e) { console.error('onboard gsc', ref.id, e.message); }
+  try { await ga4For(ref, u); found = true; } catch (e) { console.error('onboard ga4', ref.id, e.message); }
+  await step('search', found ? 'ok' : 'skipped');
+  await step('plan', 'running');
+  try { u = (await ref.get()).data() || {}; await makeActionPlan(ref, u); await step('plan', 'ok'); } catch (e) { console.error('onboard plan', ref.id, e.message); await step('plan', 'failed'); }
+  await ref.update({ 'onboard.stage': 'done', 'onboard.doneAt': ts() });
+  await logActivity(ref, 'First results ready after connecting Google.');
+  return 'done';
+}
+
+// The client chose services: start the first round of work.
+functions.http('startWork', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  if (!(x.u.connections && x.u.connections.google)) return res.status(400).json({ error: 'Please connect Google first.' });
+  if (x.u.paused === true || trialEnded(x.u)) return res.status(403).json({ error: 'This account is not active.' });
+  const ob = x.u.onboard || {};
+  if (ob.stage === 'working' && ob.workAt && Date.now() - ob.workAt.toMillis() < 20 * 60 * 1000) return res.json({ ok: true, already: true });
+  await x.ref.set({ onboard: { stage: 'working', workAt: admin.firestore.FieldValue.serverTimestamp(),
+    steps: { seo: 'waiting', search: 'waiting', plan: 'waiting' } } }, { merge: true });
+  try { await enqueueOne('onboardWork', x.ref.id); } catch (e) {
+    console.error('startWork', x.ref.id, e.message);
+    await x.ref.set({ onboard: { stage: 'choose' } }, { merge: true });
+    return res.status(500).json({ error: 'Could not start. Please try again.' });
+  }
+  return res.json({ ok: true });
+});
+
 async function runClientJob(job, ref, payload = {}) {
   const snap = await ref.get();
   if (!snap.exists) return 'gone';
   const u = snap.data();
+  if (job === 'onboard' || job === 'onboardWork') {
+    if (u.paused === true || trialEnded(u)) return 'skipped';
+    return job === 'onboard' ? onboardRead(ref, u) : onboardWork(ref);
+  }
   if (!wantsJob(job, u)) return 'skipped';
   if (job === 'seo') { await checkAndSave(ref, u); return 'ok'; }
   if (job === 'digest') {
@@ -1747,7 +1866,7 @@ async function runClientJob(job, ref, payload = {}) {
 functions.http('clientTask', async (req, res) => {
   const b = req.body || {};
   const uid = String(b.uid || '');
-  if (!/^[A-Za-z0-9]{10,40}$/.test(uid) || !['seo', 'digest', 'plan', 'monthly'].includes(b.job)) {
+  if (!/^[A-Za-z0-9]{10,40}$/.test(uid) || !['seo', 'digest', 'plan', 'monthly', 'onboard', 'onboardWork'].includes(b.job)) {
     return res.status(400).json({ error: 'bad task' });
   }
   try {
