@@ -628,6 +628,7 @@ class ContentCalendarScreen extends StatelessWidget {
                           'or ask for changes. You can also suggest a post.'),
                 ),
               ),
+              PhotoLibraryCard(uid: _uid),
               _AiPlanCard(uid: _uid),
               if (docs.isEmpty)
                 const Padding(
@@ -2181,9 +2182,9 @@ class _AiPlanCardState extends State<_AiPlanCard> {
             ]),
             const SizedBox(height: 6),
             Text(
-                'Plans the next 30 days of Google and social posts with captions '
-                'and photo ideas. Approve them, add your photo, and approved posts '
-                'go out on their date once Google is connected.',
+                'Plans the next 30 days of Google and social posts with captions, '
+                'and puts one of your library photos on every post. Approve them, '
+                'and approved posts go out on their date once Google is connected.',
                 style: TextStyle(color: scheme.onSecondaryContainer)),
             const SizedBox(height: 10),
             Wrap(spacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -2206,6 +2207,18 @@ class _AiPlanCardState extends State<_AiPlanCard> {
                   hintText: 'e.g. new winter menu, Christmas bookings open',
                   border: OutlineInputBorder(),
                   filled: true),
+            ),
+            StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: _user(widget.uid).collection('photos').limit(300).snapshots(),
+              builder: (context, ps) {
+                final n = ps.data?.size ?? 0;
+                if (n >= minLibraryPhotos) return const SizedBox.shrink();
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text('Upload ${minLibraryPhotos - n} more photo${minLibraryPhotos - n == 1 ? '' : 's'} to the photo library above to unlock the plan ($n of $minLibraryPhotos).',
+                      style: TextStyle(color: scheme.onSecondaryContainer, fontWeight: FontWeight.w600)),
+                );
+              },
             ),
             FilledButton.icon(
               onPressed: _busy ? null : _plan,

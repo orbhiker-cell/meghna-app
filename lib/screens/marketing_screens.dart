@@ -1467,3 +1467,168 @@ class DailyUpdateSwitch extends StatelessWidget {
     );
   }
 }
+
+// ---------------------------------------------------------------------------
+// Photo library for the Content Calendar. At least 15 photos are needed
+// before the AI posting agent schedules posts; it puts one on every post,
+// least-used first.
+const minLibraryPhotos = 15;
+
+class PhotoLibraryCard extends StatefulWidget {
+  const PhotoLibraryCard({super.key, required this.uid});
+  final String uid;
+  @override
+  State<PhotoLibraryCard> createState() => _PhotoLibraryCardState();
+}
+
+class _PhotoLibraryCardState extends State<PhotoLibraryCard> {
+  String? _progress;
+
+  Future<void> _add() async {
+    try {
+      final files = await ImagePicker().pickMultiImage(maxWidth: 1600, imageQuality: 85);
+      if (files.isEmpty) return;
+      final col = _user(widget.uid).collection('photos');
+      var done = 0;
+      for (final f in files.take(40)) {
+        setState(() => _progress = 'Uploading ${done + 1} of ${files.length > 40 ? 40 : files.length}...');
+        final bytes = await f.readAsBytes();
+        final path = 'posts/${widget.uid}/lib_${DateTime.now().millisecondsSinceEpoch}_$done.jpg';
+        final ref = FirebaseStorage.instance.ref(path);
+        await ref.putData(bytes, SettableMetadata(contentType: 'image/jpeg'));
+        final url = await ref.getDownloadURL();
+        await col.add({
+          'url': url,
+          'path': path,
+          'label': '',
+          'useCount': 0,
+          'at': FieldValue.serverTimestamp(),
+          'by': _myEmail(),
+        });
+        done++;
+      }
+      await logActivity(widget.uid, '$done photos added to the photo library.');
+      if (mounted) _toast(context, '$done photos added.');
+    } catch (e) {
+      if (mounted) _toast(context, 'Could not upload: $e');
+    } finally {
+      if (mounted) setState(() => _progress = null);
+    }
+  }
+
+  Future<void> _edit(QueryDocumentSnapshot<Map<String, dynamic>> d) async {
+    final label = TextEditingController(text: '${d.data()['label'] ?? ''}');
+    final r = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Image.network('${d.data()['url']}', height: 200, fit: BoxFit.cover),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: label,
+            maxLength: 120,
+            decoration: const InputDecoration(
+              labelText: 'What is in this photo? (optional)',
+              hintText: 'e.g. lamb biryani, our team, Christmas table',
+            ),
+          ),
+          Text('Used in ${d.data()['useCount'] ?? 0} posts', style: Theme.of(ctx).textTheme.bodySmall),
+        ]),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'delete'),
+            child: const Text('Remove', style: TextStyle(color: Colors.red)),
+          ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, 'save'), child: const Text('Save')),
+        ],
+      ),
+    );
+    try {
+      if (r == 'save') await d.reference.update({'label': label.text.trim()});
+      if (r == 'delete') await d.reference.delete();
+    } catch (e) {
+      if (mounted) _toast(context, 'Could not save: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _user(widget.uid).collection('photos').orderBy('at', descending: true).limit(300).snapshots(),
+      builder: (context, snap) {
+        final docs = snap.data?.docs ?? const [];
+        final n = docs.length;
+        final ready = n >= minLibraryPhotos;
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Icon(Icons.photo_library_outlined, color: Theme.of(context).colorScheme.primary),
+                const SizedBox(width: 8),
+                Expanded(child: Text('Photo library', style: t.titleMedium)),
+                Text(ready ? '$n photos' : '$n / $minLibraryPhotos',
+                    style: t.labelLarge?.copyWith(color: ready ? Colors.green : Colors.orange)),
+              ]),
+              const SizedBox(height: 6),
+              Text(ready
+                  ? 'Ready. The AI puts one of these photos on every scheduled post. Keep adding new ones each week.'
+                  : 'Upload at least $minLibraryPhotos photos of your work, products, place and team. '
+                      'Then the AI can schedule a photo for every post.'),
+              const SizedBox(height: 8),
+              LinearProgressIndicator(value: (n / minLibraryPhotos).clamp(0, 1).toDouble(), minHeight: 8),
+              const SizedBox(height: 10),
+              if (docs.isNotEmpty)
+                SizedBox(
+                  height: 84,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: docs.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 6),
+                    itemBuilder: (context, i) => GestureDetector(
+                      onTap: () => _edit(docs[i]),
+                      child: Stack(children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: Image.network('${docs[i].data()['url']}',
+                              width: 84, height: 84, fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => Container(width: 84, height: 84, color: Colors.black12)),
+                        ),
+                        if (((docs[i].data()['useCount'] ?? 0) as num) > 0)
+                          Positioned(
+                            right: 4,
+                            bottom: 4,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                              decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
+                              child: Text('${docs[i].data()['useCount']}×',
+                                  style: const TextStyle(color: Colors.white, fontSize: 11)),
+                            ),
+                          ),
+                      ]),
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                onPressed: _progress != null ? null : _add,
+                icon: _progress != null
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.add_photo_alternate_outlined),
+                label: Text(_progress ?? 'Add photos (pick many at once)'),
+              ),
+              const SizedBox(height: 4),
+              Text('Tap a photo to say what is in it. The AI then writes a caption that matches.',
+                  style: t.bodySmall),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+}
