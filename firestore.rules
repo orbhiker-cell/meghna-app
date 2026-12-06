@@ -54,7 +54,7 @@ service cloud.firestore {
                'seoBusiness', 'seoArea', 'seoKeywords', 'seoStatus',
                'seoRequested', 'seoReport', 'seoReportAt', 'assignedTo',
                'seoLastRun', 'seoData', 'seoAlerts', 'plan', 'paused', 'managed', 'businessType', 'postEvery', 'seoCountry', 'group',
-               'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'onboardSeen'])
+               'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'onboardSeen', 'orderApps'])
         && okString(d, 'name', 100)
         && okString(d, 'email', 200)
         && okString(d, 'phone', 30)
@@ -77,7 +77,8 @@ service cloud.firestore {
         && (!('paused' in d) || d.paused is bool)
         && (!('paid' in d) || d.paid is bool)
         && (!('trialEnds' in d) || d.trialEnds is timestamp)
-        && (!('onboardSeen' in d) || d.onboardSeen is bool);
+        && (!('onboardSeen' in d) || d.onboardSeen is bool)
+        && (!('orderApps' in d) || (d.orderApps is list && d.orderApps.size() <= 20));
     }
 
     match /users/{uid} {
