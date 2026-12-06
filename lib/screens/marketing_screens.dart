@@ -4864,12 +4864,48 @@ class _ReportData {
   }
 }
 
+/// Your branding on every report: name, colour, logo and footer.
+final _reportThemeDoc = FirebaseFirestore.instance.collection('pricing').doc('reportTheme');
+
+class ReportTheme {
+  const ReportTheme(this.name, this.color, this.logoUrl, this.footer);
+  final String name, logoUrl, footer;
+  final int color;
+  static const fallback = ReportTheme('Meghna Marketing', 0xFF7A2E0E, '', '');
+  factory ReportTheme.from(Map<String, dynamic>? m) {
+    if (m == null) return fallback;
+    final hex = '${m['color'] ?? ''}'.replaceAll('#', '');
+    return ReportTheme(
+      '${m['name'] ?? ''}'.trim().isEmpty ? fallback.name : '${m['name']}',
+      int.tryParse('FF$hex', radix: 16) ?? fallback.color,
+      '${m['logoUrl'] ?? ''}',
+      '${m['footer'] ?? ''}',
+    );
+  }
+}
+
+Future<ReportTheme> loadReportTheme() async {
+  try {
+    return ReportTheme.from((await _reportThemeDoc.get()).data());
+  } catch (_) {
+    return ReportTheme.fallback;
+  }
+}
+
 Future<Uint8List> buildClientReportPdf(_ReportData d, String title, List<String> sections) async {
+  final th = await loadReportTheme();
+  pw.ImageProvider? logo;
+  if (th.logoUrl.startsWith('https://')) {
+    try {
+      final r = await http.get(Uri.parse(th.logoUrl)).timeout(const Duration(seconds: 8));
+      if (r.statusCode == 200) logo = pw.MemoryImage(r.bodyBytes);
+    } catch (_) {}
+  }
   pw.ThemeData? theme;
   try {
     theme = pw.ThemeData.withFont(base: await PdfGoogleFonts.notoSansRegular(), bold: await PdfGoogleFonts.notoSansBold());
   } catch (_) {}
-  final brand = PdfColor.fromInt(0xFF7A2E0E);
+  final brand = PdfColor.fromInt(th.color);
   final doc = pw.Document(theme: theme);
   pw.Widget h(String s) => pw.Padding(
       padding: const pw.EdgeInsets.only(top: 16, bottom: 6),
@@ -5021,11 +5057,16 @@ Future<Uint8List> buildClientReportPdf(_ReportData d, String title, List<String>
     pageFormat: PdfPageFormat.a4,
     margin: const pw.EdgeInsets.all(32),
     header: (c) => pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
-      pw.Text('Meghna Marketing', style: pw.TextStyle(color: brand, fontWeight: pw.FontWeight.bold)),
+      pw.Row(children: [
+        if (logo != null) pw.Padding(padding: const pw.EdgeInsets.only(right: 6), child: pw.Image(logo, height: 22)),
+        pw.Text(th.name, style: pw.TextStyle(color: brand, fontWeight: pw.FontWeight.bold)),
+      ]),
       pw.Text('${d.business} · ${_monthLong(d.month)}', style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700)),
     ]),
-    footer: (c) => pw.Align(alignment: pw.Alignment.centerRight,
-        child: pw.Text('Page ${c.pageNumber} of ${c.pagesCount}', style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey600))),
+    footer: (c) => pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
+      pw.Text(th.footer, style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey600)),
+      pw.Text('Page ${c.pageNumber} of ${c.pagesCount}', style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey600)),
+    ]),
     build: (c) => [
       pw.SizedBox(height: 8),
       pw.Text(title, style: pw.TextStyle(fontSize: 24, fontWeight: pw.FontWeight.bold)),
@@ -5056,6 +5097,8 @@ class ReportBuilderScreen extends StatefulWidget {
   State<ReportBuilderScreen> createState() => _ReportBuilderScreenState();
 }
 
+final _customTemplates = FirebaseFirestore.instance.collection('reportTemplates');
+
 class _ReportBuilderScreenState extends State<ReportBuilderScreen> {
   String _template = 'Full marketing report';
   late Set<String> _sections = {...reportTemplates[_template]!};
@@ -5076,10 +5119,12 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen> {
     setState(() => _busy = true);
     try {
       final title = _title.text.trim().isEmpty ? _template : _title.text.trim();
+      final biz = '${(await _user(widget.uid).get()).data()?['seoBusiness'] ?? ''}';
       await _user(widget.uid).collection('reports').add({
         'title': title.length > 80 ? title.substring(0, 80) : title,
         'month': _month,
         'sections': _ordered,
+        'business': biz.length > 100 ? biz.substring(0, 100) : biz,
         'by': _myEmail(),
         'at': FieldValue.serverTimestamp(),
       });
@@ -5107,18 +5152,29 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen> {
     return ListView(padding: const EdgeInsets.all(16), children: [
       Text('Template', style: t.titleMedium),
       const SizedBox(height: 6),
-      Wrap(spacing: 6, runSpacing: 6, children: [
-        for (final k in reportTemplates.keys)
-          ChoiceChip(
-            label: Text(k),
-            selected: _template == k,
-            onSelected: (_) => setState(() {
-              _template = k;
-              _sections = {...reportTemplates[k]!};
-              _title.text = k;
-            }),
-          ),
-      ]),
+      StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: _customTemplates.snapshots(),
+        builder: (context, cs) {
+          final custom = {
+            for (final d in cs.data?.docs ?? const <QueryDocumentSnapshot<Map<String, dynamic>>>[])
+              '${d.data()['name']}': ((d.data()['sections'] as List?) ?? const []).map((e) => '$e').toList(),
+          };
+          final all = {...reportTemplates, ...custom};
+          return Wrap(spacing: 6, runSpacing: 6, children: [
+            for (final k in all.keys)
+              ChoiceChip(
+                avatar: custom.containsKey(k) ? const Icon(Icons.bookmark, size: 16) : null,
+                label: Text(k),
+                selected: _template == k,
+                onSelected: (_) => setState(() {
+                  _template = k;
+                  _sections = {...all[k]!};
+                  _title.text = k;
+                }),
+              ),
+          ]);
+        },
+      ),
       const SizedBox(height: 14),
       TextField(controller: _title, decoration: const InputDecoration(labelText: 'Report title')),
       const SizedBox(height: 14),
@@ -5138,7 +5194,48 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen> {
           title: Text(e.value),
         ),
       const SizedBox(height: 12),
+      StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+        stream: _user(widget.uid).snapshots(),
+        builder: (context, us) {
+          final ar = us.data?.data()?['autoReport'] as Map?;
+          final on = ar != null && ((ar['sections'] as List?) ?? const []).isNotEmpty;
+          return SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Send this report automatically every month'),
+            subtitle: Text(on ? 'On: "${ar?['title']}" goes to the client on the 1st of each month.' : 'Off'),
+            value: on,
+            onChanged: (v) async {
+              try {
+                await _user(widget.uid).update({
+                  'autoReport': v
+                      ? {'title': _title.text.trim().isEmpty ? _template : _title.text.trim(), 'sections': _ordered}
+                      : {'title': '', 'sections': <String>[]},
+                });
+                if (mounted) _toast(context, v ? 'Monthly report switched on.' : 'Monthly report switched off.');
+              } catch (e) {
+                if (mounted) _toast(context, 'Could not save: $e');
+              }
+            },
+          );
+        },
+      ),
       Wrap(spacing: 8, runSpacing: 8, children: [
+        if (isAdmin())
+          TextButton.icon(
+            onPressed: () async {
+              final name = _title.text.trim();
+              if (name.isEmpty || _sections.isEmpty) {
+                _toast(context, 'Give it a title and pick sections first.');
+                return;
+              }
+              await _customTemplates.doc(name.replaceAll(RegExp(r'[^A-Za-z0-9 _-]'), '').trim().replaceAll(' ', '_'))
+                  .set({'name': name.length > 60 ? name.substring(0, 60) : name, 'sections': _ordered,
+                        'by': _myEmail(), 'at': FieldValue.serverTimestamp()});
+              if (mounted) _toast(context, 'Saved as a template for every client.');
+            },
+            icon: const Icon(Icons.bookmark_add_outlined),
+            label: const Text('Save as template'),
+          ),
         OutlinedButton.icon(
           onPressed: () => _shareReport(context, widget.uid, _month,
               _title.text.trim().isEmpty ? _template : _title.text.trim(), _ordered),
@@ -5745,5 +5842,207 @@ class _AiPrScreenState extends State<AiPrScreen> {
         },
       ),
     );
+  }
+}
+
+/// The agency's Reports suite: every report sent, create one for any client,
+/// templates and your report theme (like a "My Reports" suite).
+class ReportsHubScreen extends StatelessWidget {
+  const ReportsHubScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const DefaultTabController(
+      length: 4,
+      child: Column(children: [
+        TabBar(isScrollable: true, tabs: [
+          Tab(text: 'My Reports'), Tab(text: 'Create report'), Tab(text: 'Templates'), Tab(text: 'Themes'),
+        ]),
+        Expanded(child: TabBarView(children: [_AllReports(), _CreateReport(), _TemplatesTab(), _ThemeTab()])),
+      ]),
+    );
+  }
+}
+
+class _AllReports extends StatelessWidget {
+  const _AllReports();
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance.collectionGroup('reports').limit(300).snapshots(),
+      builder: (context, snap) {
+        if (snap.hasError) return Padding(padding: const EdgeInsets.all(16), child: Text('Could not load: ${snap.error}'));
+        final docs = [...(snap.data?.docs ?? const <QueryDocumentSnapshot<Map<String, dynamic>>>[])];
+        docs.sort((a, b) {
+          final x = a.data()['at'], y = b.data()['at'];
+          return (y is Timestamp ? y.millisecondsSinceEpoch : 0).compareTo(x is Timestamp ? x.millisecondsSinceEpoch : 0);
+        });
+        if (docs.isEmpty) {
+          return const Padding(padding: EdgeInsets.all(16), child: Text('No reports yet. Use "Create report" to make the first one.'));
+        }
+        return ListView(padding: const EdgeInsets.all(12), children: [
+          for (final r in docs)
+            Card(
+              child: ListTile(
+                leading: Icon(r.data()['by'] == 'auto' ? Icons.schedule_send : Icons.description_outlined),
+                title: Text('${r.data()['title']}'),
+                subtitle: Text('${(r.data()['business'] ?? '').toString().isEmpty ? 'Client' : r.data()['business']}'
+                    ' · ${_monthLong('${r.data()['month']}')}${r.data()['by'] == 'auto' ? ' · sent automatically' : ''}'),
+                trailing: IconButton(
+                  tooltip: 'Download PDF',
+                  icon: const Icon(Icons.picture_as_pdf),
+                  onPressed: () => _shareReport(context, r.reference.parent.parent!.id, '${r.data()['month']}',
+                      '${r.data()['title']}', ((r.data()['sections'] as List?) ?? const []).map((e) => '$e').toList()),
+                ),
+              ),
+            ),
+        ]);
+      },
+    );
+  }
+}
+
+class _CreateReport extends StatelessWidget {
+  const _CreateReport();
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance.collection('users').where('seoBusiness', isGreaterThan: '').limit(300).snapshots(),
+      builder: (context, snap) {
+        final docs = [...(snap.data?.docs ?? const <QueryDocumentSnapshot<Map<String, dynamic>>>[])]
+          ..sort((a, b) => '${a.data()['seoBusiness']}'.toLowerCase().compareTo('${b.data()['seoBusiness']}'.toLowerCase()));
+        return ListView(padding: const EdgeInsets.all(12), children: [
+          const Padding(
+            padding: EdgeInsets.all(4),
+            child: Text('Pick a client to make a report: choose a template or your own sections, then preview or send.'),
+          ),
+          for (final d in docs)
+            ListTile(
+              leading: const Icon(Icons.storefront),
+              title: Text('${d.data()['seoBusiness']}'),
+              subtitle: Text('${d.data()['seoArea'] ?? ''}'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => openPage(context, 'Report · ${d.data()['seoBusiness']}', ReportBuilderScreen(uid: d.id)),
+            ),
+        ]);
+      },
+    );
+  }
+}
+
+class _TemplatesTab extends StatelessWidget {
+  const _TemplatesTab();
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _customTemplates.snapshots(),
+      builder: (context, snap) {
+        final custom = snap.data?.docs ?? const <QueryDocumentSnapshot<Map<String, dynamic>>>[];
+        String names(List l) => l.map((e) => reportSections['$e'] ?? '$e').join(', ');
+        return ListView(padding: const EdgeInsets.all(12), children: [
+          Text('Top templates', style: t.titleMedium),
+          for (final e in reportTemplates.entries)
+            ListTile(leading: const Icon(Icons.article_outlined), title: Text(e.key), subtitle: Text(names(e.value))),
+          const Divider(),
+          Text('Your templates', style: t.titleMedium),
+          if (custom.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(8),
+              child: Text('Make one in any client\'s report maker: pick sections, name it, tap "Save as template".'),
+            ),
+          for (final d in custom)
+            ListTile(
+              leading: const Icon(Icons.bookmark),
+              title: Text('${d.data()['name']}'),
+              subtitle: Text(names((d.data()['sections'] as List?) ?? const [])),
+              trailing: isAdmin()
+                  ? IconButton(icon: const Icon(Icons.delete_outline), onPressed: () => d.reference.delete())
+                  : null,
+            ),
+        ]);
+      },
+    );
+  }
+}
+
+class _ThemeTab extends StatefulWidget {
+  const _ThemeTab();
+  @override
+  State<_ThemeTab> createState() => _ThemeTabState();
+}
+
+class _ThemeTabState extends State<_ThemeTab> {
+  final _name = TextEditingController(), _logo = TextEditingController(), _footer = TextEditingController();
+  String _color = '7A2E0E';
+  bool _loaded = false;
+  static const _colors = ['7A2E0E', '1A237E', '00695C', '2E7D32', 'AD1457', '6A1B9A', 'E65100', '263238'];
+
+  @override
+  void initState() {
+    super.initState();
+    _reportThemeDoc.get().then((d) {
+      final m = d.data() ?? {};
+      setState(() {
+        _name.text = '${m['name'] ?? 'Meghna Marketing'}';
+        _logo.text = '${m['logoUrl'] ?? ''}';
+        _footer.text = '${m['footer'] ?? ''}';
+        _color = '${m['color'] ?? _color}'.replaceAll('#', '');
+        _loaded = true;
+      });
+    }).catchError((_) => setState(() => _loaded = true));
+  }
+
+  Future<void> _save() async {
+    final logo = _logo.text.trim();
+    if (logo.isNotEmpty && !logo.startsWith('https://')) {
+      _toast(context, 'The logo link must start with https://');
+      return;
+    }
+    try {
+      await _reportThemeDoc.set({
+        'name': _name.text.trim(), 'color': _color, 'logoUrl': logo, 'footer': _footer.text.trim(),
+      });
+      if (mounted) _toast(context, 'Theme saved. Every new PDF uses it.');
+    } catch (e) {
+      if (mounted) _toast(context, 'Could not save: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_loaded) return const Center(child: CircularProgressIndicator());
+    final admin = isAdmin();
+    return ListView(padding: const EdgeInsets.all(16), children: [
+      const Text('Your branding on every client report.'),
+      const SizedBox(height: 12),
+      TextField(controller: _name, enabled: admin, decoration: const InputDecoration(labelText: 'Name at the top')),
+      TextField(
+        controller: _logo,
+        enabled: admin,
+        decoration: const InputDecoration(labelText: 'Logo link (https://..., PNG or JPG)'),
+      ),
+      TextField(
+        controller: _footer,
+        enabled: admin,
+        decoration: const InputDecoration(labelText: 'Footer text', hintText: 'e.g. meghnamarketing.com · 07429 993888'),
+      ),
+      const SizedBox(height: 12),
+      const Text('Colour'),
+      const SizedBox(height: 6),
+      Wrap(spacing: 8, children: [
+        for (final c in _colors)
+          GestureDetector(
+            onTap: admin ? () => setState(() => _color = c) : null,
+            child: CircleAvatar(
+              radius: 16,
+              backgroundColor: Color(int.parse('FF$c', radix: 16)),
+              child: _color == c ? const Icon(Icons.check, color: Colors.white, size: 18) : null,
+            ),
+          ),
+      ]),
+      const SizedBox(height: 16),
+      if (admin) FilledButton.icon(onPressed: _save, icon: const Icon(Icons.save), label: const Text('Save theme')),
+    ]);
   }
 }
