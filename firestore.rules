@@ -274,6 +274,18 @@ service cloud.firestore {
           && request.resource.data.daily is bool;
       }
 
+      // Work done outside the app (photos added, website edits...), for Proof of work.
+      match /workLog/{id} {
+        allow read: if isOwner(uid) || canWork(uid);
+        allow create: if canWork(uid)
+          && request.resource.data.keys().hasOnly(['text', 'date', 'by', 'at'])
+          && request.resource.data.text is string && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 200
+          && request.resource.data.date is string && request.resource.data.date.size() == 10
+          && request.resource.data.by == myEmail();
+        allow delete: if canWork(uid);
+      }
+
       // History of profile changes made through the app.
       match /profileChanges/{id} {
         allow read: if isOwner(uid) || canWork(uid);
