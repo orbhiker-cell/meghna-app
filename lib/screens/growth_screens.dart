@@ -19,6 +19,7 @@ import '../services/team.dart';
 import 'services_screen.dart' show isAdmin, serviceCatalog;
 import 'local_seo_screen.dart' show SeoHeatmap;
 import 'countries.dart' show countryByIso;
+import 'package:file_picker/file_picker.dart';
 
 part 'marketing_screens.dart';
 
@@ -321,6 +322,7 @@ class ClientToolsRow extends StatelessWidget {
           ),
           for (final x in <(String, IconData, Widget)>[
             ('Profile editor', Icons.edit_note, ProfileEditorScreen(uid: uid)),
+            ('Online orders', Icons.delivery_dining_outlined, OnlineOrdersScreen(uid: uid)),
             ('Reviews', Icons.reviews_outlined, ReviewsScreen(uid: uid)),
             ('Customers & offers', Icons.local_offer_outlined, CustomerListScreen(uid: uid)),
             ('Seasonal', Icons.celebration_outlined, SeasonalCampaignsScreen(uid: uid)),
@@ -2012,6 +2014,11 @@ class ServiceReports extends StatelessWidget {
                   return [
                     _WhatsAppResults(uid: id),
                     open('Customers & offers', Icons.local_offer_outlined, CustomerListScreen(uid: uid)),
+                  ];
+                case 'delivery_apps':
+                  return [
+                    OrdersSummaryCard(uid: id),
+                    open('Online orders', Icons.delivery_dining_outlined, OnlineOrdersScreen(uid: uid)),
                   ];
                 default:
                   return [

@@ -1632,3 +1632,503 @@ class _PhotoLibraryCardState extends State<PhotoLibraryCard> {
     );
   }
 }
+
+// ---------------------------------------------------------------------------
+// Online orders: sales by day, week and month from Uber Eats, Deliveroo,
+// Just Eat and the business's own orders. Figures come from the report file
+// each app lets you download (CSV), or are typed in. Live links to the
+// delivery apps can be added when they approve partner access.
+const orderPlatforms = <String, String>{
+  'ubereats': 'Uber Eats',
+  'deliveroo': 'Deliveroo',
+  'justeat': 'Just Eat',
+  'own': 'Own website / phone',
+};
+
+const _platformColors = <String, Color>{
+  'ubereats': Color(0xFF06C167),
+  'deliveroo': Color(0xFF00CCBC),
+  'justeat': Color(0xFFFF8000),
+  'own': Color(0xFF7A2E0E),
+};
+
+String currencyOf(String iso) {
+  const euro = ['IE', 'DE', 'FR', 'NL', 'ES', 'IT', 'PT', 'BE', 'AT', 'FI', 'GR', 'LU'];
+  if (iso == 'GB') return '£';
+  if (iso == 'IN') return '₹';
+  if (euro.contains(iso)) return '€';
+  if (['US', 'CA', 'AU', 'NZ', 'SG', 'MY'].contains(iso)) return iso == 'MY' ? 'RM' : '\$';
+  if (iso == 'AE') return 'AED ';
+  if (iso == 'LK') return 'Rs ';
+  if (iso == 'ZA') return 'R';
+  return '';
+}
+
+String _money(String cur, num v) {
+  final s = v.toStringAsFixed(v >= 1000 ? 0 : 2);
+  final parts = s.split('.');
+  final whole = parts[0].replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (m) => ',');
+  return '$cur$whole${parts.length > 1 ? '.${parts[1]}' : ''}';
+}
+
+/// Simple CSV parser (handles quotes and commas inside quotes).
+List<List<String>> _parseCsv(String text) {
+  final rows = <List<String>>[];
+  var row = <String>[];
+  final cell = StringBuffer();
+  var quoted = false;
+  for (var i = 0; i < text.length; i++) {
+    final ch = text[i];
+    if (quoted) {
+      if (ch == '"') {
+        if (i + 1 < text.length && text[i + 1] == '"') {
+          cell.write('"');
+          i++;
+        } else {
+          quoted = false;
+        }
+      } else {
+        cell.write(ch);
+      }
+    } else if (ch == '"') {
+      quoted = true;
+    } else if (ch == ',' || ch == ';' || ch == '\t') {
+      row.add(cell.toString().trim());
+      cell.clear();
+    } else if (ch == '\n' || ch == '\r') {
+      if (ch == '\r' && i + 1 < text.length && text[i + 1] == '\n') i++;
+      row.add(cell.toString().trim());
+      cell.clear();
+      if (row.any((c) => c.isNotEmpty)) rows.add(row);
+      row = <String>[];
+    } else {
+      cell.write(ch);
+    }
+  }
+  row.add(cell.toString().trim());
+  if (row.any((c) => c.isNotEmpty)) rows.add(row);
+  return rows;
+}
+
+/// Reads a date like 2026-12-05, 05/12/2026, 5 Dec 2026, 05-12-2026 14:30.
+String? _isoDate(String v) {
+  final s = v.trim();
+  var m = RegExp(r'(\d{4})-(\d{1,2})-(\d{1,2})').firstMatch(s);
+  if (m != null) {
+    return '${m[1]}-${m[2]!.padLeft(2, '0')}-${m[3]!.padLeft(2, '0')}';
+  }
+  m = RegExp(r'(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2,4})').firstMatch(s);
+  if (m != null) {
+    var y = m[3]!;
+    if (y.length == 2) y = '20$y';
+    // Day first (UK and most countries).
+    return '$y-${m[2]!.padLeft(2, '0')}-${m[1]!.padLeft(2, '0')}';
+  }
+  const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  m = RegExp(r'(\d{1,2})\s+([A-Za-z]{3})[a-z]*\.?\s+(\d{4})').firstMatch(s);
+  if (m != null) {
+    final mi = months.indexOf(m[2]!.toLowerCase());
+    if (mi >= 0) return '${m[3]}-${(mi + 1).toString().padLeft(2, '0')}-${m[1]!.padLeft(2, '0')}';
+  }
+  return null;
+}
+
+num? _num(String v) {
+  final c = v.replaceAll(RegExp(r'[^0-9.\-]'), '');
+  if (c.isEmpty || c == '-' || c == '.') return null;
+  return num.tryParse(c);
+}
+
+/// Turns a delivery app's report into totals per day: date -> (orders, sales).
+/// Works with one row per order, or one row per day with an orders column.
+Map<String, (int, double)> _summariseReport(List<List<String>> rows) {
+  if (rows.length < 2) return {};
+  // Find the header row (first row with a date-ish and a money-ish column name).
+  var h = 0;
+  for (var i = 0; i < rows.length && i < 10; i++) {
+    final low = rows[i].map((c) => c.toLowerCase()).toList();
+    if (low.any((c) => c.contains('date') || c.contains('placed') || c.contains('time')) &&
+        low.any((c) => RegExp(r'sales|total|value|amount|revenue|subtotal|gross|price').hasMatch(c))) {
+      h = i;
+      break;
+    }
+  }
+  final head = rows[h].map((c) => c.toLowerCase()).toList();
+  int find(List<String> words, {List<String> avoid = const []}) {
+    for (final w in words) {
+      final i = head.indexWhere((c) => c.contains(w) && !avoid.any(c.contains));
+      if (i >= 0) return i;
+    }
+    return -1;
+  }
+
+  final dateCol = find(['order date', 'date', 'placed', 'created', 'time']);
+  final salesCol = find(
+      ['sales (incl', 'gross sales', 'total sales', 'order value', 'order total', 'sales', 'gross', 'subtotal', 'total', 'value', 'amount', 'revenue'],
+      avoid: ['fee', 'commission', 'tax', 'vat amount', 'tip', 'refund', 'adjust', 'payout']);
+  final ordersCol = find(['orders', 'order count', 'number of orders', 'no. of orders'],
+      avoid: ['value', 'total', 'id', 'date']);
+  if (dateCol < 0 || salesCol < 0) return {};
+  final out = <String, (int, double)>{};
+  for (final r in rows.skip(h + 1)) {
+    if (r.length <= dateCol || r.length <= salesCol) continue;
+    final d = _isoDate(r[dateCol]);
+    final v = _num(r[salesCol]);
+    if (d == null || v == null) continue;
+    final n = ordersCol >= 0 && r.length > ordersCol ? (_num(r[ordersCol])?.toInt() ?? 1) : 1;
+    final old = out[d] ?? (0, 0.0);
+    out[d] = (old.$1 + n, old.$2 + v.toDouble());
+  }
+  return out;
+}
+
+class OnlineOrdersScreen extends StatefulWidget {
+  const OnlineOrdersScreen({super.key, this.uid});
+  final String? uid;
+  @override
+  State<OnlineOrdersScreen> createState() => _OnlineOrdersScreenState();
+}
+
+class _OnlineOrdersScreenState extends State<OnlineOrdersScreen> {
+  String _view = 'day';
+  String _platform = 'all';
+  String get _id => widget.uid ?? _me();
+  CollectionReference<Map<String, dynamic>> get _col => _user(_id).collection('orderDays');
+
+  Future<void> _saveDays(String platform, Map<String, (int, double)> days, String source) async {
+    final batch = FirebaseFirestore.instance.batch();
+    days.forEach((d, v) {
+      batch.set(_col.doc('${d}_$platform'), {
+        'date': d,
+        'platform': platform,
+        'orders': v.$1,
+        'sales': double.parse(v.$2.toStringAsFixed(2)),
+        'source': source,
+        'by': _myEmail(),
+        'at': FieldValue.serverTimestamp(),
+      });
+    });
+    await batch.commit();
+  }
+
+  Future<String?> _pickPlatform() => showDialog<String>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text('Which app is this report from?'),
+          children: [
+            for (final e in orderPlatforms.entries)
+              SimpleDialogOption(onPressed: () => Navigator.pop(ctx, e.key), child: Text(e.value)),
+          ],
+        ),
+      );
+
+  Future<void> _upload(String cur) async {
+    final platform = await _pickPlatform();
+    if (platform == null) return;
+    try {
+      final r = await FilePicker.platform.pickFiles(
+          type: FileType.custom, allowedExtensions: ['csv', 'txt'], withData: true);
+      final bytes = r?.files.single.bytes;
+      if (bytes == null) return;
+      final days = _summariseReport(_parseCsv(utf8.decode(bytes, allowMalformed: true)));
+      if (!mounted) return;
+      if (days.isEmpty) {
+        return _toast(context,
+            'Could not read that file. Use the CSV sales or orders report, or add the day by hand.');
+      }
+      final keys = days.keys.toList()..sort();
+      final orders = days.values.fold<int>(0, (a, b) => a + b.$1);
+      final sales = days.values.fold<double>(0, (a, b) => a + b.$2);
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('${orderPlatforms[platform]} report'),
+          content: Text('${keys.length} days, ${keys.first} to ${keys.last}\n'
+              '$orders orders, ${_money(cur, sales)} sales.\n\n'
+              'Days already saved for ${orderPlatforms[platform]} will be replaced.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+      await _saveDays(platform, days, 'report file');
+      await logActivity(_id, '${orderPlatforms[platform]} report added: $orders orders, ${_money(cur, sales)}.');
+      if (mounted) _toast(context, 'Saved.');
+    } catch (e) {
+      if (mounted) _toast(context, 'Could not upload: $e');
+    }
+  }
+
+  Future<void> _addDay(String cur) async {
+    var platform = 'ubereats';
+    var date = DateTime.now().subtract(const Duration(days: 1));
+    final orders = TextEditingController(), sales = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Add a day'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            DropdownButtonFormField<String>(
+              value: platform,
+              decoration: const InputDecoration(labelText: 'App'),
+              items: [
+                for (final e in orderPlatforms.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
+              ],
+              onChanged: (v) => setS(() => platform = v ?? platform),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('Date: ${_monthName(date.toIso8601String().substring(0, 10))}'),
+              trailing: const Icon(Icons.calendar_today, size: 18),
+              onTap: () async {
+                final d = await showDatePicker(
+                    context: ctx, initialDate: date, firstDate: DateTime(2024), lastDate: DateTime.now());
+                if (d != null) setS(() => date = d);
+              },
+            ),
+            TextField(controller: orders, keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Number of orders')),
+            TextField(controller: sales, keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(labelText: 'Sales total', prefixText: cur)),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    final o = int.tryParse(orders.text.trim()), s = _num(sales.text);
+    if (o == null || s == null) return _toast(context, 'Add the orders and the sales total.');
+    try {
+      await _saveDays(platform, {date.toIso8601String().substring(0, 10): (o, s.toDouble())}, 'typed');
+    } catch (e) {
+      if (mounted) _toast(context, 'Could not save: $e');
+    }
+  }
+
+  /// Period key for a date: day, Monday of the week, or month.
+  static String periodOf(String date, String view) {
+    if (view == 'month') return date.substring(0, 7);
+    if (view == 'week') {
+      final d = DateTime.parse(date);
+      return d.subtract(Duration(days: d.weekday - 1)).toIso8601String().substring(0, 10);
+    }
+    return date;
+  }
+
+  static String periodLabel(String key, String view) {
+    const m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    if (view == 'month') return '${m[int.parse(key.substring(5, 7)) - 1]} ${key.substring(2, 4)}';
+    final d = DateTime.parse(key);
+    return view == 'week' ? 'w/c ${d.day} ${m[d.month - 1]}' : '${d.day} ${m[d.month - 1]}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(_id).snapshots(),
+      builder: (context, uSnap) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: _col.orderBy('date', descending: true).limit(1500).snapshots(),
+        builder: (context, snap) {
+          final cur = currencyOf('${uSnap.data?.data()?['seoCountry'] ?? 'GB'}');
+          final all = (snap.data?.docs ?? const []).map((d) => d.data()).toList();
+          final rows = all.where((r) => _platform == 'all' || r['platform'] == _platform).toList();
+          // Totals per period and per platform.
+          final per = <String, (int, double)>{};
+          final byPlat = <String, (int, double)>{};
+          for (final r in rows) {
+            final k = periodOf('${r['date']}', _view);
+            final o = ((r['orders'] ?? 0) as num).toInt(), s = ((r['sales'] ?? 0) as num).toDouble();
+            final a = per[k] ?? (0, 0.0);
+            per[k] = (a.$1 + o, a.$2 + s);
+          }
+          final keys = per.keys.toList()..sort();
+          final shown = keys.length > 12 ? keys.sublist(keys.length - 12) : keys;
+          final last = shown.isNotEmpty ? per[shown.last]! : (0, 0.0);
+          final prev = shown.length > 1 ? per[shown[shown.length - 2]]! : null;
+          if (shown.isNotEmpty) {
+            for (final r in all) {
+              if (periodOf('${r['date']}', _view) != shown.last) continue;
+              final p = '${r['platform']}';
+              final a = byPlat[p] ?? (0, 0.0);
+              byPlat[p] = (a.$1 + ((r['orders'] ?? 0) as num).toInt(), a.$2 + ((r['sales'] ?? 0) as num).toDouble());
+            }
+          }
+          String change(num now, num? before) {
+            if (before == null || before == 0) return '';
+            final pc = ((now - before) / before * 100).round();
+            return pc == 0 ? 'same as before' : '${pc > 0 ? '+' : ''}$pc% vs previous';
+          }
+
+          final maxSales = shown.isEmpty ? 1.0 : shown.map((k) => per[k]!.$2).reduce((a, b) => a > b ? a : b);
+          final periodName = {'day': 'Latest day', 'week': 'This week', 'month': 'This month'}[_view]!;
+
+          return ListView(padding: const EdgeInsets.all(16), children: [
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'day', label: Text('Day')),
+                ButtonSegment(value: 'week', label: Text('Week')),
+                ButtonSegment(value: 'month', label: Text('Month')),
+              ],
+              selected: {_view},
+              onSelectionChanged: (s) => setState(() => _view = s.first),
+            ),
+            const SizedBox(height: 10),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: [
+                for (final e in {'all': 'All apps', ...orderPlatforms}.entries)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text(e.value),
+                      selected: _platform == e.key,
+                      onSelected: (_) => setState(() => _platform = e.key),
+                    ),
+                  ),
+              ]),
+            ),
+            const SizedBox(height: 12),
+            if (rows.isEmpty)
+              _Section('No sales added yet', icon: Icons.delivery_dining_outlined, const [
+                Text('Download the sales or orders report (CSV file) from Uber Eats Manager, '
+                    'Deliveroo Partner Hub or Just Eat Partner Centre, then tap "Upload report". '
+                    'Or add a day\'s totals by hand.'),
+              ])
+            else ...[
+              Text('$periodName · ${periodLabel(shown.last, _view)}', style: t.labelLarge),
+              const SizedBox(height: 6),
+              _Metrics([
+                ('Sales', _money(cur, last.$2), change(last.$2, prev?.$2)),
+                ('Orders', '${last.$1}', change(last.$1, prev?.$1)),
+                ('Average order', last.$1 == 0 ? '-' : _money(cur, last.$2 / last.$1), ''),
+              ]),
+              const SizedBox(height: 12),
+              _Section('Sales by ${_view == 'day' ? 'day' : _view}', icon: Icons.bar_chart, [
+                SizedBox(
+                  height: 180,
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                    for (final k in shown)
+                      Expanded(
+                        child: Tooltip(
+                          message: '${periodLabel(k, _view)}: ${_money(cur, per[k]!.$2)}, ${per[k]!.$1} orders',
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 2),
+                            child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
+                              Container(
+                                height: maxSales == 0 ? 0 : 140 * per[k]!.$2 / maxSales,
+                                decoration: BoxDecoration(
+                                  color: k == shown.last
+                                      ? Theme.of(context).colorScheme.primary
+                                      : Theme.of(context).colorScheme.primary.withOpacity(0.45),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(periodLabel(k, _view).replaceFirst('w/c ', ''),
+                                  style: const TextStyle(fontSize: 9), maxLines: 1, overflow: TextOverflow.clip),
+                            ]),
+                          ),
+                        ),
+                      ),
+                  ]),
+                ),
+              ]),
+              if (byPlat.length > 1 || _platform == 'all')
+                _Section('By app · ${periodLabel(shown.last, _view)}', icon: Icons.pie_chart_outline, [
+                  for (final e in (byPlat.entries.toList()..sort((a, b) => b.value.$2.compareTo(a.value.$2))))
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(children: [
+                        Container(width: 12, height: 12, decoration: BoxDecoration(
+                            color: _platformColors[e.key] ?? Colors.grey, shape: BoxShape.circle)),
+                        const SizedBox(width: 8),
+                        Expanded(child: Text(orderPlatforms[e.key] ?? e.key)),
+                        Text('${_money(cur, e.value.$2)} · ${e.value.$1} orders'),
+                      ]),
+                    ),
+                ]),
+              _Section('History', icon: Icons.table_rows_outlined, [
+                for (final k in keys.reversed.take(24))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    child: Row(children: [
+                      Expanded(child: Text(periodLabel(k, _view))),
+                      SizedBox(width: 80, child: Text('${per[k]!.$1} orders', textAlign: TextAlign.right)),
+                      SizedBox(width: 100, child: Text(_money(cur, per[k]!.$2), textAlign: TextAlign.right,
+                          style: const TextStyle(fontWeight: FontWeight.w600))),
+                    ]),
+                  ),
+              ]),
+            ],
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
+              FilledButton.icon(
+                onPressed: () => _upload(cur),
+                icon: const Icon(Icons.upload_file),
+                label: const Text('Upload report (CSV)'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => _addDay(cur),
+                icon: const Icon(Icons.edit_calendar_outlined),
+                label: const Text('Add a day by hand'),
+              ),
+            ]),
+            const SizedBox(height: 8),
+            Text('Live updates straight from the delivery apps switch on when they approve our partner access.',
+                textAlign: TextAlign.center, style: t.bodySmall),
+          ]);
+        },
+      ),
+    );
+  }
+}
+
+/// Short summary for the "Online orders and bookings" service card.
+class OrdersSummaryCard extends StatelessWidget {
+  const OrdersSummaryCard({super.key, required this.uid});
+  final String uid;
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(uid).snapshots(),
+      builder: (context, uSnap) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: _user(uid).collection('orderDays').orderBy('date', descending: true).limit(400).snapshots(),
+        builder: (context, snap) {
+          final cur = currencyOf('${uSnap.data?.data()?['seoCountry'] ?? 'GB'}');
+          final rows = (snap.data?.docs ?? const []).map((d) => d.data()).toList();
+          if (rows.isEmpty) {
+            return const _Note('Online order sales will show here by day, week and month. '
+                'Open Online orders to add the first report.');
+          }
+          final latest = '${rows.first['date']}';
+          final wk = _OnlineOrdersScreenState.periodOf(latest, 'week');
+          final mo = latest.substring(0, 7);
+          (int, double) sum(bool Function(String d) f) {
+            var o = 0, s = 0.0;
+            for (final r in rows.where((r) => f('${r['date']}'))) {
+              o += ((r['orders'] ?? 0) as num).toInt();
+              s += ((r['sales'] ?? 0) as num).toDouble();
+            }
+            return (o, s);
+          }
+
+          final day = sum((d) => d == latest);
+          final week = sum((d) => _OnlineOrdersScreenState.periodOf(d, 'week') == wk);
+          final month = sum((d) => d.startsWith(mo));
+          return _Metrics([
+            ('Day (${_OnlineOrdersScreenState.periodLabel(latest, 'day')})', _money(cur, day.$2), '${day.$1} orders'),
+            ('This week', _money(cur, week.$2), '${week.$1} orders'),
+            ('This month', _money(cur, month.$2), '${month.$1} orders'),
+          ]);
+        },
+      ),
+    );
+  }
+}
