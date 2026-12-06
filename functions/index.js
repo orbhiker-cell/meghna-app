@@ -1444,11 +1444,14 @@ For each search, give ONE specific, practical change to move it into the top 3: 
 a short section of text to add to that page, a Google Business Profile change, or a post idea. Use plain, simple English.
 Do not invent facts about the business. Reply as JSON: [{"q": "<the search exactly>", "action": "<what to do, max 45 words>", "where": "website|google profile|posts"}]`;
   try {
-    const out = await gemini(prompt, { json: true, temperature: 0.4, maxTokens: 2048 });
+    const out = await gemini(prompt, { json: true, temperature: 0.4, maxTokens: 4096 });
     let tips = [];
-    try { tips = JSON.parse(out); } catch (_) {}
+    try { tips = JSON.parse(out.text.replace(/^```json\s*|```$/g, '')); } catch (_) {}
+    if (tips && !Array.isArray(tips)) tips = tips.items || tips.tips || Object.values(tips).find(Array.isArray) || [];
+    const lc = (s) => String(s || '').toLowerCase().replace(/["']/g, '').trim();
     tips = (Array.isArray(tips) ? tips : [])
-      .filter((t) => t && wins.some((w) => w.q === t.q))
+      .map((t) => { const w = t && wins.find((x) => lc(x.q) === lc(t.q)); return w ? { ...t, q: w.q } : null; })
+      .filter(Boolean)
       .map((t) => ({ q: String(t.q).slice(0, 100), action: String(t.action || '').slice(0, 400), where: String(t.where || '').slice(0, 20) }));
     if (!tips.length) return res.status(500).json({ error: 'The AI did not give usable advice. Please try again.' });
     await x.ref.update({ 'gscData.tips': tips, 'gscData.tipsAt': admin.firestore.FieldValue.serverTimestamp() });
