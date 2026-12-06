@@ -18,7 +18,7 @@ import '../services/language.dart';
 import '../services/team.dart';
 import 'services_screen.dart' show isAdmin, serviceCatalog;
 import 'local_seo_screen.dart' show SeoHeatmap;
-import 'countries.dart' show countryByIso;
+import 'countries.dart' show countryByIso, guessCountryIso, showCountryPicker;
 import 'package:file_picker/file_picker.dart';
 
 part 'marketing_screens.dart';
@@ -2105,6 +2105,7 @@ class ServiceReports extends StatelessWidget {
                 case 'delivery_apps':
                   return [
                     OrdersSummaryCard(uid: id),
+                    OrderAppsCard(uid: id),
                     open('Online orders', Icons.delivery_dining_outlined, OnlineOrdersScreen(uid: uid)),
                   ];
                 default:

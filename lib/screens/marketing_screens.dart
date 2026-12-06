@@ -4057,3 +4057,157 @@ class _StepDots extends StatelessWidget {
     ]);
   }
 }
+
+// ============================================================ Order apps by country
+// The online-order apps used in each country, with the partner log-in and
+// join pages, so each client sees the right apps for where they trade.
+class OrderApp {
+  const OrderApp(this.id, this.name, this.login, [this.join, this.note]);
+  final String id, name, login;
+  final String? join, note;
+}
+
+const orderAppsById = <String, OrderApp>{
+  'ubereats': OrderApp('ubereats', 'Uber Eats', 'https://merchants.ubereats.com/manager', 'https://merchants.ubereats.com/'),
+  'deliveroo': OrderApp('deliveroo', 'Deliveroo', 'https://restaurants.deliveroo.com/', 'https://restaurants.deliveroo.com/'),
+  'justeat': OrderApp('justeat', 'Just Eat', 'https://partner.just-eat.co.uk/', 'https://restaurants.just-eat.co.uk/'),
+  'doordash': OrderApp('doordash', 'DoorDash', 'https://merchants.doordash.com/login', 'https://get.doordash.com/'),
+  'grubhub': OrderApp('grubhub', 'Grubhub', 'https://restaurant.grubhub.com/', 'https://get.grubhub.com/'),
+  'menulog': OrderApp('menulog', 'Menulog', 'https://partneressentials.menulog.com.au/'),
+  'swiggy': OrderApp('swiggy', 'Swiggy', 'https://partner.swiggy.com/login', 'https://partner.swiggy.com/login'),
+  'zomato': OrderApp('zomato', 'Zomato', 'https://www.zomato.com/', null,
+      'To join, tap "Add restaurant" at the bottom of the Zomato page.'),
+  'talabat': OrderApp('talabat', 'talabat', 'https://apps.apple.com/app/talabat-portal/id6448633451', null,
+      'Partners manage orders in the talabat portal app.'),
+  'grab': OrderApp('grab', 'GrabFood', 'https://merchant.grab.com/', 'https://www.grab.com/merchant/food/'),
+  'foodpanda': OrderApp('foodpanda', 'foodpanda', 'https://foodpanda.portal.restaurant/'),
+  'wolt': OrderApp('wolt', 'Wolt', 'https://merchant.wolt.com/', 'https://merchant.wolt.com/'),
+  'glovo': OrderApp('glovo', 'Glovo', 'https://sell.glovoapp.com/', 'https://sell.glovoapp.com/'),
+};
+
+const _orderAppsByCountry = <String, List<String>>{
+  'GB': ['ubereats', 'deliveroo', 'justeat'],
+  'IE': ['ubereats', 'deliveroo'],
+  'IN': ['swiggy', 'zomato'],
+  'US': ['ubereats', 'doordash', 'grubhub'],
+  'CA': ['ubereats', 'doordash'],
+  'AU': ['ubereats', 'doordash', 'menulog'],
+  'NZ': ['ubereats', 'doordash'],
+  'AE': ['talabat', 'deliveroo'], 'QA': ['talabat', 'deliveroo'], 'KW': ['talabat', 'deliveroo'],
+  'BH': ['talabat'], 'OM': ['talabat'],
+  'SG': ['grab', 'foodpanda', 'deliveroo'], 'HK': ['foodpanda', 'deliveroo'],
+  'MY': ['grab', 'foodpanda'], 'TH': ['grab', 'foodpanda'], 'PH': ['grab', 'foodpanda'],
+  'ID': ['grab'], 'VN': ['grab'], 'TW': ['foodpanda', 'ubereats'],
+  'PK': ['foodpanda'], 'BD': ['foodpanda'],
+  'FR': ['ubereats', 'deliveroo'], 'BE': ['ubereats', 'deliveroo'], 'IT': ['deliveroo', 'glovo', 'ubereats'],
+  'ES': ['glovo', 'ubereats'], 'PT': ['glovo', 'ubereats'], 'NL': ['ubereats'], 'DE': ['ubereats', 'wolt'],
+  'JP': ['ubereats', 'wolt'], 'ZA': ['ubereats'], 'KE': ['glovo', 'ubereats'], 'UG': ['glovo'],
+  'FI': ['wolt'], 'SE': ['wolt', 'ubereats'], 'NO': ['wolt'], 'DK': ['wolt'], 'EE': ['wolt'], 'LV': ['wolt'],
+  'LT': ['wolt'], 'PL': ['wolt', 'glovo', 'ubereats'], 'CZ': ['wolt'], 'SK': ['wolt'], 'HR': ['wolt', 'glovo'],
+  'CY': ['wolt'], 'GR': ['wolt'], 'AT': ['wolt'],
+};
+
+List<OrderApp> orderAppsFor(String iso) =>
+    (_orderAppsByCountry[iso.toUpperCase()] ?? const ['ubereats'])
+        .map((id) => orderAppsById[id]!)
+        .toList();
+
+class OrderAppsCard extends StatefulWidget {
+  const OrderAppsCard({super.key, required this.uid});
+  final String uid;
+  @override
+  State<OrderAppsCard> createState() => _OrderAppsCardState();
+}
+
+class _OrderAppsCardState extends State<OrderAppsCard> {
+  String? _iso; // chosen here, or from the profile, or from where they are
+  String? _guess;
+
+  @override
+  void initState() {
+    super.initState();
+    guessCountryIso().then((g) {
+      if (mounted) setState(() => _guess = g);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final isClient = widget.uid == _me();
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(widget.uid).snapshots(),
+      builder: (context, snap) {
+        final d = snap.data?.data() ?? const {};
+        final iso = _iso ?? (d['seoCountry'] as String?) ?? _guess ?? 'GB';
+        final c = countryByIso(iso);
+        final on = ((d['orderApps'] as List?) ?? const []).cast<String>().toSet();
+        final apps = orderAppsFor(c.iso);
+        Future<void> toggle(String id, bool v) async {
+          final next = {...on};
+          v ? next.add(id) : next.remove(id);
+          try {
+            await _user(widget.uid).update({'orderApps': next.toList()});
+          } catch (e) {
+            if (context.mounted) _toast(context, 'Could not save: $e');
+          }
+        }
+
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                const Icon(Icons.delivery_dining),
+                const SizedBox(width: 8),
+                Expanded(child: Text('Online order apps in ${c.name}', style: t.titleMedium)),
+                TextButton(
+                  onPressed: () async {
+                    final p = await showCountryPicker(context);
+                    if (p != null) setState(() => _iso = p.iso);
+                  },
+                  child: Text('${c.flag} Change'),
+                ),
+              ]),
+              Text(isClient
+                  ? 'Log in to the apps you are already on, or join the ones you are not. Tick the ones you use so we can look after them.'
+                  : 'The apps used in this country. Ticks show which ones the client uses.',
+                  style: t.bodySmall),
+              const SizedBox(height: 4),
+              for (final a in apps)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Checkbox(
+                        value: on.contains(a.id),
+                        onChanged: isClient ? (v) => toggle(a.id, v == true) : null,
+                      ),
+                      Expanded(child: Text(a.name, style: t.titleSmall)),
+                      TextButton(
+                        onPressed: () => launchUrl(Uri.parse(a.login), webOnlyWindowName: '_blank'),
+                        child: const Text('Log in'),
+                      ),
+                      if (a.join != null && a.join != a.login)
+                        OutlinedButton(
+                          onPressed: () => launchUrl(Uri.parse(a.join!), webOnlyWindowName: '_blank'),
+                          child: const Text('Join'),
+                        ),
+                    ]),
+                    if (a.note != null)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 48),
+                        child: Text(a.note!, style: t.bodySmall),
+                      ),
+                  ]),
+                ),
+              if (!_orderAppsByCountry.containsKey(c.iso))
+                Text('Other local apps may be popular in ${c.name}. Message us and we will add them.',
+                    style: t.bodySmall),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+}
