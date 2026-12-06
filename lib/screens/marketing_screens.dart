@@ -2995,13 +2995,76 @@ class _Ga4CardState extends State<Ga4Card> {
 // ===========================================================================
 // "What our work changed": each profile change and posted post, with Google
 // clicks and times shown in the 14 days before and after.
-class ProofScreen extends StatelessWidget {
+class ProofScreen extends StatefulWidget {
   const ProofScreen({super.key, this.uid});
   final String? uid;
+  @override
+  State<ProofScreen> createState() => _ProofScreenState();
+}
+
+class _ProofScreenState extends State<ProofScreen> {
+  int _v = 0;
+
+  Future<void> _log(String id) async {
+    final text = TextEditingController();
+    var date = DateTime.now();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: const Text('Log work done'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(
+              controller: text,
+              maxLength: 200,
+              decoration: const InputDecoration(labelText: 'What was done', hintText: 'e.g. Added 20 new food photos to Google'),
+            ),
+            Row(children: [
+              Text('Date: ${date.toIso8601String().substring(0, 10)}'),
+              TextButton(
+                onPressed: () async {
+                  final d = await showDatePicker(
+                      context: ctx, initialDate: date, firstDate: DateTime(2024), lastDate: DateTime.now());
+                  if (d != null) setD(() => date = d);
+                },
+                child: const Text('Change'),
+              ),
+            ]),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || text.text.trim().isEmpty) return;
+    try {
+      await _user(id).collection('workLog').add({
+        'text': text.text.trim(),
+        'date': date.toIso8601String().substring(0, 10),
+        'by': _myEmail(),
+        'at': FieldValue.serverTimestamp(),
+      });
+      if (mounted) setState(() => _v++);
+    } catch (e) {
+      if (mounted) _toast(context, _err(e));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final id = uid ?? _me();
+    final id = widget.uid ?? _me();
+    return Scaffold(
+      floatingActionButton: _isStaffSide
+          ? FloatingActionButton.extended(
+              onPressed: () => _log(id), icon: const Icon(Icons.add), label: const Text('Log work done'))
+          : null,
+      body: _body(context, id),
+    );
+  }
+
+  Widget _body(BuildContext context, String id) {
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: _user(id).snapshots(),
       builder: (context, us) {
@@ -3010,7 +3073,9 @@ class ProofScreen extends StatelessWidget {
           future: Future.wait([
             _user(id).collection('profileChanges').orderBy('at', descending: true).limit(40).get(),
             _user(id).collection('posts').where('status', isEqualTo: 'posted').limit(200).get(),
+            _user(id).collection('workLog').orderBy('date', descending: true).limit(60).get(),
           ]),
+          key: ValueKey(_v),
           builder: (context, snap) {
             if (!snap.hasData) return const Center(child: CircularProgressIndicator());
             final items = <(DateTime, String)>[];
@@ -3022,6 +3087,10 @@ class ProofScreen extends StatelessWidget {
               final dt = DateTime.tryParse('${d.data()['date'] ?? ''}');
               final topic = '${d.data()['topic'] ?? d.data()['caption'] ?? 'Post'}';
               if (dt != null) items.add((dt, 'Post: ${topic.length > 60 ? '${topic.substring(0, 60)}…' : topic}'));
+            }
+            for (final d in snap.data![2].docs) {
+              final dt = DateTime.tryParse('${d.data()['date'] ?? ''}');
+              if (dt != null) items.add((dt, 'Work: ${d.data()['text'] ?? ''}'));
             }
             items.sort((a, b) => b.$1.compareTo(a.$1));
             final days = hist.keys.map((k) => '$k').toList()..sort();
@@ -3048,8 +3117,8 @@ class ProofScreen extends StatelessWidget {
 
             final t = Theme.of(context).textTheme;
             return ListView(padding: const EdgeInsets.all(16), children: [
-              const Text('Every change to the Google profile and every post, with how many people found the business '
-                  'on Google in the 2 weeks before and after.'),
+              const Text('Every change to the Google profile, every post and all logged work, with how many people found '
+                  'the business on Google in the 2 weeks before and after.'),
               const SizedBox(height: 4),
               const _Note('Google figures arrive about 3 days late. Changes close together share the same weeks, '
                   'and seasons and holidays also move the numbers, so read this as a guide, not exact proof.'),
@@ -3071,11 +3140,16 @@ class ProofScreen extends StatelessWidget {
                               '(${pct(before.$1, after.$1)}) · shown a day ${before.$2.toStringAsFixed(0)} → '
                               '${after.$2.toStringAsFixed(0)} (${pct(before.$2, after.$2)})'
                               '${after.$3 < 14 ? ' · ${after.$3} of 14 days so far' : ''}'),
-                      leading: Icon(it.$2.startsWith('Post') ? Icons.campaign_outlined : Icons.edit_note),
+                      leading: Icon(it.$2.startsWith('Post')
+                          ? Icons.campaign_outlined
+                          : it.$2.startsWith('Work')
+                              ? Icons.handyman_outlined
+                              : Icons.edit_note),
                     ),
                   );
                 }),
-              if (items.isNotEmpty) Text('Showing the last 40 profile changes and posted posts.', style: t.bodySmall),
+              if (items.isNotEmpty) Text('Showing recent profile changes, posted posts and logged work.', style: t.bodySmall),
+              const SizedBox(height: 80),
             ]);
           },
         );
