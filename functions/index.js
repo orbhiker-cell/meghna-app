@@ -1355,9 +1355,26 @@ async function gscFor(ref, u) {
   if (!sites.length) throw new Error('no Search Console site');
   let host = '';
   try { host = new URL(String((u.seoData || {}).website || '')).hostname.replace(/^www\./, ''); } catch (_) {}
-  const pick = sites.find((s) => host && s.siteUrl === `sc-domain:${host}`) ||
-    sites.find((s) => host && s.siteUrl.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '') === host) || sites[0];
+  const norm = (s) => s.siteUrl.replace(/^sc-domain:/, '').replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '');
+  const matching = host ? sites.filter((s) => norm(s) === host) : [];
   const day = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+  const query = async (siteUrl, body) => {
+    const r = await fetch(`https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`, {
+      method: 'POST', headers: { Authorization: `Bearer ${at}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    if (!r.ok) throw new Error(`gsc ${r.status} ${(await r.text()).slice(0, 200)}`);
+    return (await r.json()).rows || [];
+  };
+  // Several properties can cover one website (www, non-www, domain): use the one with the most data.
+  const cands = (matching.length ? matching : sites).slice(0, 6);
+  let pick = cands[0], best = -1;
+  for (const s of cands) {
+    try {
+      const rows = await query(s.siteUrl, { startDate: day(30), endDate: day(3) });
+      const imp = rows[0] ? rows[0].impressions || 0 : 0;
+      if (imp > best) { best = imp; pick = s; }
+    } catch (_) {}
+  }
   const q = async (body) => {
     const r = await fetch(`https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(pick.siteUrl)}/searchAnalytics/query`, {
       method: 'POST', headers: { Authorization: `Bearer ${at}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
