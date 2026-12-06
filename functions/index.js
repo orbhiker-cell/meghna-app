@@ -885,43 +885,48 @@ functions.http('aiWrite', async (req, res) => {
 // ---------------------------------------------------------------------------
 // AI search check: does Gemini with Google Search recommend this business?
 // POST { uid }  -> saves users/{uid}.aiVisibility
+async function runAiVisibility(ref, u, by = 'system') {
+  const { biz, area, type } = bizInfo(u);
+  if (!area) throw new Error('no area');
+  const t = type.toLowerCase();
+  const where = u.seoCountry ? `${area} (country code ${region(u.seoCountry)})` : area;
+  const qs0 = [`What are the best ${t}s in ${area}?`, `Recommend a good ${t} near ${area}.`, `Where should I go for a ${t} in ${area}? Give me your top picks.`];
+  const qs = qs0.map((q) => q.replace(area, where));
+  const key = biz.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(' ').filter((w) => w.length > 2 && !['the', 'and', 'ltd', 'limited'].includes(w));
+  const mentioned = (s2) => {
+    const low = s2.toLowerCase();
+    if (low.includes(biz.toLowerCase())) return true;
+    return key.length > 0 && key.every((w) => low.includes(w));
+  };
+  const results = [];
+  for (const q of qs) {
+    const r = await gemini(`${q} Answer in a short list of up to 8 places with one line each.`, { search: true, temperature: 0.2 });
+    const m = mentioned(r.text);
+    const line = r.text.split('\n').find((l) => mentioned(l)) || '';
+    results.push({ q, mentioned: m, line: line.slice(0, 300), answer: r.text.slice(0, 1500), sources: r.sources });
+  }
+  const score = Math.round((100 * results.filter((r) => r.mentioned).length) / results.length);
+  const tips = [];
+  if (score < 100) {
+    tips.push('Get more Google reviews that mention what you do and your area (for example "best curry in St John\'s Wood").');
+    tips.push('Make sure your website says your business type, area, opening hours and menu or services in plain text.');
+    tips.push('Get listed on local "best of" lists, food blogs and directories that AI tools read (see Listings).');
+    tips.push('Keep the same name, address and phone everywhere.');
+  }
+  await ref.set({ aiVisibility: { at: admin.firestore.FieldValue.serverTimestamp(), score, results, tips } }, { merge: true });
+  await logActivity(ref, `AI search check: recommended in ${results.filter((r) => r.mentioned).length} of ${results.length} answers.`, by);
+  return score;
+}
+
 functions.http('aiVisibility', async (req, res) => {
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const x = await clientFor(req, res);
   if (!x) return;
   if (!(await underLimit(`aiv_${x.ref.id}`, 3))) return res.status(429).json({ error: 'You can run this 3 times a day. Please try tomorrow.' });
-  const { biz, area, type } = bizInfo(x.u);
-  if (!area) return res.status(400).json({ error: 'Add the business area in Local SEO first.' });
-  const t = type.toLowerCase();
-  const where = x.u.seoCountry ? `${area} (country code ${region(x.u.seoCountry)})` : area;
-  const qs0 = [`What are the best ${t}s in ${area}?`, `Recommend a good ${t} near ${area}.`, `Where should I go for a ${t} in ${area}? Give me your top picks.`];
-  const qs = qs0.map((q) => q.replace(area, where));
-  const key = biz.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(' ').filter((w) => w.length > 2 && !['the', 'and', 'ltd', 'limited'].includes(w));
-  const mentioned = (s) => {
-    const low = s.toLowerCase();
-    if (low.includes(biz.toLowerCase())) return true;
-    return key.length > 0 && key.every((w) => low.includes(w));
-  };
+  if (!bizInfo(x.u).area) return res.status(400).json({ error: 'Add the business area in Local SEO first.' });
   try {
-    const results = [];
-    for (const q of qs) {
-      const r = await gemini(`${q} Answer in a short list of up to 8 places with one line each.`, { search: true, temperature: 0.2 });
-      const m = mentioned(r.text);
-      const line = r.text.split('\n').find((l) => mentioned(l)) || '';
-      results.push({ q, mentioned: m, line: line.slice(0, 300), answer: r.text.slice(0, 1500), sources: r.sources });
-    }
-    const score = Math.round((100 * results.filter((r) => r.mentioned).length) / results.length);
-    const tips = [];
-    if (score < 100) {
-      tips.push('Get more Google reviews that mention what you do and your area (for example "best curry in St John\'s Wood").');
-      tips.push('Make sure your website says your business type, area, opening hours and menu or services in plain text.');
-      tips.push('Get listed on local "best of" lists, food blogs and directories that AI tools read (see Listings).');
-      tips.push('Keep the same name, address and phone everywhere.');
-    }
-    const data = { at: admin.firestore.FieldValue.serverTimestamp(), score, results, tips };
-    await x.ref.set({ aiVisibility: data }, { merge: true });
-    await logActivity(x.ref, `AI search check: recommended in ${results.filter((r) => r.mentioned).length} of ${results.length} answers.`, x.c.email);
+    const score = await runAiVisibility(x.ref, x.u, x.c.email);
     return res.json({ ok: true, score });
   } catch (e) {
     console.error('aiVisibility failed', e.message);
@@ -983,19 +988,13 @@ functions.http('joinList', async (req, res) => {
 // AI Profile Editor: suggests improvements to the Google Business Profile.
 // POST { uid, locked: [fields] } -> saves users/{uid}.aiProfile
 // (Suggest-and-copy for now; pushing to Google needs Business Profile API access.)
-functions.http('aiProfile', async (req, res) => {
-  if (cors(req, res)) return res.status(204).send('');
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
-  const x = await clientFor(req, res);
-  if (!x) return;
-  if (!(await underLimit(`aip_${x.ref.id}`, 10))) return res.status(429).json({ error: 'You can do this 10 times a day. Please try tomorrow.' });
-  const { biz, area, type } = bizInfo(x.u);
-  const d = x.u.seoData || {};
-  const locked = Array.isArray(x.b.locked) ? x.b.locked.map(String).slice(0, 10) : [];
+async function runAiProfile(ref, u, locked = [], by = 'system') {
+  const { biz, area, type } = bizInfo(u);
+  const d = u.seoData || {};
   const comps = (d.competitors || []).filter((c) => !c.you).slice(0, 5).map((c) => c.name).join(', ');
   const prompt = `You improve Google Business Profiles for local businesses.\n` +
     `Business: ${biz}\nType: ${type}\nGoogle category now: ${d.kind || 'unknown'}\nArea: ${area || d.address || 'unknown'}\n` +
-    `Country code: ${x.u.seoCountry || 'GB'}\nCurrent description: ${d.about || '(none)'}\n` +
+    `Country code: ${u.seoCountry || 'GB'}\nCurrent description: ${d.about || '(none)'}\n` +
     `Opening hours: ${(d.hours || []).join('; ') || '(none)'}\nWebsite: ${d.website || '(none)'}\n` +
     `Rating ${d.rating || '-'} from ${d.reviews || 0} reviews. Searches we track: ${(d.keywords || []).join(', ')}.\n` +
     `Top local competitors: ${comps || 'unknown'}.\n` +
@@ -1009,25 +1008,35 @@ functions.http('aiProfile', async (req, res) => {
     ' "photoIdeas": ["6 short photo ideas to upload this month"],\n' +
     ' "fixes": ["up to 5 short, specific fixes for gaps you can see, e.g. add holiday hours, add a booking link"]}\n' +
     'Give 4-8 services. Use the language of the country. Do not invent awards, prices or facts that are not given; keep claims general if unsure.';
+  const r = await gemini(prompt, { json: true, temperature: 0.6, maxTokens: 4096 });
+  let j;
+  try { j = JSON.parse(r.text.replace(/^```json\s*|```$/g, '')); } catch (_) { throw new Error('bad json'); }
+  const str = (v, n) => String(v || '').replace(/—/g, ',').slice(0, n);
+  const list = (v, n, m) => (Array.isArray(v) ? v : []).slice(0, n).map((e) => str(e, m)).filter(Boolean);
+  const out = {
+    at: admin.firestore.FieldValue.serverTimestamp(),
+    description: locked.includes('description') ? '' : str(j.description, 750),
+    primaryCategory: locked.includes('categories') ? '' : str(j.primaryCategory, 80),
+    extraCategories: locked.includes('categories') ? [] : list(j.extraCategories, 5, 80),
+    services: locked.includes('services') ? [] : (Array.isArray(j.services) ? j.services : []).slice(0, 8)
+      .map((s2) => ({ name: str(s2 && s2.name, 80), description: str(s2 && s2.description, 300) })).filter((s2) => s2.name),
+    attributes: locked.includes('attributes') ? [] : list(j.attributes, 8, 80),
+    photoIdeas: locked.includes('photos') ? [] : list(j.photoIdeas, 6, 120),
+    fixes: list(j.fixes, 5, 200),
+  };
+  await ref.set({ aiProfile: out }, { merge: true });
+  await logActivity(ref, 'AI profile suggestions made.', by);
+}
+
+functions.http('aiProfile', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  if (!(await underLimit(`aip_${x.ref.id}`, 10))) return res.status(429).json({ error: 'You can do this 10 times a day. Please try tomorrow.' });
+  const locked = Array.isArray(x.b.locked) ? x.b.locked.map(String).slice(0, 10) : [];
   try {
-    const r = await gemini(prompt, { json: true, temperature: 0.6, maxTokens: 4096 });
-    let j;
-    try { j = JSON.parse(r.text.replace(/^```json\s*|```$/g, '')); } catch (_) { throw new Error('bad json'); }
-    const str = (v, n) => String(v || '').replace(/—/g, ',').slice(0, n);
-    const list = (v, n, m) => (Array.isArray(v) ? v : []).slice(0, n).map((e) => str(e, m)).filter(Boolean);
-    const out = {
-      at: admin.firestore.FieldValue.serverTimestamp(),
-      description: locked.includes('description') ? '' : str(j.description, 750),
-      primaryCategory: locked.includes('categories') ? '' : str(j.primaryCategory, 80),
-      extraCategories: locked.includes('categories') ? [] : list(j.extraCategories, 5, 80),
-      services: locked.includes('services') ? [] : (Array.isArray(j.services) ? j.services : []).slice(0, 8)
-        .map((s2) => ({ name: str(s2 && s2.name, 80), description: str(s2 && s2.description, 300) })).filter((s2) => s2.name),
-      attributes: locked.includes('attributes') ? [] : list(j.attributes, 8, 80),
-      photoIdeas: locked.includes('photos') ? [] : list(j.photoIdeas, 6, 120),
-      fixes: list(j.fixes, 5, 200),
-    };
-    await x.ref.set({ aiProfile: out }, { merge: true });
-    await logActivity(x.ref, 'AI profile suggestions made.', x.c.email);
+    await runAiProfile(x.ref, x.u, locked, x.c.email);
     return res.json({ ok: true });
   } catch (e) {
     console.error('aiProfile failed', e.message);
@@ -1752,19 +1761,25 @@ async function onboardRead(ref, u) {
     if (!u.businessType && profile.category) fill.businessType = profile.category;
     if (!u.seoCountry && /^[A-Z]{2}$/.test(String(ad.regionCode || ''))) fill.seoCountry = ad.regionCode;
   } catch (e) { console.error('onboard read', ref.id, e.message); }
+  // Start everything straight away. If no services are chosen yet, switch on
+  // the core local services; the client can change them any time.
   const hasServices = Array.isArray(u.services) && u.services.length > 0;
-  await ref.set({ ...fill, onboard: { stage: hasServices ? 'working' : 'choose', profile,
+  if (!hasServices) {
+    fill.services = ['google_profile', 'review_replies', 'more_reviews', 'maps_ranking', 'website_seo'];
+    fill.servicesUpdated = admin.firestore.FieldValue.serverTimestamp();
+  }
+  await ref.set({ ...fill, onboard: { stage: 'working', profile, autoServices: !hasServices,
     steps: { profile: profile ? 'ok' : 'failed' } } }, { merge: true });
-  if (profile) await logActivity(ref, `Google profile read: ${profile.title}.`);
-  if (hasServices) return onboardWork(ref);
-  return 'choose';
+  if (profile) await logActivity(ref, `Google profile read: ${profile.title}. Work started automatically.`);
+  return onboardWork(ref);
 }
 
 // Step 2: the first round of work, so the client sees real results quickly.
 async function onboardWork(ref) {
   const ts = () => admin.firestore.FieldValue.serverTimestamp();
   const step = (k, v) => ref.update({ [`onboard.steps.${k}`]: v });
-  await ref.set({ onboard: { stage: 'working', workAt: ts(), steps: { seo: 'running', search: 'waiting', plan: 'waiting' } } }, { merge: true });
+  await ref.set({ onboard: { stage: 'working', workAt: ts(),
+    steps: { seo: 'running', search: 'waiting', profileFix: 'waiting', ai: 'waiting', plan: 'waiting' } } }, { merge: true });
   let u = (await ref.get()).data() || {};
   if (u.seoBusiness && String(u.seoArea || '').length >= 2) {
     try { await checkAndSave(ref, u); await step('seo', 'ok'); } catch (e) { console.error('onboard seo', ref.id, e.message); await step('seo', 'failed'); }
@@ -1775,6 +1790,12 @@ async function onboardWork(ref) {
   try { await gscFor(ref, u); found = true; } catch (e) { console.error('onboard gsc', ref.id, e.message); }
   try { await ga4For(ref, u); found = true; } catch (e) { console.error('onboard ga4', ref.id, e.message); }
   await step('search', found ? 'ok' : 'skipped');
+  // Google profile fixes (description, categories, services, photo ideas).
+  await step('profileFix', 'running');
+  try { u = (await ref.get()).data() || {}; await runAiProfile(ref, u); await step('profileFix', 'ok'); } catch (e) { console.error('onboard profile', ref.id, e.message); await step('profileFix', 'failed'); }
+  // Is the business recommended by AI search (ChatGPT-style answers)?
+  await step('ai', 'running');
+  try { u = (await ref.get()).data() || {}; await runAiVisibility(ref, u); await step('ai', 'ok'); } catch (e) { console.error('onboard ai', ref.id, e.message); await step('ai', e.message === 'no area' ? 'skipped' : 'failed'); }
   await step('plan', 'running');
   try { u = (await ref.get()).data() || {}; await makeActionPlan(ref, u); await step('plan', 'ok'); } catch (e) { console.error('onboard plan', ref.id, e.message); await step('plan', 'failed'); }
   await ref.update({ 'onboard.stage': 'done', 'onboard.doneAt': ts() });
@@ -1793,7 +1814,7 @@ functions.http('startWork', async (req, res) => {
   const ob = x.u.onboard || {};
   if (ob.stage === 'working' && ob.workAt && Date.now() - ob.workAt.toMillis() < 20 * 60 * 1000) return res.json({ ok: true, already: true });
   await x.ref.set({ onboard: { stage: 'working', workAt: admin.firestore.FieldValue.serverTimestamp(),
-    steps: { seo: 'waiting', search: 'waiting', plan: 'waiting' } } }, { merge: true });
+    steps: { seo: 'waiting', search: 'waiting', profileFix: 'waiting', ai: 'waiting', plan: 'waiting' } } }, { merge: true });
   try { await enqueueOne('onboardWork', x.ref.id); } catch (e) {
     console.error('startWork', x.ref.id, e.message);
     await x.ref.set({ onboard: { stage: 'choose' } }, { merge: true });
@@ -1848,6 +1869,7 @@ async function runClientJob(job, ref, payload = {}) {
     const lines = [`📊 Your ${label} report is ready.`];
     if (m.rating) lines.push(`⭐ Google rating ${m.rating}${m.reviewsGained != null ? `, ${sign(m.reviewsGained)} reviews` : ''}.`);
     if (m.mapScore != null) lines.push(`📍 Map visibility ${m.mapScore}/100${m.mapChange != null ? ` (${sign(m.mapChange)})` : ''}.`);
+    if (m.sales > 0) lines.push(`📈 Sales added this month: ${m.sales.toFixed(2)} from ${m.orders} orders.`);
     lines.push(`📅 ${m.posts} posts approved or published. 🎉 ${m.newCustomers} new customers joined your list.`);
     if (m.orders) lines.push(`🛵 Online orders: ${m.orders}, sales ${m.sales.toFixed(2)}.`);
     if (m.nps != null) lines.push(`💬 Customer score (NPS) ${m.nps} from ${m.feedback} answers.`);
