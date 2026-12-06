@@ -194,6 +194,33 @@ service cloud.firestore {
         allow delete: if canWork(uid) || (isOwner(uid) && resource.data.createdBy == myEmail());
       }
 
+      // Customer offers list. Customers join through the server (join page);
+      // the business or its team can add people who agreed, and mark opt-outs.
+      match /customers/{id} {
+        function validCustomer(d) {
+          return d.keys().hasOnly(['name', 'phone', 'email', 'birthday', 'key', 'code',
+                   'referredBy', 'referrals', 'consent', 'source', 'at', 'optedOut'])
+            && d.name is string && d.name.size() <= 80
+            && okString(d, 'phone', 30) && okString(d, 'email', 200)
+            && d.consent == true;
+        }
+        allow read: if isOwner(uid) || canWork(uid);
+        allow create: if (isOwner(uid) || canWork(uid)) && validCustomer(request.resource.data);
+        allow update: if (isOwner(uid) || canWork(uid)) && validCustomer(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['optedOut', 'name', 'phone', 'email', 'birthday']);
+        allow delete: if isOwner(uid) || canWork(uid);
+      }
+
+      // Monthly results the team enters for each service.
+      match /results/{id} {
+        allow read: if isOwner(uid) || canWork(uid);
+        allow write: if canWork(uid)
+          && request.resource.data.keys().hasOnly(['sid', 'month', 'values', 'note', 'by', 'at'])
+          && request.resource.data.values is map
+          && okString(request.resource.data, 'note', 500)
+          && request.resource.data.by == myEmail();
+      }
+
       // Directory listings status (team sets it, client can see it).
       match /listings/{id} {
         allow read: if isOwner(uid) || canWork(uid);
