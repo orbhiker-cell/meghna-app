@@ -331,6 +331,7 @@ class ClientToolsRow extends StatelessWidget {
             ('Seasonal', Icons.celebration_outlined, SeasonalCampaignsScreen(uid: uid)),
             ('Map grid', Icons.grid_on, MapGridScreen(uid: uid)),
             ('AI search', Icons.auto_awesome, AiSearchScreen(uid: uid)),
+            ('Search Console', Icons.query_stats, Scaffold(body: ListView(padding: const EdgeInsets.all(16), children: [SearchConsoleCard(uid: uid)]))),
             ('Competitors', Icons.leaderboard_outlined, CompetitorWatchScreen(uid: uid)),
           ])
             ActionChip(
