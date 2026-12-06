@@ -1676,17 +1676,41 @@ class _PhotoLibraryCardState extends State<PhotoLibraryCard> {
 // each app lets you download (CSV), or are typed in. Live links to the
 // delivery apps can be added when they approve partner access.
 const orderPlatforms = <String, String>{
+  'instore': 'In-store / dine-in',
+  'own': 'Own website / phone',
   'ubereats': 'Uber Eats',
   'deliveroo': 'Deliveroo',
   'justeat': 'Just Eat',
-  'own': 'Own website / phone',
+  'doordash': 'DoorDash',
+  'grubhub': 'Grubhub',
+  'menulog': 'Menulog',
+  'swiggy': 'Swiggy',
+  'zomato': 'Zomato',
+  'talabat': 'talabat',
+  'grab': 'GrabFood',
+  'foodpanda': 'foodpanda',
+  'wolt': 'Wolt',
+  'glovo': 'Glovo',
 };
+
+/// Where a business in this country takes money: in-store, own orders,
+/// and the delivery apps used there.
+List<String> salesChannelsFor(String iso) =>
+    ['instore', 'own', ...orderAppsFor(iso).map((a) => a.id)];
 
 const _platformColors = <String, Color>{
   'ubereats': Color(0xFF06C167),
   'deliveroo': Color(0xFF00CCBC),
   'justeat': Color(0xFFFF8000),
   'own': Color(0xFF7A2E0E),
+  'instore': Color(0xFF3F51B5),
+  'doordash': Color(0xFFEB1700),
+  'swiggy': Color(0xFFFC8019),
+  'zomato': Color(0xFFE23744),
+  'talabat': Color(0xFFFF5A00),
+  'grab': Color(0xFF00B14F),
+  'foodpanda': Color(0xFFD70F64),
+  'wolt': Color(0xFF009DE0),
 };
 
 String currencyOf(String iso) {
@@ -1848,19 +1872,19 @@ class _OnlineOrdersScreenState extends State<OnlineOrdersScreen> {
     await batch.commit();
   }
 
-  Future<String?> _pickPlatform() => showDialog<String>(
+  Future<String?> _pickPlatform(String iso) => showDialog<String>(
         context: context,
         builder: (ctx) => SimpleDialog(
-          title: const Text('Which app is this report from?'),
+          title: const Text('Where is this report from?'),
           children: [
-            for (final e in orderPlatforms.entries)
-              SimpleDialogOption(onPressed: () => Navigator.pop(ctx, e.key), child: Text(e.value)),
+            for (final k in salesChannelsFor(iso))
+              SimpleDialogOption(onPressed: () => Navigator.pop(ctx, k), child: Text(orderPlatforms[k] ?? k)),
           ],
         ),
       );
 
-  Future<void> _upload(String cur) async {
-    final platform = await _pickPlatform();
+  Future<void> _upload(String cur, String iso) async {
+    final platform = await _pickPlatform(iso);
     if (platform == null) return;
     try {
       final r = await FilePicker.platform.pickFiles(
@@ -1898,8 +1922,8 @@ class _OnlineOrdersScreenState extends State<OnlineOrdersScreen> {
     }
   }
 
-  Future<void> _addDay(String cur) async {
-    var platform = 'ubereats';
+  Future<void> _addDay(String cur, String iso) async {
+    var platform = 'instore';
     var date = DateTime.now().subtract(const Duration(days: 1));
     final orders = TextEditingController(), sales = TextEditingController();
     final ok = await showDialog<bool>(
@@ -1910,9 +1934,9 @@ class _OnlineOrdersScreenState extends State<OnlineOrdersScreen> {
           content: Column(mainAxisSize: MainAxisSize.min, children: [
             DropdownButtonFormField<String>(
               value: platform,
-              decoration: const InputDecoration(labelText: 'App'),
+              decoration: const InputDecoration(labelText: 'Where'),
               items: [
-                for (final e in orderPlatforms.entries) DropdownMenuItem(value: e.key, child: Text(e.value)),
+                for (final k in salesChannelsFor(iso)) DropdownMenuItem(value: k, child: Text(orderPlatforms[k] ?? k)),
               ],
               onChanged: (v) => setS(() => platform = v ?? platform),
             ),
@@ -1973,8 +1997,13 @@ class _OnlineOrdersScreenState extends State<OnlineOrdersScreen> {
       builder: (context, uSnap) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
         stream: _col.orderBy('date', descending: true).limit(1500).snapshots(),
         builder: (context, snap) {
-          final cur = currencyOf('${uSnap.data?.data()?['seoCountry'] ?? 'GB'}');
+          final iso = '${uSnap.data?.data()?['seoCountry'] ?? 'GB'}';
+          final cur = currencyOf(iso);
           final all = (snap.data?.docs ?? const []).map((d) => d.data()).toList();
+          final chips = {
+            for (final k in salesChannelsFor(iso)) k: orderPlatforms[k] ?? k,
+            for (final r in all) '${r['platform']}': orderPlatforms['${r['platform']}'] ?? '${r['platform']}',
+          };
           final rows = all.where((r) => _platform == 'all' || r['platform'] == _platform).toList();
           // Totals per period and per platform.
           final per = <String, (int, double)>{};
@@ -2020,7 +2049,7 @@ class _OnlineOrdersScreenState extends State<OnlineOrdersScreen> {
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(children: [
-                for (final e in {'all': 'All apps', ...orderPlatforms}.entries)
+                for (final e in {'all': 'All sales', ...chips}.entries)
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
                     child: ChoiceChip(
@@ -2033,10 +2062,10 @@ class _OnlineOrdersScreenState extends State<OnlineOrdersScreen> {
             ),
             const SizedBox(height: 12),
             if (rows.isEmpty)
-              _Section('No sales added yet', icon: Icons.delivery_dining_outlined, const [
-                Text('Download the sales or orders report (CSV file) from Uber Eats Manager, '
-                    'Deliveroo Partner Hub or Just Eat Partner Centre, then tap "Upload report". '
-                    'Or add a day\'s totals by hand.'),
+              _Section('No sales added yet', icon: Icons.point_of_sale, const [
+                Text('Add your takings each day (in-store, phone and each delivery app), or upload the '
+                    'sales report (CSV file) from your till or a delivery app\'s partner page. '
+                    'We then show your sales by day, week and month, and how they change with our work.'),
               ])
             else ...[
               Text('$periodName · ${periodLabel(shown.last, _view)}', style: t.labelLarge),
@@ -2078,7 +2107,7 @@ class _OnlineOrdersScreenState extends State<OnlineOrdersScreen> {
                 ),
               ]),
               if (byPlat.length > 1 || _platform == 'all')
-                _Section('By app · ${periodLabel(shown.last, _view)}', icon: Icons.pie_chart_outline, [
+                _Section('By where · ${periodLabel(shown.last, _view)}', icon: Icons.pie_chart_outline, [
                   for (final e in (byPlat.entries.toList()..sort((a, b) => b.value.$2.compareTo(a.value.$2))))
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 4),
@@ -2107,12 +2136,12 @@ class _OnlineOrdersScreenState extends State<OnlineOrdersScreen> {
             const SizedBox(height: 8),
             Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
               FilledButton.icon(
-                onPressed: () => _upload(cur),
+                onPressed: () => _upload(cur, iso),
                 icon: const Icon(Icons.upload_file),
                 label: const Text('Upload report (CSV)'),
               ),
               OutlinedButton.icon(
-                onPressed: () => _addDay(cur),
+                onPressed: () => _addDay(cur, iso),
                 icon: const Icon(Icons.edit_calendar_outlined),
                 label: const Text('Add a day by hand'),
               ),
@@ -3969,10 +3998,21 @@ class _GoogleOnboardScreenState extends State<GoogleOnboardScreen> {
       const Text('Your first results usually take 2 to 5 minutes. '
           'You can leave this screen; the work carries on.'),
       const SizedBox(height: 8),
+      if (_ob['autoServices'] == true)
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.auto_mode),
+            title: const Text('We switched on your core services'),
+            subtitle: const Text('Google profile care, review replies, more reviews, Maps ranking and '
+                'website SEO. You can change them any time in My Services.'),
+          ),
+        ),
       row('profile', 'Reading your Google profile'),
-      row('seo', 'Checking your Google Maps ranking, reviews and competitors'),
-      row('search', 'Reading your website visits and Google searches'),
-      row('plan', 'Making your first action plan'),
+      row('seo', 'Google Maps ranking grid, reviews and competitors'),
+      row('search', 'Website visits and Google searches'),
+      row('profileFix', 'Google profile fixes: description, categories, services'),
+      row('ai', 'Checking if AI search (ChatGPT-style answers) recommends you'),
+      row('plan', 'Your first action plan'),
       const SizedBox(height: 12),
       OutlinedButton(onPressed: _finish, child: const Text('Carry on in the background')),
     ];
@@ -4001,6 +4041,12 @@ class _GoogleOnboardScreenState extends State<GoogleOnboardScreen> {
             seo['total'] != null ? 'Top 3 in ${seo['top3'] ?? 0} of ${seo['total']} map spots' : null),
       if (seo['rating'] != null)
         tile(Icons.star, 'Google rating', '${seo['rating']} ⭐', '${seo['reviews'] ?? 0} reviews'),
+      if ((widget.data['aiVisibility'] as Map?)?['score'] != null)
+        tile(Icons.auto_awesome, 'Recommended by AI search', '${(widget.data['aiVisibility'] as Map)['score']}%',
+            'How often AI answers name your business'),
+      if ((((widget.data['aiProfile'] as Map?)?['fixes']) as List?)?.isNotEmpty == true)
+        tile(Icons.build_circle_outlined, 'Google profile fixes found',
+            '${((widget.data['aiProfile'] as Map)['fixes'] as List).length}', 'See them in Profile editor'),
       if (gsc['clicks'] != null)
         tile(Icons.search, 'Clicks from Google search (last 28 days)', '${gsc['clicks']}',
             '${gsc['impressions'] ?? 0} times your site was shown'),
@@ -4038,6 +4084,7 @@ class _StepDots extends StatelessWidget {
   Widget build(BuildContext context) {
     const names = ['Read profile', 'Choose services', 'Work', 'Results'];
     final at = switch (stage) { 'reading' => 0, 'choose' => 1, 'working' => 2, _ => 3 };
+    const names2 = ['Read profile', 'Services on', 'Work', 'Results'];
     final cs = Theme.of(context).colorScheme;
     return Row(children: [
       for (var i = 0; i < names.length; i++)
@@ -4051,7 +4098,7 @@ class _StepDots extends StatelessWidget {
                   : Text('${i + 1}', style: TextStyle(fontSize: 12, color: i <= at ? cs.onPrimary : null)),
             ),
             const SizedBox(height: 4),
-            Text(names[i], style: Theme.of(context).textTheme.labelSmall, textAlign: TextAlign.center),
+            Text(names2[i], style: Theme.of(context).textTheme.labelSmall, textAlign: TextAlign.center),
           ]),
         ),
     ]);
@@ -4208,6 +4255,261 @@ class _OrderAppsCardState extends State<OrderAppsCard> {
           ),
         );
       },
+    );
+  }
+}
+
+// ============================================================ Sales report
+// Every client's sales in one place (in-store, own orders and delivery
+// apps), compared month to month and before vs after our work started.
+
+/// When our work for this client started (start of their free trial).
+DateTime? workStartOf(Map<String, dynamic> d) {
+  if (d['trialEnds'] is Timestamp) {
+    return (d['trialEnds'] as Timestamp).toDate().subtract(const Duration(days: trialDays));
+  }
+  final ob = d['onboard'];
+  if (ob is Map && ob['startedAt'] is Timestamp) return (ob['startedAt'] as Timestamp).toDate();
+  return null;
+}
+
+String _ymd(DateTime d) => d.toIso8601String().substring(0, 10);
+
+/// 'December 2026' from 'yyyy-mm'.
+String _monthLong(String ym) {
+  const m = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+    'September', 'October', 'November', 'December'];
+  return '${m[int.parse(ym.substring(5, 7)) - 1]} ${ym.substring(0, 4)}';
+}
+
+class _SalesSum {
+  int orders = 0;
+  double sales = 0;
+  final days = <String>{};
+  final byChannel = <String, double>{};
+  void add(Map r) {
+    orders += ((r['orders'] ?? 0) as num).toInt();
+    final s = ((r['sales'] ?? 0) as num).toDouble();
+    sales += s;
+    days.add('${r['date']}');
+    final c = '${r['platform']}';
+    byChannel[c] = (byChannel[c] ?? 0) + s;
+  }
+
+  double get perDay => days.isEmpty ? 0 : sales / days.length;
+}
+
+_SalesSum _sumWhere(List<Map<String, dynamic>> rows, bool Function(String date) f) {
+  final out = _SalesSum();
+  for (final r in rows) {
+    if (f('${r['date']}')) out.add(r);
+  }
+  return out;
+}
+
+String _pct(num now, num before) {
+  if (before == 0) return '';
+  final p = ((now - before) / before * 100).round();
+  return p == 0 ? 'same' : '${p > 0 ? '+' : ''}$p%';
+}
+
+/// A one-month sales report as a PDF the client can keep or share.
+Future<Uint8List> salesReportPdf({
+  required String business,
+  required String cur,
+  required String month, // yyyy-mm
+  required List<Map<String, dynamic>> rows,
+}) async {
+  pw.ThemeData? theme;
+  try {
+    theme = pw.ThemeData.withFont(
+        base: await PdfGoogleFonts.notoSansRegular(), bold: await PdfGoogleFonts.notoSansBold());
+  } catch (_) {}
+  final prevMonth = () {
+    final d = DateTime.parse('$month-01');
+    return _ymd(DateTime(d.year, d.month - 1, 1)).substring(0, 7);
+  }();
+  final now = _sumWhere(rows, (d) => d.startsWith(month));
+  final prev = _sumWhere(rows, (d) => d.startsWith(prevMonth));
+  final label = _monthLong(month);
+  final daily = <String, _SalesSum>{};
+  for (final r in rows.where((r) => '${r['date']}'.startsWith(month))) {
+    (daily['${r['date']}'] ??= _SalesSum()).add(r);
+  }
+  final dayKeys = daily.keys.toList()..sort();
+  final doc = pw.Document(theme: theme);
+  pw.Widget box(String l, String v, String n) => pw.Expanded(
+        child: pw.Container(
+          margin: const pw.EdgeInsets.all(4),
+          padding: const pw.EdgeInsets.all(10),
+          decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.grey400), borderRadius: pw.BorderRadius.circular(6)),
+          child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+            pw.Text(l, style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700)),
+            pw.Text(v, style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold)),
+            if (n.isNotEmpty) pw.Text(n, style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700)),
+          ]),
+        ),
+      );
+  doc.addPage(pw.MultiPage(
+    pageFormat: PdfPageFormat.a4,
+    margin: const pw.EdgeInsets.all(32),
+    build: (c) => [
+      pw.Text('Sales report', style: pw.TextStyle(fontSize: 24, fontWeight: pw.FontWeight.bold)),
+      pw.Text('$business · $label', style: const pw.TextStyle(fontSize: 13)),
+      pw.SizedBox(height: 14),
+      pw.Row(children: [
+        box('Sales', _money(cur, now.sales), prev.sales > 0 ? '${_pct(now.sales, prev.sales)} vs last month' : ''),
+        box('Orders', '${now.orders}', prev.orders > 0 ? '${_pct(now.orders, prev.orders)} vs last month' : ''),
+        box('Average order', now.orders == 0 ? '-' : _money(cur, now.sales / now.orders), ''),
+      ]),
+      pw.SizedBox(height: 14),
+      pw.Text('Where the sales came from', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
+      pw.SizedBox(height: 6),
+      pw.TableHelper.fromTextArray(
+        headers: ['Where', 'Sales', 'Share'],
+        data: [
+          for (final e in (now.byChannel.entries.toList()..sort((a, b) => b.value.compareTo(a.value))))
+            [orderPlatforms[e.key] ?? e.key, _money(cur, e.value),
+              now.sales == 0 ? '-' : '${(e.value / now.sales * 100).round()}%'],
+        ],
+        cellAlignments: {1: pw.Alignment.centerRight, 2: pw.Alignment.centerRight},
+      ),
+      pw.SizedBox(height: 14),
+      pw.Text('Day by day', style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold)),
+      pw.SizedBox(height: 6),
+      pw.TableHelper.fromTextArray(
+        headers: ['Date', 'Orders', 'Sales'],
+        data: [
+          for (final k in dayKeys) [_monthName(k), '${daily[k]!.orders}', _money(cur, daily[k]!.sales)],
+        ],
+        cellAlignments: {1: pw.Alignment.centerRight, 2: pw.Alignment.centerRight},
+      ),
+      pw.SizedBox(height: 16),
+      pw.Text('Prepared by Meghna Marketing from the sales figures added in the app.',
+          style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700)),
+    ],
+  ));
+  return doc.save();
+}
+
+/// Sales at a glance, for every client (top of My Services and the client card).
+class SalesReportCard extends StatelessWidget {
+  const SalesReportCard({super.key, this.uid});
+  final String? uid;
+
+  @override
+  Widget build(BuildContext context) {
+    final id = uid ?? _me();
+    if (id.isEmpty) return const SizedBox.shrink();
+    final t = Theme.of(context).textTheme;
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(id).snapshots(),
+      builder: (context, uSnap) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: _user(id).collection('orderDays').orderBy('date', descending: true).limit(1500).snapshots(),
+        builder: (context, snap) {
+          final u = uSnap.data?.data() ?? const <String, dynamic>{};
+          final cur = currencyOf('${u['seoCountry'] ?? 'GB'}');
+          final rows = (snap.data?.docs ?? const []).map((d) => d.data()).toList();
+          final business = '${u['seoBusiness'] ?? u['name'] ?? 'Your business'}';
+          final today = DateTime.now();
+          final month = _ymd(today).substring(0, 7);
+          final lastM = DateTime(today.year, today.month - 1, 1);
+          final lastMonth = _ymd(lastM).substring(0, 7);
+          // This month so far vs the same days last month (a fair comparison).
+          final dayN = today.day.toString().padLeft(2, '0');
+          final now = _sumWhere(rows, (d) => d.startsWith(month));
+          final same = _sumWhere(rows, (d) => d.startsWith(lastMonth) && d.substring(8).compareTo(dayN) <= 0);
+          // Before vs since our work started: average sales per day.
+          final start = workStartOf(u);
+          _SalesSum? before, since;
+          if (start != null) {
+            final s = _ymd(start), b = _ymd(start.subtract(const Duration(days: 60)));
+            before = _sumWhere(rows, (d) => d.compareTo(b) >= 0 && d.compareTo(s) < 0);
+            since = _sumWhere(rows, (d) => d.compareTo(s) >= 0);
+          }
+          final top = (now.byChannel.entries.toList()..sort((a, b) => b.value.compareTo(a.value)));
+
+          Future<void> share(String m) async {
+            try {
+              final bytes = await salesReportPdf(business: business, cur: cur, month: m, rows: rows);
+              await Printing.sharePdf(
+                  bytes: bytes,
+                  filename: 'Sales report $business ${_monthLong(m)}.pdf'
+                      .replaceAll(RegExp(r'[^A-Za-z0-9 ._-]'), ''));
+            } catch (e) {
+              if (context.mounted) _toast(context, 'Could not make PDF: $e');
+            }
+          }
+
+          return Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  const Icon(Icons.point_of_sale),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text('Sales report', style: t.titleMedium)),
+                ]),
+                const SizedBox(height: 8),
+                if (rows.isEmpty)
+                  const Text('Add your daily takings (in-store, phone and delivery apps) and we will show '
+                      'your sales by day, week and month, and how they change with our marketing.')
+                else ...[
+                  _Metrics([
+                    ('Sales this month', _money(cur, now.sales),
+                        same.sales > 0 ? '${_pct(now.sales, same.sales)} vs same days last month' : ''),
+                    ('Orders', '${now.orders}', same.orders > 0 ? '${_pct(now.orders, same.orders)}' : ''),
+                    ('Average order', now.orders == 0 ? '-' : _money(cur, now.sales / now.orders), ''),
+                  ]),
+                  if (top.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text('Most sales from ${orderPlatforms[top.first.key] ?? top.first.key} '
+                          '(${now.sales == 0 ? 0 : (top.first.value / now.sales * 100).round()}%).',
+                          style: t.bodySmall),
+                    ),
+                  if (before != null && since != null && before.days.length >= 7 && since.days.length >= 7)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        'Since we started: ${_money(cur, since.perDay)} a day on average, '
+                        'vs ${_money(cur, before.perDay)} before (${_pct(since.perDay, before.perDay)}).',
+                        style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                      ),
+                    )
+                  else if (start != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text('Add at least a week of sales from before ${_monthName(_ymd(start))} '
+                          'and a week since, and we will show the before-and-after change.',
+                          style: t.bodySmall),
+                    ),
+                ],
+                const SizedBox(height: 8),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  FilledButton.icon(
+                    onPressed: () => openPage(context, 'Sales report · $business', OnlineOrdersScreen(uid: id)),
+                    icon: const Icon(Icons.bar_chart),
+                    label: Text(rows.isEmpty ? 'Add sales' : 'Open full report'),
+                  ),
+                  if (rows.isNotEmpty) ...[
+                    OutlinedButton.icon(
+                      onPressed: () => share(month),
+                      icon: const Icon(Icons.picture_as_pdf),
+                      label: const Text('This month PDF'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => share(lastMonth),
+                      icon: const Icon(Icons.picture_as_pdf),
+                      label: Text('${_monthLong(lastMonth).split(' ').first} PDF'),
+                    ),
+                  ],
+                ]),
+              ]),
+            ),
+          );
+        },
+      ),
     );
   }
 }
