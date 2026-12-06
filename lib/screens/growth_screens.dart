@@ -673,7 +673,9 @@ class ContentCalendarScreen extends StatelessWidget {
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis),
                     isThreeLine: true,
-                    onTap: () => _editPost(context, _uid, d.id, d.data()),
+                    onTap: () => d.data()['source'] == 'github'
+                        ? _toast(context, 'This post comes from the GitHub posting schedule. Change it there.')
+                        : _editPost(context, _uid, d.id, d.data()),
                   ),
                 ),
             ],

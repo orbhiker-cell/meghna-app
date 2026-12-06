@@ -3264,7 +3264,9 @@ class UpcomingPostsCard extends StatelessWidget {
                         overflow: TextOverflow.ellipsis),
                     trailing: Text(_statusText['${d.data()['status']}'] ?? '',
                         style: t.bodySmall?.copyWith(color: _statusColor('${d.data()['status']}'))),
-                    onTap: () => _editPost(context, id, d.id, d.data()),
+                    onTap: () => d.data()['source'] == 'github'
+                        ? _toast(context, 'This post is booked in the posting schedule and will go out automatically.')
+                        : _editPost(context, id, d.id, d.data()),
                   ),
                 if (next.any((d) => d.data()['status'] == 'review'))
                   const _Note('Posts marked "Waiting for approval" need your OK. Tap one to approve it or ask for changes.'),
