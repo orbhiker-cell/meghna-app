@@ -193,6 +193,8 @@ final List<AppSection> sections = [
       (_) => const ProposalsScreen()),
   AppSection('Pricing', Icons.price_change_outlined,
       (_) => const PricingScreen()),
+  AppSection('Reports', Icons.insert_chart_outlined,
+      (_) => const ReportsHubScreen()),
   AppSection('Meghna Grill', Icons.restaurant_outlined,
       (_) => const RestaurantHubScreen()),
   // Client screens.
@@ -253,6 +255,7 @@ const ownerSections = {
   'Groups',
   'Proposals',
   'Pricing',
+  'Reports',
   'Meghna Grill',
 };
 
