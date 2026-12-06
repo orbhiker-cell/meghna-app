@@ -547,9 +547,10 @@ async function secret(name) {
 functions.http('googleConnectStart', async (req, res) => {
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
-  let c;
-  try { c = await caller(req); } catch (_) { return res.status(401).json({ error: 'Please sign in again.' }); }
-  if (!c.verified) return res.status(403).json({ error: 'Please confirm your email first.' });
+  // The client connects their own account, or the owner/team connects for a client (body.uid).
+  const x = await clientFor(req, res);
+  if (!x) return;
+  const c = { uid: x.ref.id };
   let clientId;
   try { clientId = await secret('google-oauth-client-id'); } catch (e) {
     return res.status(503).json({ error: 'Google connect is not switched on yet. Please use the steps below for now.' });
