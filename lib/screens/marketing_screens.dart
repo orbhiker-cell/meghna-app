@@ -4620,6 +4620,8 @@ class _SocialReportScreenState extends State<SocialReportScreen> {
           }
 
           return ListView(padding: const EdgeInsets.all(16), children: [
+            _MetaConnectRow(uid: widget.uid),
+            const SizedBox(height: 8),
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(children: [
@@ -5205,6 +5207,54 @@ class MyReportsCard extends StatelessWidget {
           _ReportList(uid: uid),
         ]),
       ),
+    );
+  }
+}
+
+/// Facebook/Instagram connection status, with a connect button.
+class _MetaConnectRow extends StatefulWidget {
+  const _MetaConnectRow({required this.uid});
+  final String uid;
+  @override
+  State<_MetaConnectRow> createState() => _MetaConnectRowState();
+}
+
+class _MetaConnectRowState extends State<_MetaConnectRow> {
+  bool _busy = false;
+  Future<void> _connect() async {
+    setState(() => _busy = true);
+    try {
+      final j = await _callApi('metaConnectStart', {'uid': widget.uid});
+      await launchUrl(Uri.parse('${j['url']}'), webOnlyWindowName: '_self');
+    } catch (e) {
+      if (mounted) _toast(context, '$e'.replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(widget.uid).snapshots(),
+      builder: (context, snap) {
+        final d = snap.data?.data() ?? const {};
+        final c = (d['connections'] as Map?) ?? const {};
+        final mp = d['metaPage'] as Map?;
+        final on = c['facebook'] == true && mp != null;
+        return Card(
+          child: ListTile(
+            leading: Icon(on ? Icons.check_circle : Icons.link, color: on ? Colors.green : null),
+            title: Text(on ? 'Facebook: ${mp['name']}' : 'Facebook and Instagram not connected'),
+            subtitle: Text(on
+                ? ((mp['ig'] ?? '').toString().isNotEmpty
+                    ? 'Instagram @${mp['ig']} · results update every week, posts go out automatically'
+                    : 'No Instagram business account linked to this Page')
+                : 'Connect to post automatically and fill these results with real numbers.'),
+            trailing: TextButton(onPressed: _busy ? null : _connect, child: Text(on ? 'Reconnect' : 'Connect')),
+          ),
+        );
+      },
     );
   }
 }

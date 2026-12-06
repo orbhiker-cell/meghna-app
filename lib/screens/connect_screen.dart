@@ -229,6 +229,34 @@ class _ConnectAccountsScreenState extends State<ConnectAccountsScreen> {
     }
   }
 
+  bool _connectingMeta = false;
+
+  /// One click: Facebook login, pick the business Page (and its Instagram).
+  Future<void> _connectMeta() async {
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return;
+    setState(() => _connectingMeta = true);
+    try {
+      final res = await http.post(
+          Uri.parse('https://europe-west2-meghna-marketing.cloudfunctions.net/metaConnectStart'),
+          headers: {
+            'Authorization': 'Bearer ${await user.getIdToken()}',
+            'Content-Type': 'application/json',
+          },
+          body: '{}');
+      final j = jsonDecode(res.body);
+      if (res.statusCode != 200) throw Exception(j is Map ? j['error'] : 'Failed');
+      await launchUrl(Uri.parse('${j['url']}'), webOnlyWindowName: '_self');
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('$e'.replaceFirst('Exception: ', ''))));
+      }
+    } finally {
+      if (mounted) setState(() => _connectingMeta = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
@@ -290,6 +318,31 @@ class _ConnectAccountsScreenState extends State<ConnectAccountsScreen> {
                 ),
               ],
             ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          color: scheme.secondaryContainer,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                const Icon(Icons.facebook),
+                const SizedBox(width: 8),
+                Expanded(child: Text('Connect Facebook and Instagram', style: t.titleMedium)),
+                if (_done['facebook'] == true) const Icon(Icons.check_circle, color: Colors.green),
+              ]),
+              const SizedBox(height: 6),
+              const Text('Log in with Facebook and tick your business Page (and its Instagram account). '
+                  'We can then post for you and show your real followers, reach and engagement. '
+                  'Your Instagram must be a business or creator account linked to the Page.'),
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                onPressed: _connectingMeta ? null : _connectMeta,
+                icon: const Icon(Icons.login),
+                label: Text(_done['facebook'] == true ? 'Reconnect Facebook' : 'Connect with Facebook'),
+              ),
+            ]),
           ),
         ),
         if (FirebaseAuth.instance.currentUser != null) ...[
