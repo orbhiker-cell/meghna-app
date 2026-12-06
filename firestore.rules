@@ -53,7 +53,7 @@ service cloud.firestore {
                'theme', 'themeColor', 'themeDark',
                'seoBusiness', 'seoArea', 'seoKeywords', 'seoStatus',
                'seoRequested', 'seoReport', 'seoReportAt', 'assignedTo',
-               'seoLastRun', 'seoData', 'seoAlerts', 'plan', 'paused', 'managed', 'businessType', 'postEvery'])
+               'seoLastRun', 'seoData', 'seoAlerts', 'plan', 'paused', 'managed', 'businessType', 'postEvery', 'seoCountry'])
         && okString(d, 'name', 100)
         && okString(d, 'email', 200)
         && okString(d, 'phone', 30)
@@ -63,6 +63,7 @@ service cloud.firestore {
         && okString(d, 'seoArea', 120)
         && okString(d, 'seoKeywords', 200)
         && okString(d, 'businessType', 60)
+        && okString(d, 'seoCountry', 2)
         && (!('postEvery' in d) || d.postEvery in [2, 3])
         && okString(d, 'seoStatus', 20)
         && okString(d, 'seoReport', 20000)
