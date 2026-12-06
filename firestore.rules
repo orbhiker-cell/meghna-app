@@ -367,10 +367,16 @@ service cloud.firestore {
 
     // Proposals with e-sign: the owner and managers create them; the
     // business accepts through the server (proposal page).
+    // Plan prices per country (Pricing page). Owner edits; signed-in users read.
+    match /pricing/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
     match /proposals/{id} {
       allow read, delete: if isAdmin() || isManager();
       allow create: if (isAdmin() || isManager())
-        && request.resource.data.keys().hasOnly(['business', 'contactName', 'email', 'plan', 'price', 'currency',
+        && request.resource.data.keys().hasOnly(['business', 'contactName', 'email', 'plan', 'price', 'currency', 'country',
              'services', 'notes', 'status', 'createdBy', 'createdAt'])
         && request.resource.data.status == 'sent'
         && request.resource.data.price is number
