@@ -754,6 +754,7 @@ functions.http('publishPosts', async (req, res) => {
     if (!due.length) continue;
     try {
       const u = (await uref.get()).data() || {};
+      if (u.paused === true || trialEnded(u)) { skipped += due.length; continue; }
       const at = await googleAccess(sec.googleRefreshToken);
       const { account, location } = await findLocation(at, sec, u);
       await s.ref.set({ gbpAccount: account, gbpLocation: location }, { merge: true });
@@ -1621,8 +1622,19 @@ functions.http('syncGithubSchedule', async (req, res) => {
 const TASK_QUEUE = 'client-jobs';
 const TASK_REGION = 'europe-west2';
 
+// Free trial: 60 days, then the work stops until the owner marks the client paid.
+const TRIAL_DAYS = 60;
+function trialLeft(u) {
+  if (!u || u.paid === true || u.managed || String(u.email || '').toLowerCase() === OWNER) return Infinity;
+  const ends = u.trialEnds && u.trialEnds.toDate ? u.trialEnds.toDate() : null;
+  if (!ends) return TRIAL_DAYS;
+  return Math.ceil((ends - Date.now()) / 86400000);
+}
+const trialEnded = (u) => trialLeft(u) <= 0;
+
 function wantsJob(job, u) {
   if (!u || u.paused === true || String(u.email || '').toLowerCase() === OWNER) return false;
+  if (trialEnded(u)) return false;
   if (job === 'seo') return !!u.seoBusiness && String(u.seoArea || '').length >= 2;
   if (job === 'plan') return isClientDoc(u) || !!(u.connections && u.connections.google);
   return isClientDoc(u); // digest, monthly
@@ -1643,6 +1655,14 @@ async function enqueueAll(job, extra = {}) {
     const page = await q.get();
     if (page.empty) break;
     last = page.docs[page.docs.length - 1];
+    // Start the 60-day clock for anyone new.
+    const fresh = page.docs.filter((d) => { const u = d.data(); return !u.trialEnds && trialLeft(u) !== Infinity; });
+    if (fresh.length) {
+      const b = db.batch();
+      const ends = admin.firestore.Timestamp.fromMillis(Date.now() + TRIAL_DAYS * 86400000);
+      fresh.forEach((d) => b.update(d.ref, { trialEnds: ends }));
+      await b.commit();
+    }
     const todo = page.docs.filter((d) => wantsJob(job, d.data()));
     for (let i = 0; i < todo.length; i += 25) {
       await Promise.all(todo.slice(i, i + 25).map(async (d) => {
@@ -1673,7 +1693,19 @@ async function runClientJob(job, ref, payload = {}) {
   const u = snap.data();
   if (!wantsJob(job, u)) return 'skipped';
   if (job === 'seo') { await checkAndSave(ref, u); return 'ok'; }
-  if (job === 'digest') return (await digestFor(snap)) ? 'sent' : 'skipped';
+  if (job === 'digest') {
+    const left = trialLeft(u);
+    if ([7, 3, 1].includes(left) && u.trialEnds && (u.digestState || {}).trialNote !== left) {
+      const ends = u.trialEnds.toDate().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'Europe/London' });
+      await ref.collection('messages').add({
+        text: `🎁 Your free trial ends in ${left} ${left === 1 ? 'day' : 'days'} (${ends}). To keep your posts, reports and review replies going, reply here or tap "Start my plan" in My Services.`,
+        by: 'auto', byName: 'Meghna Marketing', fromTeam: true, auto: true,
+        at: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      await ref.set({ digestState: { trialNote: left } }, { merge: true });
+    }
+    return (await digestFor(snap)) ? 'sent' : 'skipped';
+  }
   if (job === 'plan') {
     if (u.connections && u.connections.google) {
       try { await gscFor(ref, u); } catch (e) { console.error('gsc weekly', ref.id, e.message); }
