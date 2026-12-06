@@ -202,6 +202,15 @@ final List<AppSection> sections = [
   AppSection('Review QR Card', Icons.qr_code_2,
       (_) => const ReviewCardScreen()),
   AppSection('Listings', Icons.list_alt, (_) => const ListingsScreen()),
+  AppSection('Reviews', Icons.reviews_outlined, (_) => const ReviewsScreen()),
+  AppSection('My Customers', Icons.local_offer_outlined,
+      (_) => const CustomerListScreen()),
+  AppSection('Seasonal Campaigns', Icons.celebration_outlined,
+      (_) => const SeasonalCampaignsScreen()),
+  AppSection('Map Grid', Icons.grid_on, (_) => const MapGridScreen()),
+  AppSection('AI Search', Icons.auto_awesome, (_) => const AiSearchScreen()),
+  AppSection('Competitors', Icons.leaderboard_outlined,
+      (_) => const CompetitorWatchScreen()),
   AppSection('Connect Accounts', Icons.link,
       (_) => const ConnectAccountsScreen()),
   // Everyone.
@@ -239,6 +248,12 @@ const clientSections = {
   'Monthly Report',
   'Review QR Card',
   'Listings',
+  'Reviews',
+  'My Customers',
+  'Seasonal Campaigns',
+  'Map Grid',
+  'AI Search',
+  'Competitors',
   'Connect Accounts',
 };
 
