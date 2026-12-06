@@ -307,17 +307,6 @@ functions.http('localSeo', async (req, res) => {
 
 // Weekly automatic tracking for every client with Local SEO set up.
 // Private: only Cloud Scheduler (with the project's service identity) can call it.
-functions.http('weeklyLocalSeo', async (req, res) => {
-  const snap = await db.collection('users').where('seoBusiness', '>', '').limit(60).get();
-  let ok = 0, failed = 0;
-  for (const d of snap.docs) {
-    const u = d.data();
-    if (String(u.seoArea || '').length < 2) continue;
-    try { await checkAndSave(d.ref, u); ok++; } catch (e) { failed++; console.error('weekly failed', d.id, e.message); }
-  }
-  console.log(`weekly local SEO: ${ok} ok, ${failed} failed`);
-  res.json({ ok, failed });
-});
 
 
 // ---------------------------------------------------------------------------
@@ -1115,19 +1104,6 @@ async function digestFor(doc) {
   return true;
 }
 
-functions.http('dailyDigest', async (req, res) => {
-  const snap = await db.collection('users').limit(300).get();
-  let sent = 0, skipped = 0, failed = 0;
-  for (const doc of snap.docs) {
-    const u = doc.data();
-    const isClient = (u.seoBusiness || (Array.isArray(u.services) && u.services.length) || u.managed) &&
-      String(u.email || '').toLowerCase() !== OWNER && u.paused !== true && !u.managed;
-    if (!isClient) { skipped++; continue; }
-    try { (await digestFor(doc)) ? sent++ : skipped++; } catch (e) { failed++; console.error('digest failed', doc.id, e.message); }
-  }
-  console.log(`daily digest: ${sent} sent, ${skipped} skipped, ${failed} failed`);
-  res.json({ sent, skipped, failed });
-});
 
 // ---------------------------------------------------------------------------
 // Client list helper for scheduled jobs: real clients only.
@@ -1188,28 +1164,6 @@ functions.http('actionPlanNow', async (req, res) => {
   }
 });
 
-functions.http('weeklyActionPlan', async (req, res) => {
-  const snap = await db.collection('users').limit(300).get();
-  let ok = 0, failed = 0;
-  for (const doc of snap.docs) {
-    const u = doc.data();
-    if (!isClientDoc(u)) continue;
-    if (u.connections && u.connections.google) {
-      try { await gscFor(doc.ref, u); } catch (e) { console.error('gsc weekly', doc.id, e.message); }
-      try { await ga4For(doc.ref, u); } catch (e) { console.error('ga4 weekly', doc.id, e.message); }
-    }
-    try {
-      const items = await makeActionPlan(doc.ref, u);
-      await doc.ref.collection('messages').add({
-        text: `🗓️ Your 3 actions for this week:\n${items.map((it, i) => `${i + 1}. ${it.title}`).join('\n')}\nOpen My Services to see how.`,
-        by: 'auto', byName: 'Meghna Marketing', fromTeam: true, auto: true,
-        at: admin.firestore.FieldValue.serverTimestamp(),
-      });
-      ok++;
-    } catch (e) { failed++; console.error('plan failed', doc.id, e.message); }
-  }
-  res.json({ ok, failed });
-});
 
 // ---------------------------------------------------------------------------
 // Monthly report: on the 1st, a summary of last month for every client,
@@ -1244,36 +1198,6 @@ async function monthSummary(ref, u, month) {
   };
 }
 
-functions.http('monthlyReport', async (req, res) => {
-  const now = new Date();
-  const prev = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
-  const month = prev.toISOString().slice(0, 7);
-  const label = prev.toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-  const snap = await db.collection('users').limit(300).get();
-  let ok = 0, failed = 0;
-  for (const doc of snap.docs) {
-    const u = doc.data();
-    if (!isClientDoc(u)) continue;
-    try {
-      const m = await monthSummary(doc.ref, u, month);
-      const sign = (n) => (n > 0 ? `+${n}` : `${n}`);
-      const lines = [`📊 Your ${label} report is ready.`];
-      if (m.rating) lines.push(`⭐ Google rating ${m.rating}${m.reviewsGained != null ? `, ${sign(m.reviewsGained)} reviews` : ''}.`);
-      if (m.mapScore != null) lines.push(`📍 Map visibility ${m.mapScore}/100${m.mapChange != null ? ` (${sign(m.mapChange)})` : ''}.`);
-      lines.push(`📅 ${m.posts} posts approved or published. 🎉 ${m.newCustomers} new customers joined your list.`);
-      if (m.orders) lines.push(`🛵 Online orders: ${m.orders}, sales ${m.sales.toFixed(2)}.`);
-      if (m.nps != null) lines.push(`💬 Customer score (NPS) ${m.nps} from ${m.feedback} answers.`);
-      lines.push('Open Monthly Report for the full report and PDF.');
-      await doc.ref.set({ lastMonthly: { ...m, at: admin.firestore.FieldValue.serverTimestamp() } }, { merge: true });
-      await doc.ref.collection('messages').add({
-        text: lines.join('\n'), by: 'auto', byName: 'Meghna Marketing', fromTeam: true, auto: true,
-        at: admin.firestore.FieldValue.serverTimestamp(),
-      });
-      ok++;
-    } catch (e) { failed++; console.error('monthly failed', doc.id, e.message); }
-  }
-  res.json({ ok, failed, month });
-});
 
 // ---------------------------------------------------------------------------
 // Website review widget: public, read-only summary of Google reviews (4-5 stars).
@@ -1686,4 +1610,129 @@ functions.http('syncGithubSchedule', async (req, res) => {
   }
   if (saved || removed) await logActivity(ref, `Post calendar updated from GitHub: ${saved} posts${removed ? `, ${removed} removed` : ''}.`);
   return res.json({ ok: true, saved, removed });
+});
+
+// ---------------------------------------------------------------------------
+// Scheduled jobs, built for any number of clients ("fan-out"): each scheduled
+// starter puts one task per client into a Cloud Tasks queue, and the
+// clientTask worker handles that one client. There is no single long loop, so
+// there is no client limit, and a failed client is retried on its own.
+// WORKER_URL and TASK_SA are set by deploy.sh.
+const TASK_QUEUE = 'client-jobs';
+const TASK_REGION = 'europe-west2';
+
+function wantsJob(job, u) {
+  if (!u || u.paused === true || String(u.email || '').toLowerCase() === OWNER) return false;
+  if (job === 'seo') return !!u.seoBusiness && String(u.seoArea || '').length >= 2;
+  if (job === 'plan') return isClientDoc(u) || !!(u.connections && u.connections.google);
+  return isClientDoc(u); // digest, monthly
+}
+
+async function enqueueAll(job, extra = {}) {
+  const worker = process.env.WORKER_URL;
+  const sa = process.env.TASK_SA;
+  if (!worker || !sa) throw new Error('WORKER_URL / TASK_SA not set');
+  await token();
+  const base = `projects/${cachedProject}/locations/${TASK_REGION}/queues/${TASK_QUEUE}`;
+  const url = `https://cloudtasks.googleapis.com/v2/${base}/tasks`;
+  const stamp = new Date().toISOString().slice(0, 13).replace(/[^0-9]/g, '');
+  let last = null, queued = 0, failed = 0;
+  for (;;) {
+    let q = db.collection('users').orderBy(admin.firestore.FieldPath.documentId()).limit(500);
+    if (last) q = q.startAfter(last);
+    const page = await q.get();
+    if (page.empty) break;
+    last = page.docs[page.docs.length - 1];
+    const todo = page.docs.filter((d) => wantsJob(job, d.data()));
+    for (let i = 0; i < todo.length; i += 25) {
+      await Promise.all(todo.slice(i, i + 25).map(async (d) => {
+        const body = Buffer.from(JSON.stringify({ job, uid: d.id, ...extra })).toString('base64');
+        const r = await fetch(url, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ task: {
+            // The same name twice in one hour is refused, so a repeated start does not double up.
+            name: `${base}/tasks/${job}-${d.id}-${stamp}`,
+            httpRequest: { httpMethod: 'POST', url: worker, headers: { 'Content-Type': 'application/json' }, body,
+              oidcToken: { serviceAccountEmail: sa, audience: worker } },
+          } }),
+        });
+        if (r.ok || r.status === 409) queued++;
+        else { failed++; console.error('enqueue failed', job, d.id, r.status, (await r.text()).slice(0, 200)); }
+      }));
+    }
+    if (page.size < 500) break;
+  }
+  console.log(`${job}: ${queued} client tasks queued, ${failed} failed`);
+  return { job, queued, failed };
+}
+
+async function runClientJob(job, ref, payload = {}) {
+  const snap = await ref.get();
+  if (!snap.exists) return 'gone';
+  const u = snap.data();
+  if (!wantsJob(job, u)) return 'skipped';
+  if (job === 'seo') { await checkAndSave(ref, u); return 'ok'; }
+  if (job === 'digest') return (await digestFor(snap)) ? 'sent' : 'skipped';
+  if (job === 'plan') {
+    if (u.connections && u.connections.google) {
+      try { await gscFor(ref, u); } catch (e) { console.error('gsc weekly', ref.id, e.message); }
+      try { await ga4For(ref, u); } catch (e) { console.error('ga4 weekly', ref.id, e.message); }
+    }
+    if (!isClientDoc(u)) return 'data only';
+    const items = await makeActionPlan(ref, u);
+    await ref.collection('messages').add({
+      text: `🗓️ Your 3 actions for this week:\n${items.map((it, i) => `${i + 1}. ${it.title}`).join('\n')}\nOpen My Services to see how.`,
+      by: 'auto', byName: 'Meghna Marketing', fromTeam: true, auto: true,
+      at: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return 'ok';
+  }
+  if (job === 'monthly') {
+    const month = /^\d{4}-\d{2}$/.test(String(payload.month || '')) ? payload.month : new Date().toISOString().slice(0, 7);
+    if ((u.lastMonthly || {}).month === month) return 'already sent'; // safe to retry
+    const label = new Date(`${month}-01T00:00:00Z`).toLocaleString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    const m = await monthSummary(ref, u, month);
+    const sign = (n) => (n > 0 ? `+${n}` : `${n}`);
+    const lines = [`📊 Your ${label} report is ready.`];
+    if (m.rating) lines.push(`⭐ Google rating ${m.rating}${m.reviewsGained != null ? `, ${sign(m.reviewsGained)} reviews` : ''}.`);
+    if (m.mapScore != null) lines.push(`📍 Map visibility ${m.mapScore}/100${m.mapChange != null ? ` (${sign(m.mapChange)})` : ''}.`);
+    lines.push(`📅 ${m.posts} posts approved or published. 🎉 ${m.newCustomers} new customers joined your list.`);
+    if (m.orders) lines.push(`🛵 Online orders: ${m.orders}, sales ${m.sales.toFixed(2)}.`);
+    if (m.nps != null) lines.push(`💬 Customer score (NPS) ${m.nps} from ${m.feedback} answers.`);
+    lines.push('Open Monthly Report for the full report and PDF.');
+    await ref.set({ lastMonthly: { ...m, month, at: admin.firestore.FieldValue.serverTimestamp() } }, { merge: true });
+    await ref.collection('messages').add({
+      text: lines.join('\n'), by: 'auto', byName: 'Meghna Marketing', fromTeam: true, auto: true,
+      at: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return 'ok';
+  }
+  return 'unknown job';
+}
+
+// Worker: one client, one job. Called only by Cloud Tasks (private function).
+functions.http('clientTask', async (req, res) => {
+  const b = req.body || {};
+  const uid = String(b.uid || '');
+  if (!/^[A-Za-z0-9]{10,40}$/.test(uid) || !['seo', 'digest', 'plan', 'monthly'].includes(b.job)) {
+    return res.status(400).json({ error: 'bad task' });
+  }
+  try {
+    const result = await runClientJob(b.job, db.collection('users').doc(uid), b);
+    return res.json({ ok: true, result });
+  } catch (e) {
+    console.error('clientTask failed', b.job, uid, e.message);
+    return res.status(500).json({ error: e.message }); // Cloud Tasks retries it
+  }
+});
+
+// Scheduled starters (same names and schedules as before).
+functions.http('weeklyLocalSeo', async (req, res) => res.json(await enqueueAll('seo')));
+functions.http('dailyDigest', async (req, res) => res.json(await enqueueAll('digest')));
+functions.http('weeklyActionPlan', async (req, res) => res.json(await enqueueAll('plan')));
+functions.http('monthlyReport', async (req, res) => {
+  const now = new Date();
+  const prev = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
+  return res.json(await enqueueAll('monthly', { month: prev.toISOString().slice(0, 7) }));
 });
