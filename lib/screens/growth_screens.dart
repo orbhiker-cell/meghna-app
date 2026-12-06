@@ -19,6 +19,8 @@ import '../services/team.dart';
 import 'services_screen.dart' show isAdmin, serviceCatalog;
 import 'local_seo_screen.dart' show SeoHeatmap;
 
+part 'marketing_screens.dart';
+
 const _api = 'https://europe-west2-meghna-marketing.cloudfunctions.net';
 
 /// Your WhatsApp number (UK format without the leading 0).
@@ -316,6 +318,19 @@ class ClientToolsRow extends StatelessWidget {
             onPressed: () =>
                 openPage(context, 'Activity · $name', ActivityScreen(uid: uid)),
           ),
+          for (final x in <(String, IconData, Widget)>[
+            ('Reviews', Icons.reviews_outlined, ReviewsScreen(uid: uid)),
+            ('Customers & offers', Icons.local_offer_outlined, CustomerListScreen(uid: uid)),
+            ('Seasonal', Icons.celebration_outlined, SeasonalCampaignsScreen(uid: uid)),
+            ('Map grid', Icons.grid_on, MapGridScreen(uid: uid)),
+            ('AI search', Icons.auto_awesome, AiSearchScreen(uid: uid)),
+            ('Competitors', Icons.leaderboard_outlined, CompetitorWatchScreen(uid: uid)),
+          ])
+            ActionChip(
+              avatar: Icon(x.$2, size: 18),
+              label: Text(x.$1),
+              onPressed: () => openPage(context, '${x.$1} · $name', x.$3),
+            ),
         ]),
       ],
     );
@@ -1939,6 +1954,7 @@ class ServiceReports extends StatelessWidget {
                     _Note(connected['google'] == true
                         ? 'Replies are written and posted by your team.'
                         : 'Connect Google so every reply can be posted for you.'),
+                    open('Reviews and AI replies', Icons.reviews_outlined, ReviewsScreen(uid: uid)),
                   ];
                 case 'more_reviews':
                   return [
@@ -1947,6 +1963,8 @@ class ServiceReports extends StatelessWidget {
                       ('New since last check', chg('reviews').isEmpty ? '-' : chg('reviews'), ''),
                     ]),
                     open('Review QR card', Icons.qr_code_2, ReviewCardScreen(uid: uid)),
+                    const SizedBox(height: 6),
+                    open('Send review requests', Icons.send, ReviewsScreen(uid: uid)),
                   ];
                 case 'maps_ranking':
                   return [
@@ -1958,6 +1976,9 @@ class ServiceReports extends StatelessWidget {
                       SeoAlertsCard(alerts: (u['seoAlerts'] as List)),
                     if (data != null) SeoHeatmap(data: data),
                     _Note(checked),
+                    open('Competitor watch', Icons.leaderboard_outlined, CompetitorWatchScreen(uid: uid)),
+                    const SizedBox(height: 6),
+                    open('AI search check', Icons.auto_awesome, AiSearchScreen(uid: uid)),
                   ];
                 case 'social_posting':
                   return [
@@ -1968,6 +1989,8 @@ class ServiceReports extends StatelessWidget {
                     ]),
                     _Note(upcoming.isEmpty ? 'No upcoming posts yet.' : 'Next post: ${upcoming.first}'),
                     open('Content calendar', Icons.calendar_month_outlined, ContentCalendarScreen(uid: uid)),
+                    const SizedBox(height: 6),
+                    open('Seasonal campaigns', Icons.celebration_outlined, SeasonalCampaignsScreen(uid: uid)),
                   ];
                 case 'reels_video':
                   return [
@@ -1976,13 +1999,17 @@ class ServiceReports extends StatelessWidget {
                   ];
                 case 'website_seo':
                   return [
-                    _Note(connected['google'] == true
-                        ? 'Website search clicks and top searches will show here from Search Console.'
-                        : 'Connect Google to see website clicks and top searches.'),
+                    ServiceResultsBlock(uid: id, sid: sid),
+                    open('AI search check', Icons.auto_awesome, AiSearchScreen(uid: uid)),
+                  ];
+                case 'whatsapp_orders':
+                  return [
+                    _WhatsAppResults(uid: id),
+                    open('Customers & offers', Icons.local_offer_outlined, CustomerListScreen(uid: uid)),
                   ];
                 default:
                   return [
-                    const _Note('Your team is working on this. Results show here as soon as there is data to report.'),
+                    ServiceResultsBlock(uid: id, sid: sid),
                   ];
               }
             }

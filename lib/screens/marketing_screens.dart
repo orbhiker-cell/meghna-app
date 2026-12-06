@@ -1,0 +1,1101 @@
+part of 'growth_screens.dart';
+
+// ===========================================================================
+// Marketing tools: reviews, customer list and offers, referrals, seasonal
+// campaigns, map grid, AI search check, competitor watch, monthly results.
+// ===========================================================================
+
+/// Join page link for a client's customer list.
+String joinLink(String uid, {String ref = ''}) =>
+    'https://orbhiker-cell.github.io/meghna-app/join.html?c=$uid${ref.isEmpty ? '' : '&ref=$ref'}';
+
+/// UK mobile to WhatsApp format (07... -> 447...).
+String _waPhone(String p) {
+  var d = p.replaceAll(RegExp(r'[^0-9]'), '');
+  if (d.startsWith('00')) d = d.substring(2);
+  if (d.startsWith('0')) d = '44${d.substring(1)}';
+  return d;
+}
+
+Future<void> _openUrl(BuildContext context, String url) async {
+  final ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+  if (!ok && context.mounted) _toast(context, 'Could not open $url');
+}
+
+Future<void> _sendWhatsApp(BuildContext context, String phone, String text) =>
+    _openUrl(context,
+        'https://wa.me/${_waPhone(phone)}?text=${Uri.encodeComponent(text)}');
+
+Future<void> _sendSms(BuildContext context, String phone, String text) =>
+    _openUrl(context, 'sms:${phone.replaceAll(' ', '')}?body=${Uri.encodeComponent(text)}');
+
+/// Calls one of our server functions with the signed-in user's token.
+Future<Map<String, dynamic>> _callApi(String fn, Map<String, dynamic> body) async {
+  final user = FirebaseAuth.instance.currentUser;
+  if (user == null) throw Exception('Please sign in again.');
+  final res = await http.post(Uri.parse('$_api/$fn'),
+      headers: {
+        'Authorization': 'Bearer ${await user.getIdToken()}',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode(body));
+  final j = jsonDecode(res.body);
+  if (res.statusCode != 200) {
+    throw Exception(j is Map && j['error'] != null ? j['error'] : 'Something went wrong.');
+  }
+  return (j as Map).cast<String, dynamic>();
+}
+
+String _err(Object e) => '$e'.replaceFirst('Exception: ', '');
+
+String _reviewLinkOf(Map<String, dynamic> u) {
+  final d = (u['seoData'] as Map?) ?? const {};
+  if (d['reviewLink'] != null) return '${d['reviewLink']}';
+  if (d['placeId'] != null) {
+    return 'https://search.google.com/local/writereview?placeid=${d['placeId']}';
+  }
+  return '';
+}
+
+class _Stars extends StatelessWidget {
+  const _Stars(this.n);
+  final num n;
+  @override
+  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
+        for (var i = 1; i <= 5; i++)
+          Icon(i <= n ? Icons.star : Icons.star_border, size: 16, color: Colors.amber),
+      ]);
+}
+
+class _Section extends StatelessWidget {
+  const _Section(this.title, this.children, {this.icon});
+  final String title;
+  final IconData? icon;
+  final List<Widget> children;
+  @override
+  Widget build(BuildContext context) => Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              if (icon != null) ...[
+                Icon(icon, color: Theme.of(context).colorScheme.primary),
+                const SizedBox(width: 8),
+              ],
+              Expanded(child: Text(title, style: Theme.of(context).textTheme.titleMedium)),
+            ]),
+            const SizedBox(height: 10),
+            ...children,
+          ]),
+        ),
+      );
+}
+
+/// Shows an AI draft with copy buttons.
+Future<void> _showDraft(BuildContext context, String title, String text,
+    {List<Widget> extra = const []}) {
+  final c = TextEditingController(text: text);
+  return showDialog(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(title),
+      content: SizedBox(
+        width: 480,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: c, maxLines: 8, minLines: 4,
+              decoration: const InputDecoration(border: OutlineInputBorder())),
+          ...extra,
+        ]),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+        FilledButton.icon(
+          onPressed: () {
+            Clipboard.setData(ClipboardData(text: c.text));
+            _toast(ctx, 'Copied');
+          },
+          icon: const Icon(Icons.copy, size: 18),
+          label: const Text('Copy'),
+        ),
+      ],
+    ),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 1 + 2. Reviews: ask for reviews, see latest reviews, AI replies.
+class ReviewsScreen extends StatelessWidget {
+  const ReviewsScreen({super.key, this.uid});
+  final String? uid;
+
+  @override
+  Widget build(BuildContext context) {
+    final id = uid ?? _me();
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(id).snapshots(),
+      builder: (context, snap) {
+        final u = snap.data?.data() ?? {};
+        final d = (u['seoData'] as Map?) ?? const {};
+        final link = _reviewLinkOf(u);
+        final reviews = ((d['latestReviews'] as List?) ?? const [])
+            .map((e) => (e as Map).cast<String, dynamic>())
+            .toList();
+        final biz = '${u['seoBusiness'] ?? u['name'] ?? 'us'}';
+        return ListView(padding: const EdgeInsets.all(16), children: [
+          _Metrics([
+            ('Rating', '${d['rating'] ?? '-'}', ''),
+            ('Reviews', '${d['reviews'] ?? '-'}', ''),
+            ('Low ratings (latest 5)', '${reviews.where((r) => (r['rating'] ?? 5) <= 2).length}', ''),
+          ]),
+          const SizedBox(height: 12),
+          _Section('Ask for a review', icon: Icons.rate_review_outlined, [
+            if (link.isEmpty)
+              const Text('Run the Local SEO check first so we can find your Google review link.')
+            else ...[
+              const Text('Send your customer a one-tap link to leave a Google review. '
+                  'Send it on the day of the visit for the best results.'),
+              const SizedBox(height: 8),
+              SelectableText(link, style: Theme.of(context).textTheme.bodySmall),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                FilledButton.icon(
+                  onPressed: () => _askDialog(context, id, biz, link),
+                  icon: const Icon(Icons.send),
+                  label: const Text('Send a review request'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: link));
+                    _toast(context, 'Review link copied');
+                  },
+                  icon: const Icon(Icons.copy, size: 18),
+                  label: const Text('Copy link'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => openPage(context, 'Review QR Card', ReviewCardScreen(uid: uid)),
+                  icon: const Icon(Icons.qr_code_2, size: 18),
+                  label: const Text('QR card'),
+                ),
+              ]),
+            ],
+          ]),
+          _Section('Latest Google reviews', icon: Icons.reviews_outlined, [
+            if (reviews.isEmpty)
+              const Text('Reviews show here after the next Local SEO check (every Monday).')
+            else
+              for (final r in reviews)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    color: (r['rating'] ?? 5) <= 2
+                        ? Colors.red.withOpacity(0.08)
+                        : Theme.of(context).colorScheme.surfaceContainerHighest,
+                  ),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(children: [
+                      Expanded(child: Text('${r['author']}', style: const TextStyle(fontWeight: FontWeight.w600))),
+                      _Stars((r['rating'] ?? 0) as num),
+                    ]),
+                    if ('${r['when']}'.isNotEmpty)
+                      Text('${r['when']}', style: Theme.of(context).textTheme.bodySmall),
+                    const SizedBox(height: 6),
+                    Text('${r['text']}'.isEmpty ? '(No written review)' : '${r['text']}'),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        onPressed: () => _aiReply(context, id, r),
+                        icon: const Icon(Icons.auto_awesome, size: 18),
+                        label: const Text('AI reply'),
+                      ),
+                    ),
+                  ]),
+                ),
+            const Text('Google shows us the 5 most recent reviews. Any new 1 or 2 star review '
+                'is flagged in your alerts straight away.'),
+          ]),
+        ]);
+      },
+    );
+  }
+
+  static Future<void> _aiReply(BuildContext context, String uid, Map<String, dynamic> r) async {
+    _toast(context, 'Writing a reply...');
+    try {
+      final j = await _callApi('aiWrite', {
+        'uid': uid,
+        'mode': 'reviewReply',
+        'rating': r['rating'],
+        'author': r['author'],
+        'text': r['text'],
+      });
+      if (!context.mounted) return;
+      await _showDraft(context, 'Reply to ${r['author']}', '${j['text']}', extra: [
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () => _openUrl(context, 'https://business.google.com/reviews'),
+            icon: const Icon(Icons.open_in_new, size: 18),
+            label: const Text('Open Google reviews to paste it'),
+          ),
+        ),
+      ]);
+    } catch (e) {
+      if (context.mounted) _toast(context, _err(e));
+    }
+  }
+
+  static Future<void> _askDialog(BuildContext context, String uid, String biz, String link) async {
+    final name = TextEditingController();
+    final phone = TextEditingController();
+    final msg = TextEditingController(
+        text: 'Hi {name}, thank you for choosing $biz today. If you have a minute, '
+            'a quick Google review would really help us: {link}');
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Send a review request'),
+          content: SizedBox(
+            width: 480,
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                TextField(controller: name, decoration: const InputDecoration(labelText: 'Customer name')),
+                TextField(controller: phone, keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(labelText: 'Mobile number')),
+                const SizedBox(height: 8),
+                TextField(controller: msg, maxLines: 5,
+                    decoration: const InputDecoration(labelText: 'Message', border: OutlineInputBorder())),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () async {
+                      try {
+                        final j = await _callApi('aiWrite', {'uid': uid, 'mode': 'reviewAsk'});
+                        setS(() => msg.text = '${j['text']}');
+                      } catch (e) {
+                        if (ctx.mounted) _toast(ctx, _err(e));
+                      }
+                    },
+                    icon: const Icon(Icons.auto_awesome, size: 18),
+                    label: const Text('Write it with AI'),
+                  ),
+                ),
+              ]),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            OutlinedButton.icon(
+              onPressed: () {
+                if (phone.text.trim().isEmpty) return _toast(ctx, 'Add a mobile number.');
+                final text = msg.text.replaceAll('{name}', name.text.trim().split(' ').first).replaceAll('{link}', link);
+                _sendSms(ctx, phone.text.trim(), text);
+                logActivity(uid, 'Review request sent by text to ${name.text.trim()}.');
+              },
+              icon: const Icon(Icons.sms_outlined, size: 18),
+              label: const Text('Text'),
+            ),
+            FilledButton.icon(
+              onPressed: () {
+                if (phone.text.trim().isEmpty) return _toast(ctx, 'Add a mobile number.');
+                final text = msg.text.replaceAll('{name}', name.text.trim().split(' ').first).replaceAll('{link}', link);
+                _sendWhatsApp(ctx, phone.text.trim(), text);
+                logActivity(uid, 'Review request sent on WhatsApp to ${name.text.trim()}.');
+              },
+              icon: const Icon(Icons.chat, size: 18),
+              label: const Text('WhatsApp'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 3 + 4. Customer list, offers and referrals.
+class CustomerListScreen extends StatefulWidget {
+  const CustomerListScreen({super.key, this.uid});
+  final String? uid;
+  @override
+  State<CustomerListScreen> createState() => _CustomerListScreenState();
+}
+
+class _CustomerListScreenState extends State<CustomerListScreen> {
+  final _offer = TextEditingController();
+  String _search = '';
+
+  String get _id => widget.uid ?? _me();
+
+  Future<void> _writeOffer() async {
+    final idea = await _ask(context, 'What is the offer?', 'e.g. 20% off food every Tuesday in January');
+    if (idea == null || idea.trim().length < 3) return;
+    try {
+      final j = await _callApi('aiWrite', {'uid': _id, 'mode': 'offer', 'idea': idea});
+      setState(() => _offer.text = '${j['text']}');
+    } catch (e) {
+      if (mounted) _toast(context, _err(e));
+    }
+  }
+
+  Future<void> _addCustomer() async {
+    final name = TextEditingController(), phone = TextEditingController(), email = TextEditingController();
+    var consent = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Add a customer'),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(controller: name, decoration: const InputDecoration(labelText: 'Name')),
+            TextField(controller: phone, keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(labelText: 'Mobile')),
+            TextField(controller: email, keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(labelText: 'Email (optional)')),
+            CheckboxListTile(
+              value: consent,
+              onChanged: (v) => setS(() => consent = v ?? false),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('The customer agreed to get offers by WhatsApp, text or email'),
+            ),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Add')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    if (!consent) return _toast(context, 'Only add customers who agreed to get offers.');
+    if (name.text.trim().isEmpty || (phone.text.trim().isEmpty && email.text.trim().isEmpty)) {
+      return _toast(context, 'Add a name and a mobile or email.');
+    }
+    final code = (DateTime.now().millisecondsSinceEpoch.toRadixString(36).toUpperCase()).substring(2, 8);
+    try {
+      await _user(_id).collection('customers').add({
+        'name': name.text.trim(),
+        'phone': phone.text.trim(),
+        'email': email.text.trim().toLowerCase(),
+        'key': phone.text.trim().isNotEmpty ? phone.text.trim() : email.text.trim().toLowerCase(),
+        'code': code,
+        'referredBy': '',
+        'referrals': 0,
+        'consent': true,
+        'source': 'added by ${_myEmail()}',
+        'at': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      if (mounted) _toast(context, 'Could not save: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final link = joinLink(_id);
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _user(_id).collection('customers').orderBy('at', descending: true).limit(500).snapshots(),
+      builder: (context, snap) {
+        final all = snap.data?.docs ?? const [];
+        final active = all.where((d) => d.data()['optedOut'] != true).toList();
+        final now = DateTime.now();
+        final thisMonth = active.where((d) {
+          final at = d.data()['at'];
+          return at is Timestamp && at.toDate().year == now.year && at.toDate().month == now.month;
+        }).length;
+        final referred = active.where((d) => '${d.data()['referredBy'] ?? ''}'.isNotEmpty).length;
+        final shown = active
+            .where((d) => _search.isEmpty ||
+                '${d.data()['name']} ${d.data()['phone']}'.toLowerCase().contains(_search))
+            .toList();
+        final top = [...active]
+          ..sort((a, b) => ((b.data()['referrals'] ?? 0) as num).compareTo((a.data()['referrals'] ?? 0) as num));
+        return ListView(padding: const EdgeInsets.all(16), children: [
+          _Metrics([
+            ('Customers on list', '${active.length}', ''),
+            ('Joined this month', '$thisMonth', ''),
+            ('Came from a friend', '$referred', ''),
+          ]),
+          const SizedBox(height: 12),
+          _Section('Grow your list', icon: Icons.group_add_outlined, [
+            const Text('Customers scan this QR code or open the link to join your offers list. '
+                'Each one gets a personal code to share with friends.'),
+            const SizedBox(height: 10),
+            Center(
+              child: Container(
+                color: Colors.white,
+                padding: const EdgeInsets.all(8),
+                child: QrImageView(data: link, size: 160),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SelectableText(link, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall),
+            Wrap(alignment: WrapAlignment.center, spacing: 8, children: [
+              TextButton.icon(
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: link));
+                  _toast(context, 'Join link copied');
+                },
+                icon: const Icon(Icons.copy, size: 18),
+                label: const Text('Copy link'),
+              ),
+              TextButton.icon(
+                onPressed: _addCustomer,
+                icon: const Icon(Icons.person_add_alt, size: 18),
+                label: const Text('Add by hand'),
+              ),
+            ]),
+          ]),
+          _Section('Send an offer', icon: Icons.local_offer_outlined, [
+            TextField(
+              controller: _offer,
+              maxLines: 4,
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                hintText: 'Hi {name}, this Tuesday get 20% off... Reply STOP to opt out.',
+              ),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: _writeOffer,
+                icon: const Icon(Icons.auto_awesome, size: 18),
+                label: const Text('Write it with AI'),
+              ),
+            ),
+            const Text('Then tap WhatsApp or Text next to each customer below. '
+                '{name} is filled in for you. Always keep "Reply STOP to opt out".'),
+          ]),
+          if (top.isNotEmpty && ((top.first.data()['referrals'] ?? 0) as num) > 0)
+            _Section('Top referrers', icon: Icons.emoji_events_outlined, [
+              for (final d in top.take(5).where((d) => ((d.data()['referrals'] ?? 0) as num) > 0))
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.star, color: Colors.amber),
+                  title: Text('${d.data()['name']}'),
+                  trailing: Text('${d.data()['referrals']} friends'),
+                ),
+              const Text('Give both the customer and their friend a reward, for example a free dessert or 10% off.'),
+            ]),
+          _Section('Customers (${active.length})', icon: Icons.people_outline, [
+            TextField(
+              decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Search'),
+              onChanged: (v) => setState(() => _search = v.toLowerCase()),
+            ),
+            if (snap.connectionState == ConnectionState.waiting)
+              const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator()))
+            else if (shown.isEmpty)
+              const Padding(padding: EdgeInsets.all(12), child: Text('No customers yet. Share the join link to start.'))
+            else
+              for (final d in shown)
+                _CustomerTile(uid: _id, doc: d, offer: _offer.text),
+          ]),
+        ]);
+      },
+    );
+  }
+}
+
+class _CustomerTile extends StatelessWidget {
+  const _CustomerTile({required this.uid, required this.doc, required this.offer});
+  final String uid;
+  final QueryDocumentSnapshot<Map<String, dynamic>> doc;
+  final String offer;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = doc.data();
+    final phone = '${c['phone'] ?? ''}';
+    final first = '${c['name'] ?? ''}'.split(' ').first;
+    final text = offer.replaceAll('{name}', first);
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text('${c['name']}'),
+      subtitle: Text([
+        if (phone.isNotEmpty) phone,
+        if ('${c['email'] ?? ''}'.isNotEmpty) '${c['email']}',
+        'Code ${c['code']}',
+        if (((c['referrals'] ?? 0) as num) > 0) '${c['referrals']} friends',
+        if ('${c['birthday'] ?? ''}'.isNotEmpty) 'Birthday ${c['birthday']}',
+      ].join(' · ')),
+      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (phone.isNotEmpty) ...[
+          IconButton(
+            tooltip: 'WhatsApp',
+            icon: const Icon(Icons.chat, color: Color(0xFF25D366)),
+            onPressed: offer.trim().isEmpty
+                ? () => _toast(context, 'Write the offer first.')
+                : () => _sendWhatsApp(context, phone, text),
+          ),
+          IconButton(
+            tooltip: 'Text',
+            icon: const Icon(Icons.sms_outlined),
+            onPressed: offer.trim().isEmpty
+                ? () => _toast(context, 'Write the offer first.')
+                : () => _sendSms(context, phone, text),
+          ),
+        ],
+        PopupMenuButton<String>(
+          onSelected: (v) async {
+            if (v == 'share') {
+              final l = joinLink(uid, ref: '${c['code']}');
+              Clipboard.setData(ClipboardData(text: l));
+              _toast(context, 'Friend link copied. Send it to ${c['name']}.');
+            } else if (v == 'stop') {
+              await doc.reference.update({'optedOut': true});
+              await logActivity(uid, '${c['name']} opted out of offers.');
+            }
+          },
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 'share', child: Text('Copy their friend link')),
+            PopupMenuItem(value: 'stop', child: Text('Opted out (STOP)')),
+          ],
+        ),
+      ]),
+    );
+  }
+}
+
+Future<String?> _ask(BuildContext context, String title, String hint) {
+  final c = TextEditingController();
+  return showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: Text(title),
+      content: TextField(controller: c, autofocus: true, maxLines: 3,
+          decoration: InputDecoration(hintText: hint)),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('OK')),
+      ],
+    ),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 5. Seasonal campaign calendar.
+class _Moment {
+  const _Moment(this.date, this.name, this.idea, {this.food = false, this.approx = false});
+  final String date;
+  final String name;
+  final String idea;
+  final bool food;
+  final bool approx;
+}
+
+const _moments = <_Moment>[
+  _Moment('2026-12-25', 'Christmas Day', 'Christmas opening hours, festive menu or gift ideas, and a warm thank-you to customers'),
+  _Moment('2026-12-26', 'Boxing Day', 'Boxing Day offer or opening hours'),
+  _Moment('2026-12-31', 'New Year\'s Eve', 'New Year\'s Eve plans, bookings and thank you for the year'),
+  _Moment('2027-01-05', 'New Year, new you', 'A fresh start offer for January'),
+  _Moment('2027-01-25', 'Burns Night', 'Burns Night special', food: true),
+  _Moment('2027-02-06', 'Chinese New Year', 'Celebrate Chinese New Year with customers'),
+  _Moment('2027-02-09', 'Pancake Day', 'Pancake Day treat', food: true),
+  _Moment('2027-02-14', 'Valentine\'s Day', 'Valentine\'s Day offer for couples, book early'),
+  _Moment('2027-03-07', 'Mother\'s Day (UK)', 'Treat Mum: Mother\'s Day offer or gift'),
+  _Moment('2027-03-10', 'Eid al-Fitr', 'Eid Mubarak greetings and Eid offer', approx: true),
+  _Moment('2027-03-17', 'St Patrick\'s Day', 'St Patrick\'s Day fun post'),
+  _Moment('2027-03-22', 'Holi', 'Happy Holi, festival of colours', approx: true),
+  _Moment('2027-03-28', 'Easter Sunday', 'Easter opening hours and Easter offer'),
+  _Moment('2027-04-14', 'Tamil New Year and Vaisakhi', 'New Year greetings and festive special'),
+  _Moment('2027-05-03', 'Early May bank holiday', 'Bank holiday weekend opening hours and offer'),
+  _Moment('2027-05-17', 'Eid al-Adha', 'Eid al-Adha greetings', approx: true),
+  _Moment('2027-05-31', 'Spring bank holiday', 'Bank holiday opening hours and offer'),
+  _Moment('2027-06-20', 'Father\'s Day', 'Treat Dad: Father\'s Day offer'),
+  _Moment('2027-07-23', 'School summer holidays', 'Summer holiday offer for families'),
+  _Moment('2027-08-30', 'Summer bank holiday', 'Last summer bank holiday offer'),
+  _Moment('2027-09-06', 'Back to school', 'Back to school or back to work offer'),
+  _Moment('2027-10-29', 'Diwali', 'Happy Diwali greetings and festive special', approx: true),
+  _Moment('2027-10-31', 'Halloween', 'Halloween fun post or spooky special'),
+  _Moment('2027-11-05', 'Bonfire Night', 'Bonfire Night post'),
+  _Moment('2027-11-26', 'Black Friday', 'Black Friday offer, limited time'),
+  _Moment('2027-12-25', 'Christmas Day', 'Christmas opening hours and festive menu or gift ideas'),
+];
+
+class SeasonalCampaignsScreen extends StatefulWidget {
+  const SeasonalCampaignsScreen({super.key, this.uid});
+  final String? uid;
+  @override
+  State<SeasonalCampaignsScreen> createState() => _SeasonalCampaignsScreenState();
+}
+
+class _SeasonalCampaignsScreenState extends State<SeasonalCampaignsScreen> {
+  final Set<String> _busy = {};
+  String get _id => widget.uid ?? _me();
+
+  Future<void> _make(_Moment m) async {
+    setState(() => _busy.add(m.date + m.name));
+    try {
+      final d = DateTime.parse(m.date).subtract(const Duration(days: 5));
+      final today = DateTime.now();
+      final when = d.isBefore(today) ? today : d;
+      final j = await _callApi('aiCaption', {'uid': _id, 'topic': m.idea, 'tone': 'friendly'});
+      await _user(_id).collection('posts').add({
+        'topic': '${m.name}: ${m.idea}',
+        'caption': '${j['caption']}',
+        'date': when.toIso8601String().substring(0, 10),
+        'status': _isStaffSide ? 'review' : 'draft',
+        'createdBy': _myEmail(),
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      await logActivity(_id, 'Seasonal post made for ${m.name}.');
+      if (mounted) _toast(context, '${m.name} post added to the Content Calendar.');
+    } catch (e) {
+      if (mounted) _toast(context, _err(e));
+    } finally {
+      if (mounted) setState(() => _busy.remove(m.date + m.name));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(_id).snapshots(),
+      builder: (context, snap) {
+        final u = snap.data?.data() ?? {};
+        final type = '${u['businessType'] ?? (u['seoData'] as Map?)?['kind'] ?? ''}'.toLowerCase();
+        final food = ['restaurant', 'takeaway', 'cafe', 'food', 'bakery', 'bar', 'pub']
+            .any(type.contains);
+        final today = DateTime.now().toIso8601String().substring(0, 10);
+        final list = _moments.where((m) => m.date.compareTo(today) >= 0 && (!m.food || food)).toList();
+        return ListView(padding: const EdgeInsets.all(16), children: [
+          const Text('Big days coming up. Tap "Make post" and AI writes it and puts it in your '
+              'Content Calendar 5 days before, ready to check and approve.'),
+          const SizedBox(height: 12),
+          for (final m in list)
+            Card(
+              child: ListTile(
+                leading: CircleAvatar(
+                  child: Text(m.date.substring(8), style: const TextStyle(fontWeight: FontWeight.bold)),
+                ),
+                title: Text(m.name),
+                subtitle: Text('${_monthName(m.date)}${m.approx ? ' (date may move by a day)' : ''}\n${m.idea}'),
+                isThreeLine: true,
+                trailing: _busy.contains(m.date + m.name)
+                    ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
+                    : TextButton(onPressed: () => _make(m), child: const Text('Make post')),
+              ),
+            ),
+        ]);
+      },
+    );
+  }
+}
+
+String _monthName(String iso) {
+  const m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  final d = DateTime.parse(iso);
+  return '${d.day} ${m[d.month - 1]} ${d.year}';
+}
+
+// ---------------------------------------------------------------------------
+// 6. Map rank grid.
+class MapGridScreen extends StatefulWidget {
+  const MapGridScreen({super.key, this.uid});
+  final String? uid;
+  @override
+  State<MapGridScreen> createState() => _MapGridScreenState();
+}
+
+class _MapGridScreenState extends State<MapGridScreen> {
+  bool _running = false;
+  String get _id => widget.uid ?? _me();
+
+  Future<void> _run() async {
+    setState(() => _running = true);
+    try {
+      await _callApi('localSeo', {'uid': _id});
+      if (mounted) _toast(context, 'New map check done.');
+    } catch (e) {
+      if (mounted) _toast(context, _err(e));
+    } finally {
+      if (mounted) setState(() => _running = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(_id).snapshots(),
+      builder: (context, snap) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: _user(_id).collection('seoHistory').orderBy('at').limitToLast(8).snapshots(),
+        builder: (context, hSnap) {
+          final u = snap.data?.data() ?? {};
+          final d = (u['seoData'] as Map?)?.cast<String, dynamic>();
+          final hist = (hSnap.data?.docs ?? const []).map((x) => (x.id, x.data())).toList();
+          return ListView(padding: const EdgeInsets.all(16), children: [
+            const Text('We search Google Maps from 25 spots about 1 mile around the business, '
+                'like customers do on their phones. Green = top 3, yellow = top 10, '
+                'orange = lower, grey = not in the top 20.'),
+            const SizedBox(height: 12),
+            if (d == null)
+              const Text('No map check yet. Add the business name and area in Local SEO, then run it.')
+            else ...[
+              _Metrics([
+                ('Map visibility', '${d['mapScore'] ?? '-'}/100', ''),
+                ('Top-3 spots', '${d['top3'] ?? '-'} of ${d['total'] ?? '-'}', ''),
+                ('Top-10 spots', '${d['top10'] ?? '-'}', ''),
+              ]),
+              const SizedBox(height: 12),
+              SeoHeatmap(data: d),
+            ],
+            if (hist.length > 1)
+              _Section('Map visibility by week', icon: Icons.show_chart, [
+                for (final h in hist.reversed)
+                  Row(children: [
+                    SizedBox(width: 96, child: Text(h.$1)),
+                    Expanded(
+                      child: LinearProgressIndicator(
+                        value: (((h.$2['mapScore'] ?? 0) as num) / 100).clamp(0, 1).toDouble(),
+                        minHeight: 10,
+                      ),
+                    ),
+                    SizedBox(width: 48, child: Text('  ${h.$2['mapScore'] ?? 0}')),
+                  ]),
+              ]),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: _running ? null : _run,
+              icon: _running
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.refresh),
+              label: Text(_running ? 'Checking 25 spots... about 1 minute' : 'Run a new map check'),
+            ),
+            const SizedBox(height: 6),
+            const Text('It also runs by itself every Monday.', textAlign: TextAlign.center),
+          ]);
+        },
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 7. AI search check.
+class AiSearchScreen extends StatefulWidget {
+  const AiSearchScreen({super.key, this.uid});
+  final String? uid;
+  @override
+  State<AiSearchScreen> createState() => _AiSearchScreenState();
+}
+
+class _AiSearchScreenState extends State<AiSearchScreen> {
+  bool _running = false;
+  String get _id => widget.uid ?? _me();
+
+  Future<void> _run() async {
+    setState(() => _running = true);
+    try {
+      await _callApi('aiVisibility', {'uid': _id});
+    } catch (e) {
+      if (mounted) _toast(context, _err(e));
+    } finally {
+      if (mounted) setState(() => _running = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(_id).snapshots(),
+      builder: (context, snap) {
+        final v = (snap.data?.data()?['aiVisibility'] as Map?) ?? const {};
+        final results = ((v['results'] as List?) ?? const []).map((e) => (e as Map)).toList();
+        final tips = ((v['tips'] as List?) ?? const []).map((e) => '$e').toList();
+        return ListView(padding: const EdgeInsets.all(16), children: [
+          const Text('More people now ask AI tools like ChatGPT, Gemini and Google AI Mode where to go. '
+              'We ask Google\'s AI the questions customers ask, and check if it recommends this business.'),
+          const SizedBox(height: 12),
+          if (results.isNotEmpty) ...[
+            _Metrics([
+              ('AI visibility', '${v['score'] ?? 0}/100', ''),
+              ('Recommended in', '${results.where((r) => r['mentioned'] == true).length} of ${results.length} answers', ''),
+            ]),
+            if (v['at'] is Timestamp) _Note('Checked ${_when(v['at'])}'),
+            const SizedBox(height: 8),
+            for (final r in results)
+              Card(
+                child: ExpansionTile(
+                  leading: Icon(r['mentioned'] == true ? Icons.check_circle : Icons.cancel,
+                      color: r['mentioned'] == true ? Colors.green : Colors.red),
+                  title: Text('${r['q']}'),
+                  subtitle: Text(r['mentioned'] == true
+                      ? ('${r['line']}'.isEmpty ? 'You were recommended.' : '${r['line']}')
+                      : 'Not recommended in this answer.'),
+                  childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                  children: [
+                    Text('${r['answer']}'),
+                    for (final s in ((r['sources'] as List?) ?? const []))
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton(
+                          onPressed: () => _openUrl(context, '${(s as Map)['uri']}'),
+                          child: Text('Source: ${s['title']}'),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            if (tips.isNotEmpty)
+              _Section('How to get recommended more', icon: Icons.tips_and_updates_outlined, [
+                for (var i = 0; i < tips.length; i++) Text('${i + 1}. ${tips[i]}\n'),
+              ]),
+          ],
+          FilledButton.icon(
+            onPressed: _running ? null : _run,
+            icon: _running
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.auto_awesome),
+            label: Text(_running ? 'Asking the AI... about 30 seconds' : 'Run AI search check'),
+          ),
+        ]);
+      },
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 8. Competitor watch.
+class CompetitorWatchScreen extends StatelessWidget {
+  const CompetitorWatchScreen({super.key, this.uid});
+  final String? uid;
+
+  @override
+  Widget build(BuildContext context) {
+    final id = uid ?? _me();
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(id).snapshots(),
+      builder: (context, snap) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: _user(id).collection('seoHistory').orderBy('at').limitToLast(6).snapshots(),
+        builder: (context, hSnap) {
+          final u = snap.data?.data() ?? {};
+          final d = (u['seoData'] as Map?) ?? const {};
+          final comps = ((d['competitors'] as List?) ?? const []).map((e) => (e as Map)).toList();
+          final alerts = (u['seoAlerts'] as List?) ?? const [];
+          final hist = (hSnap.data?.docs ?? const [])
+              .map((x) => x.data())
+              .where((h) => h['competitors'] is List)
+              .toList();
+          final base = hist.length > 1 ? hist.first : null;
+          final before = {
+            for (final c in ((base?['competitors'] as List?) ?? const []))
+              '${(c as Map)['name']}': c
+          };
+          String diff(Map c, String k) {
+            final b = before['${c['name']}'];
+            if (b == null || b[k] is! num || c[k] is! num) return '';
+            final n = (c[k] as num) - (b[k] as num);
+            if (n == 0) return '';
+            final s = n is double ? n.toStringAsFixed(1) : '$n';
+            return n > 0 ? ' (+$s)' : ' ($s)';
+          }
+
+          return ListView(padding: const EdgeInsets.all(16), children: [
+            const Text('The businesses that show in the top 3 on Google Maps most often near you, '
+                'updated every Monday.'),
+            const SizedBox(height: 12),
+            if (alerts.isNotEmpty) SeoAlertsCard(alerts: alerts),
+            if (comps.isEmpty)
+              const Text('No data yet. It appears after the first Local SEO check.')
+            else
+              _Section(
+                  base == null ? 'Local competitors' : 'Local competitors (change since ${hist.first['at'] is Timestamp ? _when(hist.first['at']) : 'first check'})',
+                  icon: Icons.leaderboard_outlined,
+                  [
+                    for (final c in comps)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(12),
+                          color: c['you'] == true
+                              ? Theme.of(context).colorScheme.primaryContainer
+                              : Theme.of(context).colorScheme.surfaceContainerHighest,
+                        ),
+                        child: Row(children: [
+                          Expanded(
+                            child: Text(c['you'] == true ? '${c['name']} (you)' : '${c['name']}',
+                                style: TextStyle(fontWeight: c['you'] == true ? FontWeight.bold : FontWeight.w500)),
+                          ),
+                          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                            Text('Top 3 in ${c['spots']} spots${diff(c, 'spots')}'),
+                            Text('★ ${c['rating'] ?? '-'}${diff(c, 'rating')} · ${c['reviews'] ?? 0} reviews${diff(c, 'reviews')}',
+                                style: Theme.of(context).textTheme.bodySmall),
+                          ]),
+                        ]),
+                      ),
+                  ]),
+            _Section('How to beat them', icon: Icons.flag_outlined, const [
+              Text('1. Get more reviews than the business above you each month (use Reviews and the QR card).'),
+              Text('2. Post on Google every 2 to 3 days (Content Calendar does this).'),
+              Text('3. Add new photos every week.'),
+              Text('4. Keep your details the same on every listing site (Listings).'),
+            ]),
+          ]);
+        },
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Monthly results for services with no automatic data yet.
+// The team types the figures; the client sees them with change from last month.
+const serviceResultFields = <String, List<String>>{
+  'delivery_apps': ['Online orders', 'Table bookings', 'Delivery app rating'],
+  'website_seo': ['Website visits', 'Google search clicks', 'Calls from website'],
+  'whatsapp_orders': ['Messages sent', 'Orders from WhatsApp'],
+  'virtual_tour': ['Tour views', 'Photos added'],
+  'paid_ads': ['Ad spend £', 'Clicks', 'Leads or bookings'],
+  'press_creators': ['Creator visits', 'Articles and mentions', 'People reached'],
+};
+
+class ServiceResultsBlock extends StatelessWidget {
+  const ServiceResultsBlock({super.key, required this.uid, required this.sid});
+  final String uid;
+  final String sid;
+
+  static String _month(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}';
+
+  @override
+  Widget build(BuildContext context) {
+    final fields = serviceResultFields[sid] ?? const [];
+    final now = DateTime.now();
+    final m = _month(now), pm = _month(DateTime(now.year, now.month - 1));
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _user(uid).collection('results').where('sid', isEqualTo: sid).snapshots(),
+      builder: (context, snap) {
+        final by = {for (final d in snap.data?.docs ?? const []) '${d.data()['month']}': d.data()};
+        final cur = (by[m]?['values'] as Map?) ?? const {};
+        final prev = (by[pm]?['values'] as Map?) ?? const {};
+        final shown = cur.isNotEmpty ? cur : prev;
+        final label = cur.isNotEmpty ? 'This month' : (prev.isNotEmpty ? 'Last month' : '');
+        String chg(String f) {
+          if (cur.isEmpty) return '';
+          final a = prev[f], b = cur[f];
+          if (a is! num || b is! num) return '';
+          final n = b - a;
+          if (n == 0) return 'no change';
+          final s = n % 1 == 0 ? '${n.toInt()}' : n.toStringAsFixed(1);
+          return n > 0 ? '+$s' : s;
+        }
+
+        final items = <(String, String, String)>[
+          for (final f in fields)
+            if (shown[f] is num) (f, _fmt(shown[f] as num), chg(f)),
+        ];
+        if (sid == 'paid_ads' && shown['Ad spend £'] is num && shown['Leads or bookings'] is num &&
+            (shown['Leads or bookings'] as num) > 0) {
+          items.add(('Cost per lead', '£${((shown['Ad spend £'] as num) / (shown['Leads or bookings'] as num)).toStringAsFixed(2)}', ''));
+        }
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (items.isNotEmpty) ...[
+            Text(label, style: Theme.of(context).textTheme.labelLarge),
+            const SizedBox(height: 6),
+            _Metrics(items),
+            if (by[cur.isNotEmpty ? m : pm]?['note'] != null &&
+                '${by[cur.isNotEmpty ? m : pm]!['note']}'.isNotEmpty)
+              _Note('${by[cur.isNotEmpty ? m : pm]!['note']}'),
+          ] else
+            _Note(_isStaffSide
+                ? 'No results entered yet. Tap "Update results" to add this month\'s figures.'
+                : 'Your team adds this month\'s figures here. Message us any time to ask how it is going.'),
+          if (_isStaffSide)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => _edit(context, fields, by[m]),
+                icon: const Icon(Icons.edit_note),
+                label: const Text('Update results'),
+              ),
+            ),
+        ]);
+      },
+    );
+  }
+
+  static String _fmt(num n) => n % 1 == 0 ? '${n.toInt()}' : n.toStringAsFixed(1);
+
+  Future<void> _edit(BuildContext context, List<String> fields, Map<String, dynamic>? cur) async {
+    final vals = (cur?['values'] as Map?) ?? const {};
+    final ctrls = {
+      for (final f in fields)
+        f: TextEditingController(text: vals[f] is num ? _fmt(vals[f] as num) : '')
+    };
+    final note = TextEditingController(text: '${cur?['note'] ?? ''}');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('This month\'s results'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            for (final f in fields)
+              TextField(
+                controller: ctrls[f],
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(labelText: f),
+              ),
+            TextField(controller: note, maxLines: 2,
+                decoration: const InputDecoration(labelText: 'Note for the client (optional)')),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final values = <String, num>{};
+    for (final f in fields) {
+      final n = num.tryParse(ctrls[f]!.text.replaceAll(RegExp(r'[£,\s]'), ''));
+      if (n != null) values[f] = n;
+    }
+    final m = _month(DateTime.now());
+    try {
+      await _user(uid).collection('results').doc('${sid}_$m').set({
+        'sid': sid,
+        'month': m,
+        'values': values,
+        'note': note.text.trim(),
+        'by': _myEmail(),
+        'at': FieldValue.serverTimestamp(),
+      });
+      await logActivity(uid, 'Monthly results updated for ${serviceCatalog.firstWhere((s) => s.id == sid, orElse: () => serviceCatalog.first).name}.');
+    } catch (e) {
+      if (context.mounted) _toast(context, 'Could not save: $e');
+    }
+  }
+}
+
+/// WhatsApp card: customer list numbers plus team figures.
+class _WhatsAppResults extends StatelessWidget {
+  const _WhatsAppResults({required this.uid});
+  final String uid;
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _user(uid).collection('customers').limit(1000).snapshots(),
+      builder: (context, snap) {
+        final docs = (snap.data?.docs ?? const []).where((d) => d.data()['optedOut'] != true).toList();
+        final now = DateTime.now();
+        final month = docs.where((d) {
+          final at = d.data()['at'];
+          return at is Timestamp && at.toDate().year == now.year && at.toDate().month == now.month;
+        }).length;
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          _Metrics([
+            ('Customers on list', '${docs.length}', ''),
+            ('Joined this month', '$month', ''),
+          ]),
+          const SizedBox(height: 8),
+          ServiceResultsBlock(uid: uid, sid: 'whatsapp_orders'),
+        ]);
+      },
+    );
+  }
+}
