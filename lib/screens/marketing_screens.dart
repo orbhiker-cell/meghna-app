@@ -464,7 +464,17 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
                 icon: const Icon(Icons.person_add_alt, size: 18),
                 label: const Text('Add by hand'),
               ),
+              TextButton.icon(
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: customersCsv(all.map((d) => d.data()).toList())));
+                  _toast(context, 'Customer list copied as CSV. Paste it into Excel or Google Sheets.');
+                },
+                icon: const Icon(Icons.download_outlined, size: 18),
+                label: const Text('Export (CSV)'),
+              ),
             ]),
+            const Text('Loyalty: tap ⋮ next to a customer and "Add a visit stamp". Every '
+                '$loyaltyTarget stamps earns a reward.', textAlign: TextAlign.center),
           ]),
           _Section('Send an offer', icon: Icons.local_offer_outlined, [
             TextField(
@@ -517,6 +527,21 @@ class _CustomerListScreenState extends State<CustomerListScreen> {
   }
 }
 
+/// Visits needed for a loyalty reward.
+const loyaltyTarget = 10;
+
+/// Customer list as CSV text (for export or a data request).
+String customersCsv(List<Map<String, dynamic>> rows) {
+  String q(Object? v) => '"${'${v ?? ''}'.replaceAll('"', '""')}"';
+  final b = StringBuffer('Name,Phone,Email,Birthday,Code,Referred by,Friends referred,Stamps,Opted out,Joined\n');
+  for (final c in rows) {
+    final at = c['at'] is Timestamp ? (c['at'] as Timestamp).toDate().toIso8601String().substring(0, 10) : '';
+    b.writeln([c['name'], c['phone'], c['email'], c['birthday'], c['code'], c['referredBy'], c['referrals'] ?? 0,
+      c['stamps'] ?? 0, c['optedOut'] == true ? 'yes' : 'no', at].map(q).join(','));
+  }
+  return b.toString();
+}
+
 class _CustomerTile extends StatelessWidget {
   const _CustomerTile({required this.uid, required this.doc, required this.offer});
   final String uid;
@@ -538,6 +563,9 @@ class _CustomerTile extends StatelessWidget {
         'Code ${c['code']}',
         if (((c['referrals'] ?? 0) as num) > 0) '${c['referrals']} friends',
         if ('${c['birthday'] ?? ''}'.isNotEmpty) 'Birthday ${c['birthday']}',
+        if (((c['stamps'] ?? 0) as num) > 0)
+          '☕ ${((c['stamps'] ?? 0) as num).toInt() % loyaltyTarget}/$loyaltyTarget stamps'
+          '${((c['stamps'] ?? 0) as num).toInt() ~/ loyaltyTarget > 0 ? ' · ${((c['stamps'] ?? 0) as num).toInt() ~/ loyaltyTarget} rewards' : ''}',
       ].join(' · ')),
       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
         if (phone.isNotEmpty) ...[
@@ -558,7 +586,15 @@ class _CustomerTile extends StatelessWidget {
         ],
         PopupMenuButton<String>(
           onSelected: (v) async {
-            if (v == 'share') {
+            if (v == 'stamp') {
+              final n = ((c['stamps'] ?? 0) as num).toInt() + 1;
+              await doc.reference.update({'stamps': n});
+              if (context.mounted) {
+                _toast(context, n % loyaltyTarget == 0
+                    ? '🎉 ${c['name']} earned a reward! Give them their treat.'
+                    : 'Stamp added: ${n % loyaltyTarget}/$loyaltyTarget');
+              }
+            } else if (v == 'share') {
               final l = joinLink(uid, ref: '${c['code']}');
               Clipboard.setData(ClipboardData(text: l));
               _toast(context, 'Friend link copied. Send it to ${c['name']}.');
@@ -568,6 +604,7 @@ class _CustomerTile extends StatelessWidget {
             }
           },
           itemBuilder: (_) => const [
+            PopupMenuItem(value: 'stamp', child: Text('Add a visit stamp')),
             PopupMenuItem(value: 'share', child: Text('Copy their friend link')),
             PopupMenuItem(value: 'stop', child: Text('Opted out (STOP)')),
           ],
@@ -2126,6 +2163,517 @@ class OrdersSummaryCard extends StatelessWidget {
             ('Day (${_OnlineOrdersScreenState.periodLabel(latest, 'day')})', _money(cur, day.$2), '${day.$1} orders'),
             ('This week', _money(cur, week.$2), '${week.$1} orders'),
             ('This month', _money(cur, month.$2), '${month.$1} orders'),
+          ]);
+        },
+      ),
+    );
+  }
+}
+
+// ===========================================================================
+// Weekly AI action plan card (top of My Services; also a client tool).
+class ActionPlanCard extends StatefulWidget {
+  const ActionPlanCard({super.key, this.uid});
+  final String? uid;
+  @override
+  State<ActionPlanCard> createState() => _ActionPlanCardState();
+}
+
+class _ActionPlanCardState extends State<ActionPlanCard> {
+  bool _busy = false;
+  String get _id => widget.uid ?? _me();
+
+  Future<void> _make() async {
+    setState(() => _busy = true);
+    try {
+      await _callApi('actionPlanNow', {'uid': _id});
+    } catch (e) {
+      if (mounted) _toast(context, _err(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final t = Theme.of(context).textTheme;
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(_id).snapshots(),
+      builder: (context, snap) {
+        final plan = (snap.data?.data()?['actionPlan'] as Map?) ?? const {};
+        final items = ((plan['items'] as List?) ?? const []).map((e) => e as Map).toList();
+        return Card(
+          color: scheme.tertiaryContainer,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Icon(Icons.flag_circle_outlined, color: scheme.onTertiaryContainer),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text('Your 3 actions this week',
+                      style: t.titleMedium?.copyWith(color: scheme.onTertiaryContainer)),
+                ),
+              ]),
+              if (plan['at'] is Timestamp)
+                Text('Made ${_when(plan['at'])} · new plan every Monday',
+                    style: t.bodySmall?.copyWith(color: scheme.onTertiaryContainer)),
+              const SizedBox(height: 8),
+              if (items.isEmpty)
+                Text('AI looks at your reviews, map ranking, posts, photos and sales, '
+                    'and picks the 3 things that will bring the most customers this week.',
+                    style: TextStyle(color: scheme.onTertiaryContainer))
+              else
+                for (var i = 0; i < items.length; i++)
+                  Theme(
+                    data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                    child: ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      leading: CircleAvatar(radius: 14, child: Text('${i + 1}')),
+                      title: Text('${items[i]['title']}',
+                          style: TextStyle(fontWeight: FontWeight.w600, color: scheme.onTertiaryContainer)),
+                      childrenPadding: const EdgeInsets.only(left: 44, bottom: 8),
+                      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Why: ${items[i]['why']}', style: TextStyle(color: scheme.onTertiaryContainer)),
+                        const SizedBox(height: 4),
+                        Text('How: ${items[i]['how']}', style: TextStyle(color: scheme.onTertiaryContainer)),
+                      ],
+                    ),
+                  ),
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  onPressed: _busy ? null : _make,
+                  icon: _busy
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.auto_awesome, size: 18),
+                  label: Text(_busy ? 'Thinking...' : (items.isEmpty ? 'Make this week\'s plan' : 'Make a new plan')),
+                ),
+              ),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+}
+
+// ===========================================================================
+// Multi-location groups (owner): clients that belong together, e.g. a chain.
+Future<void> setClientGroup(BuildContext context, String uid, String current) async {
+  final c = TextEditingController(text: current);
+  final r = await showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Group (chain or brand)'),
+      content: TextField(
+        controller: c,
+        maxLength: 60,
+        decoration: const InputDecoration(hintText: 'e.g. Pandyas', helperText: 'Leave empty to remove from a group'),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('Save')),
+      ],
+    ),
+  );
+  if (r == null) return;
+  try {
+    await _user(uid).update({'group': r});
+  } catch (e) {
+    if (context.mounted) _toast(context, 'Could not save: $e');
+  }
+}
+
+class GroupsScreen extends StatelessWidget {
+  const GroupsScreen({super.key});
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance.collection('users').where('group', isGreaterThan: '').snapshots(),
+      builder: (context, snap) {
+        if (snap.hasError) return Center(child: Text('Could not load groups: ${snap.error}'));
+        final docs = snap.data?.docs ?? const [];
+        final groups = <String, List<QueryDocumentSnapshot<Map<String, dynamic>>>>{};
+        for (final d in docs) {
+          groups.putIfAbsent('${d.data()['group']}', () => []).add(d);
+        }
+        if (snap.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        return ListView(padding: const EdgeInsets.all(16), children: [
+          const Text('Chains and brands with more than one location. Add a client to a group from its card in '
+              'Customers (Group button). Each group gets one combined view.'),
+          const SizedBox(height: 12),
+          if (groups.isEmpty)
+            const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('No groups yet.'))),
+          for (final g in groups.entries) _GroupCard(name: g.key, members: g.value),
+        ]);
+      },
+    );
+  }
+}
+
+class _GroupCard extends StatelessWidget {
+  const _GroupCard({required this.name, required this.members});
+  final String name;
+  final List<QueryDocumentSnapshot<Map<String, dynamic>>> members;
+  @override
+  Widget build(BuildContext context) {
+    var reviews = 0, rated = 0, mapped = 0;
+    var ratingSum = 0.0, mapSum = 0.0;
+    for (final m in members) {
+      final d = (m.data()['seoData'] as Map?) ?? const {};
+      if (d['rating'] is num) {
+        ratingSum += (d['rating'] as num).toDouble();
+        rated++;
+      }
+      if (d['reviews'] is num) reviews += (d['reviews'] as num).toInt();
+      if (d['mapScore'] is num) {
+        mapSum += (d['mapScore'] as num).toDouble();
+        mapped++;
+      }
+    }
+    final month = DateTime.now().toIso8601String().substring(0, 7);
+    return _Section('$name · ${members.length} locations', icon: Icons.store_mall_directory_outlined, [
+      _Metrics([
+        ('Average rating', rated == 0 ? '-' : (ratingSum / rated).toStringAsFixed(1), ''),
+        ('Total reviews', '$reviews', ''),
+        ('Average map score', mapped == 0 ? '-' : '${(mapSum / mapped).round()}/100', ''),
+      ]),
+      const SizedBox(height: 8),
+      for (final m in members)
+        StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: _user(m.id).collection('orderDays').where('date', isGreaterThanOrEqualTo: '$month-01').snapshots(),
+          builder: (context, os) {
+            final d = (m.data()['seoData'] as Map?) ?? const {};
+            var sales = 0.0;
+            for (final o in os.data?.docs ?? const []) {
+              sales += ((o.data()['sales'] ?? 0) as num).toDouble();
+            }
+            final cur = currencyOf('${m.data()['seoCountry'] ?? 'GB'}');
+            return ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('${m.data()['seoBusiness'] ?? m.data()['name'] ?? 'Location'}'),
+              subtitle: Text('${m.data()['seoArea'] ?? ''}\n★ ${d['rating'] ?? '-'} · ${d['reviews'] ?? 0} reviews · map ${d['mapScore'] ?? '-'}/100'
+                  '${sales > 0 ? ' · online sales this month ${_money(cur, sales)}' : ''}'),
+              isThreeLine: true,
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => openPage(context, 'Online orders · ${m.data()['seoBusiness'] ?? ''}', OnlineOrdersScreen(uid: m.id)),
+            );
+          },
+        ),
+    ]);
+  }
+}
+
+// ===========================================================================
+// Website tools: review widget embed code and Google schema markup.
+class WebsiteToolsScreen extends StatelessWidget {
+  const WebsiteToolsScreen({super.key, this.uid});
+  final String? uid;
+
+  static String schemaFor(Map<String, dynamic> u) {
+    final d = (u['seoData'] as Map?) ?? const {};
+    final type = '${u['businessType'] ?? d['kind'] ?? ''}'.toLowerCase();
+    final food = ['restaurant', 'takeaway', 'cafe', 'food', 'bakery', 'bar', 'pub'].any(type.contains);
+    final m = <String, dynamic>{
+      '@context': 'https://schema.org',
+      '@type': food ? 'Restaurant' : 'LocalBusiness',
+      'name': '${u['seoBusiness'] ?? u['name'] ?? ''}',
+      if ('${d['address'] ?? ''}'.isNotEmpty) 'address': '${d['address']}',
+      if ('${d['phone'] ?? u['phone'] ?? ''}'.isNotEmpty) 'telephone': '${d['phone'] ?? u['phone']}',
+      if ('${d['website'] ?? ''}'.isNotEmpty) 'url': '${d['website']}',
+      if ('${d['about'] ?? ''}'.isNotEmpty) 'description': '${d['about']}',
+      if (d['placeId'] != null) 'hasMap': 'https://www.google.com/maps/place/?q=place_id:${d['placeId']}',
+      if (food) 'acceptsReservations': true,
+    };
+    return '<script type="application/ld+json">\n${const JsonEncoder.withIndent('  ').convert(m)}\n</script>';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final id = uid ?? _me();
+    final t = Theme.of(context).textTheme;
+    final embed = '<div id="meghna-reviews" data-c="$id"></div>\n'
+        '<script src="https://orbhiker-cell.github.io/meghna-app/widget.js" async></script>';
+    Widget code(String s, String what) => Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(12)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            SelectableText(s, style: const TextStyle(color: Colors.white, fontFamily: 'monospace', fontSize: 12)),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: s));
+                  _toast(context, '$what copied');
+                },
+                icon: const Icon(Icons.copy, size: 16, color: Colors.white70),
+                label: const Text('Copy', style: TextStyle(color: Colors.white70)),
+              ),
+            ),
+          ]),
+        );
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(id).snapshots(),
+      builder: (context, snap) {
+        final u = snap.data?.data() ?? {};
+        return ListView(padding: const EdgeInsets.all(16), children: [
+          _Section('Google reviews on your website', icon: Icons.web_outlined, [
+            const Text('Shows your Google rating, your best recent reviews and a "Write a review" button. '
+                'It updates by itself every week. Paste this where you want it on your website '
+                '(WordPress: add a "Custom HTML" block).'),
+            const SizedBox(height: 8),
+            code(embed, 'Widget code'),
+          ]),
+          _Section('Google business details (schema)', icon: Icons.data_object, [
+            const Text('Helps Google and AI search understand your business. Paste it once in your website\'s '
+                '<head> section, or ask your web person to add it.'),
+            const SizedBox(height: 8),
+            code(schemaFor(u), 'Schema'),
+            Text('Check it at search.google.com/test/rich-results after adding.', style: t.bodySmall),
+          ]),
+          _Section('Links to share', icon: Icons.link, [
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.rate_review_outlined),
+              title: const Text('Feedback survey'),
+              subtitle: Text(surveyLink(id)),
+              onTap: () => Clipboard.setData(ClipboardData(text: surveyLink(id))),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.group_add_outlined),
+              title: const Text('Join for offers'),
+              subtitle: Text(joinLink(id)),
+              onTap: () => Clipboard.setData(ClipboardData(text: joinLink(id))),
+            ),
+            Text('Tap a link to copy it.', style: t.bodySmall),
+          ]),
+        ]);
+      },
+    );
+  }
+}
+
+// ===========================================================================
+// Customer feedback (NPS survey).
+String surveyLink(String uid) => 'https://orbhiker-cell.github.io/meghna-app/survey.html?c=$uid';
+
+class FeedbackScreen extends StatelessWidget {
+  const FeedbackScreen({super.key, this.uid});
+  final String? uid;
+  @override
+  Widget build(BuildContext context) {
+    final id = uid ?? _me();
+    final link = surveyLink(id);
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _user(id).collection('feedback').orderBy('at', descending: true).limit(300).snapshots(),
+      builder: (context, snap) {
+        final docs = snap.data?.docs ?? const [];
+        final scores = docs.map((d) => d.data()['score']).whereType<num>().toList();
+        final promoters = scores.where((s) => s >= 9).length;
+        final detractors = scores.where((s) => s <= 6).length;
+        final nps = scores.isEmpty ? null : ((promoters - detractors) * 100 / scores.length).round();
+        return ListView(padding: const EdgeInsets.all(16), children: [
+          _Metrics([
+            ('Customer score (NPS)', nps == null ? '-' : '$nps', 'from -100 to 100'),
+            ('Answers', '${scores.length}', ''),
+            ('Unhappy (0-6)', '$detractors', ''),
+          ]),
+          const SizedBox(height: 12),
+          _Section('Ask customers how you did', icon: Icons.sentiment_satisfied_alt, [
+            const Text('Customers scan the QR code (on the table, receipt or bag) and score you 0 to 10. '
+                'Everyone is then invited to leave a Google review. Low scores also come to you in Messages, '
+                'so you can put things right.'),
+            const SizedBox(height: 10),
+            Center(
+              child: Container(color: Colors.white, padding: const EdgeInsets.all(8), child: QrImageView(data: link, size: 150)),
+            ),
+            const SizedBox(height: 6),
+            SelectableText(link, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodySmall),
+            Center(
+              child: TextButton.icon(
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: link));
+                  _toast(context, 'Survey link copied');
+                },
+                icon: const Icon(Icons.copy, size: 18),
+                label: const Text('Copy link'),
+              ),
+            ),
+          ]),
+          _Section('Latest feedback', icon: Icons.forum_outlined, [
+            if (docs.isEmpty)
+              const Text('No answers yet.')
+            else
+              for (final d in docs.take(50))
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: CircleAvatar(
+                    backgroundColor: ((d.data()['score'] ?? 0) as num) >= 9
+                        ? Colors.green
+                        : ((d.data()['score'] ?? 0) as num) <= 6
+                            ? Colors.red
+                            : Colors.orange,
+                    child: Text('${d.data()['score']}', style: const TextStyle(color: Colors.white)),
+                  ),
+                  title: Text('${d.data()['comment'] ?? ''}'.isEmpty ? '(No comment)' : '${d.data()['comment']}'),
+                  subtitle: Text([
+                    if ('${d.data()['name'] ?? ''}'.isNotEmpty) '${d.data()['name']}',
+                    if ('${d.data()['contact'] ?? ''}'.isNotEmpty) '${d.data()['contact']}',
+                    if (d.data()['at'] is Timestamp) _when(d.data()['at']),
+                  ].join(' · ')),
+                ),
+          ]),
+        ]);
+      },
+    );
+  }
+}
+
+// ===========================================================================
+// Proposals with e-sign (owner and managers).
+String proposalLink(String id) => 'https://orbhiker-cell.github.io/meghna-app/proposal.html?p=$id';
+
+class ProposalsScreen extends StatelessWidget {
+  const ProposalsScreen({super.key});
+
+  static Future<void> create(BuildContext context, {String business = '', String email = ''}) async {
+    final biz = TextEditingController(text: business), contact = TextEditingController();
+    final mail = TextEditingController(text: email), price = TextEditingController(text: '149');
+    final notes = TextEditingController();
+    var plan = 'Growth';
+    final picked = <String>{};
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('New proposal'),
+          content: SizedBox(
+            width: 520,
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                TextField(controller: biz, decoration: const InputDecoration(labelText: 'Business name')),
+                TextField(controller: contact, decoration: const InputDecoration(labelText: 'Contact name (optional)')),
+                TextField(controller: mail, decoration: const InputDecoration(labelText: 'Their email (optional)')),
+                DropdownButtonFormField<String>(
+                  value: plan,
+                  decoration: const InputDecoration(labelText: 'Plan'),
+                  items: const [
+                    DropdownMenuItem(value: 'Basic', child: Text('Basic')),
+                    DropdownMenuItem(value: 'Growth', child: Text('Growth')),
+                    DropdownMenuItem(value: 'Pro', child: Text('Pro')),
+                  ],
+                  onChanged: (v) => setS(() => plan = v ?? plan),
+                ),
+                TextField(
+                  controller: price,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Price per month', prefixText: '£'),
+                ),
+                const SizedBox(height: 10),
+                const Align(alignment: Alignment.centerLeft, child: Text('Services included:')),
+                Wrap(spacing: 6, runSpacing: 4, children: [
+                  for (final s in serviceCatalog)
+                    FilterChip(
+                      label: Text(s.name),
+                      selected: picked.contains(s.name),
+                      onSelected: (on) => setS(() => on ? picked.add(s.name) : picked.remove(s.name)),
+                    ),
+                ]),
+                TextField(controller: notes, maxLines: 3,
+                    decoration: const InputDecoration(labelText: 'Notes (e.g. first month free, results from their Health Check)')),
+              ]),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Create')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    final p = num.tryParse(price.text.trim());
+    if (biz.text.trim().isEmpty || p == null || picked.isEmpty) {
+      if (context.mounted) _toast(context, 'Add the business, a price and at least one service.');
+      return;
+    }
+    try {
+      final ref = await FirebaseFirestore.instance.collection('proposals').add({
+        'business': biz.text.trim(),
+        'contactName': contact.text.trim(),
+        'email': mail.text.trim().toLowerCase(),
+        'plan': plan,
+        'price': p,
+        'currency': '£',
+        'services': picked.toList(),
+        'notes': notes.text.trim(),
+        'status': 'sent',
+        'createdBy': _myEmail(),
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      Clipboard.setData(ClipboardData(text: proposalLink(ref.id)));
+      if (context.mounted) _toast(context, 'Proposal created. Link copied, send it to the client.');
+    } catch (e) {
+      if (context.mounted) _toast(context, 'Could not save: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      floatingActionButton: FloatingActionButton.extended(
+        heroTag: null,
+        onPressed: () => create(context),
+        icon: const Icon(Icons.add),
+        label: const Text('New proposal'),
+      ),
+      body: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: FirebaseFirestore.instance.collection('proposals').orderBy('createdAt', descending: true).limit(100).snapshots(),
+        builder: (context, snap) {
+          if (snap.hasError) return Center(child: Text('Could not load: ${snap.error}'));
+          final docs = snap.data?.docs ?? const [];
+          return ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 96), children: [
+            const Text('Send a proposal link. The business reads it and signs by typing their name. '
+                'You see here when it is accepted.'),
+            const SizedBox(height: 12),
+            if (docs.isEmpty) const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('No proposals yet.'))),
+            for (final d in docs)
+              Card(
+                child: ListTile(
+                  title: Text('${d.data()['business']} · ${d.data()['plan']} £${d.data()['price']}/month'),
+                  subtitle: Text(d.data()['status'] == 'accepted'
+                      ? '✅ Signed by ${d.data()['acceptedName']}${d.data()['acceptedAt'] is Timestamp ? ' · ${_when(d.data()['acceptedAt'])}' : ''}'
+                      : 'Waiting for signature${d.data()['createdAt'] is Timestamp ? ' · sent ${_when(d.data()['createdAt'])}' : ''}'),
+                  trailing: PopupMenuButton<String>(
+                    onSelected: (v) {
+                      final link = proposalLink(d.id);
+                      if (v == 'copy') {
+                        Clipboard.setData(ClipboardData(text: link));
+                        _toast(context, 'Link copied');
+                      } else if (v == 'wa') {
+                        _openUrl(context, 'https://wa.me/?text=${Uri.encodeComponent('Here is your marketing proposal from Meghna Marketing: $link')}');
+                      } else if (v == 'mail') {
+                        _openUrl(context, 'mailto:${d.data()['email'] ?? ''}?subject=${Uri.encodeComponent('Your marketing proposal')}&body=${Uri.encodeComponent('Hi ${d.data()['contactName'] ?? ''},\n\nHere is your proposal from Meghna Marketing. You can read and accept it here:\n$link\n\nThanks,\nYuvaraj')}');
+                      } else if (v == 'open') {
+                        _openUrl(context, link);
+                      }
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'copy', child: Text('Copy link')),
+                      PopupMenuItem(value: 'wa', child: Text('Send on WhatsApp')),
+                      PopupMenuItem(value: 'mail', child: Text('Send by email')),
+                      PopupMenuItem(value: 'open', child: Text('Open proposal')),
+                    ],
+                  ),
+                ),
+              ),
           ]);
         },
       ),

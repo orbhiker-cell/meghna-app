@@ -322,6 +322,9 @@ class ClientToolsRow extends StatelessWidget {
           ),
           for (final x in <(String, IconData, Widget)>[
             ('Profile editor', Icons.edit_note, ProfileEditorScreen(uid: uid)),
+            ('Action plan', Icons.flag_circle_outlined, Scaffold(body: ListView(padding: const EdgeInsets.all(16), children: [ActionPlanCard(uid: uid)]))),
+            ('Feedback', Icons.sentiment_satisfied_alt, FeedbackScreen(uid: uid)),
+            ('Website tools', Icons.web_outlined, WebsiteToolsScreen(uid: uid)),
             ('Online orders', Icons.delivery_dining_outlined, OnlineOrdersScreen(uid: uid)),
             ('Reviews', Icons.reviews_outlined, ReviewsScreen(uid: uid)),
             ('Customers & offers', Icons.local_offer_outlined, CustomerListScreen(uid: uid)),
@@ -334,6 +337,12 @@ class ClientToolsRow extends StatelessWidget {
               avatar: Icon(x.$2, size: 18),
               label: Text(x.$1),
               onPressed: () => openPage(context, '${x.$1} · $name', x.$3),
+            ),
+          if (isAdmin())
+            ActionChip(
+              avatar: const Icon(Icons.store_mall_directory_outlined, size: 18),
+              label: Text('${data['group'] ?? ''}'.isEmpty ? 'Group' : 'Group: ${data['group']}'),
+              onPressed: () => setClientGroup(context, uid, '${data['group'] ?? ''}'),
             ),
         ]),
       ],
