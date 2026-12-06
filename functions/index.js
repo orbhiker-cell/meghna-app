@@ -787,11 +787,12 @@ async function clientFor(req, res) {
   return { c, ref, u, role, b };
 }
 
-async function gemini(prompt, { search = false, temperature = 0.7, maxTokens = 2048 } = {}) {
+async function gemini(prompt, { search = false, temperature = 0.7, maxTokens = 2048, json = false } = {}) {
   await token();
   const url = `https://aiplatform.googleapis.com/v1/projects/${cachedProject}/locations/global/publishers/google/models/${AI_MODEL}:generateContent`;
   const body = { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature, maxOutputTokens: maxTokens } };
   if (search) body.tools = [{ googleSearch: {} }];
+  if (json) body.generationConfig.responseMimeType = 'application/json';
   const r = await fetch(url, {
     method: 'POST',
     headers: { Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' },
@@ -950,4 +951,61 @@ functions.http('joinList', async (req, res) => {
   });
   await logActivity(ref, `New customer joined the offers list: ${cust.name}${referredBy ? ' (referred by a friend)' : ''}.`);
   return res.json({ code, name });
+});
+
+
+// ---------------------------------------------------------------------------
+// AI Profile Editor: suggests improvements to the Google Business Profile.
+// POST { uid, locked: [fields] } -> saves users/{uid}.aiProfile
+// (Suggest-and-copy for now; pushing to Google needs Business Profile API access.)
+functions.http('aiProfile', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  if (!(await underLimit(`aip_${x.ref.id}`, 10))) return res.status(429).json({ error: 'You can do this 10 times a day. Please try tomorrow.' });
+  const { biz, area, type } = bizInfo(x.u);
+  const d = x.u.seoData || {};
+  const locked = Array.isArray(x.b.locked) ? x.b.locked.map(String).slice(0, 10) : [];
+  const comps = (d.competitors || []).filter((c) => !c.you).slice(0, 5).map((c) => c.name).join(', ');
+  const prompt = `You improve Google Business Profiles for local businesses.\n` +
+    `Business: ${biz}\nType: ${type}\nGoogle category now: ${d.kind || 'unknown'}\nArea: ${area || d.address || 'unknown'}\n` +
+    `Country code: ${x.u.seoCountry || 'GB'}\nCurrent description: ${d.about || '(none)'}\n` +
+    `Opening hours: ${(d.hours || []).join('; ') || '(none)'}\nWebsite: ${d.website || '(none)'}\n` +
+    `Rating ${d.rating || '-'} from ${d.reviews || 0} reviews. Searches we track: ${(d.keywords || []).join(', ')}.\n` +
+    `Top local competitors: ${comps || 'unknown'}.\n` +
+    `Fields the owner locked (do not suggest changes for them): ${locked.join(', ') || 'none'}.\n\n` +
+    'Reply with JSON only, in this shape:\n' +
+    '{"description": "new description, 500-740 characters, natural, mentions main products or services, the area and what makes it different, no prices, no phone numbers, no links, no ALL CAPS, no em dashes",\n' +
+    ' "primaryCategory": "best Google primary category name",\n' +
+    ' "extraCategories": ["up to 5 relevant extra Google category names"],\n' +
+    ' "services": [{"name": "service or menu highlight", "description": "under 250 characters"}],\n' +
+    ' "attributes": ["up to 8 Google attributes worth turning on if true, e.g. Offers delivery, Wheelchair-accessible entrance"],\n' +
+    ' "photoIdeas": ["6 short photo ideas to upload this month"],\n' +
+    ' "fixes": ["up to 5 short, specific fixes for gaps you can see, e.g. add holiday hours, add a booking link"]}\n' +
+    'Give 4-8 services. Use the language of the country. Do not invent awards, prices or facts that are not given; keep claims general if unsure.';
+  try {
+    const r = await gemini(prompt, { json: true, temperature: 0.6, maxTokens: 4096 });
+    let j;
+    try { j = JSON.parse(r.text.replace(/^```json\s*|```$/g, '')); } catch (_) { throw new Error('bad json'); }
+    const str = (v, n) => String(v || '').replace(/—/g, ',').slice(0, n);
+    const list = (v, n, m) => (Array.isArray(v) ? v : []).slice(0, n).map((e) => str(e, m)).filter(Boolean);
+    const out = {
+      at: admin.firestore.FieldValue.serverTimestamp(),
+      description: locked.includes('description') ? '' : str(j.description, 750),
+      primaryCategory: locked.includes('categories') ? '' : str(j.primaryCategory, 80),
+      extraCategories: locked.includes('categories') ? [] : list(j.extraCategories, 5, 80),
+      services: locked.includes('services') ? [] : (Array.isArray(j.services) ? j.services : []).slice(0, 8)
+        .map((s2) => ({ name: str(s2 && s2.name, 80), description: str(s2 && s2.description, 300) })).filter((s2) => s2.name),
+      attributes: locked.includes('attributes') ? [] : list(j.attributes, 8, 80),
+      photoIdeas: locked.includes('photos') ? [] : list(j.photoIdeas, 6, 120),
+      fixes: list(j.fixes, 5, 200),
+    };
+    await x.ref.set({ aiProfile: out }, { merge: true });
+    await logActivity(x.ref, 'AI profile suggestions made.', x.c.email);
+    return res.json({ ok: true });
+  } catch (e) {
+    console.error('aiProfile failed', e.message);
+    return res.status(500).json({ error: 'Could not make suggestions right now. Please try again.' });
+  }
 });
