@@ -642,6 +642,7 @@ class ContentCalendarScreen extends StatelessWidget {
                           'or ask for changes. You can also suggest a post.'),
                 ),
               ),
+              UpcomingPostsCard(uid: _uid),
               PhotoLibraryCard(uid: _uid),
               _AiPlanCard(uid: _uid),
               if (docs.isEmpty)
@@ -667,7 +668,7 @@ class ContentCalendarScreen extends StatelessWidget {
                         '${d.data()['photoUrl'] != null ? '📷 ' : ''}${d.data()['createdBy'] == 'ai' ? '✨ ' : ''}${d.data()['topic'] ?? ''}',
                         maxLines: 1, overflow: TextOverflow.ellipsis),
                     subtitle: Text(
-                        '${d.data()['date']} · ${_statusText[d.data()['status']] ?? ''}\n'
+                        '${postWhen(d.data())} · ${_statusText[d.data()['status']] ?? ''}\n'
                         '${d.data()['caption'] ?? ''}',
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis),
@@ -737,6 +738,12 @@ class _PostEditorState extends State<_PostEditor> {
   String _tone = 'friendly';
   bool _busy = false;
   late String _photo = '${widget.data?['photoUrl'] ?? ''}';
+  late String _time = RegExp(r'^\d\d:\d\d$').hasMatch('${widget.data?['time'] ?? ''}')
+      ? '${widget.data!['time']}'
+      : '18:00';
+  late final Set<String> _channels = {
+    ...((widget.data?['channels'] as List?) ?? const ['google', 'facebook', 'instagram']).map((e) => '$e')
+  };
 
   /// Picks a photo and uploads it to private storage for this post.
   Future<void> _pickPhoto() async {
@@ -794,6 +801,8 @@ class _PostEditorState extends State<_PostEditor> {
           'topic': _topic.text.trim(),
           'caption': _caption.text.trim(),
           'date': _date,
+          'time': _time,
+          'channels': _channels.toList(),
           'status': status,
           if (_photo.isNotEmpty) 'photoUrl': _photo,
           'createdBy': _myEmail(),
@@ -812,6 +821,8 @@ class _PostEditorState extends State<_PostEditor> {
           'topic': _topic.text.trim(),
           'caption': _caption.text.trim(),
           'date': _date,
+          'time': _time,
+          'channels': _channels.toList(),
           'status': status,
           if (_photo.isNotEmpty) 'photoUrl': _photo,
           'updatedAt': FieldValue.serverTimestamp(),
@@ -875,9 +886,38 @@ class _PostEditorState extends State<_PostEditor> {
                         }
                       },
                 icon: const Icon(Icons.event),
-                label: Text('Post on $_date'),
+                label: Text('Post on ${postDayLabel(_date)}'),
               ),
             ),
+            const SizedBox(width: 8),
+            OutlinedButton.icon(
+              onPressed: !_canEditText
+                  ? null
+                  : () async {
+                      final p = _time.split(':');
+                      final t = await showTimePicker(
+                          context: context,
+                          initialTime: TimeOfDay(hour: int.parse(p[0]), minute: int.parse(p[1])));
+                      if (t != null) {
+                        setState(() => _time =
+                            '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}');
+                      }
+                    },
+              icon: const Icon(Icons.schedule),
+              label: Text(postTimeLabel(_time)),
+            ),
+          ]),
+          const SizedBox(height: 8),
+          Text('Where it goes', style: Theme.of(context).textTheme.labelLarge),
+          Wrap(spacing: 6, children: [
+            for (final c in postChannels.entries)
+              FilterChip(
+                label: Text(c.value),
+                selected: _channels.contains(c.key),
+                onSelected: !_canEditText
+                    ? null
+                    : (v) => setState(() => v ? _channels.add(c.key) : _channels.remove(c.key)),
+              ),
           ]),
           const SizedBox(height: 12),
           if (_canEditText)

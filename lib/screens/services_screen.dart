@@ -6,7 +6,7 @@ import 'connect_screen.dart' show connectPlatforms;
 import 'local_seo_screen.dart' show runLocalSeoFor, SeoHeatmap;
 import '../services/team.dart';
 import 'my_tasks_screen.dart' show setTaskDone;
-import 'growth_screens.dart' show ClientToolsRow, logActivity, ServiceReports, ActionPlanCard;
+import 'growth_screens.dart' show ClientToolsRow, logActivity, ServiceReports, ActionPlanCard, UpcomingPostsCard;
 
 /// The email that can see every customer's chosen services.
 const adminEmail = 'orbhiker@gmail.com';
@@ -234,6 +234,8 @@ class _MyServicesScreenState extends State<MyServicesScreen> {
         ],
         const SizedBox(height: 24),
         // A separate live report for each chosen service.
+        const UpcomingPostsCard(),
+        const SizedBox(height: 8),
         const ActionPlanCard(),
         const SizedBox(height: 8),
         const ServiceReports(),

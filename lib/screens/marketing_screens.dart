@@ -3157,3 +3157,122 @@ class _ProofScreenState extends State<ProofScreen> {
     );
   }
 }
+
+// ===========================================================================
+// When posts go out: shared labels and the "Coming up" card clients see.
+const postChannels = {
+  'google': 'Google profile',
+  'facebook': 'Facebook',
+  'instagram': 'Instagram',
+  'tiktok': 'TikTok',
+  'linkedin': 'LinkedIn',
+};
+
+const _wd = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const _mo = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/// "Today", "Tomorrow" or "Tue 9 Dec".
+String postDayLabel(String iso) {
+  final d = DateTime.tryParse(iso);
+  if (d == null) return iso;
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final diff = DateTime(d.year, d.month, d.day).difference(today).inDays;
+  if (diff == 0) return 'Today';
+  if (diff == 1) return 'Tomorrow';
+  return '${_wd[d.weekday - 1]} ${d.day} ${_mo[d.month - 1]}${d.year != now.year ? ' ${d.year}' : ''}';
+}
+
+/// "6:00 pm" from "18:00".
+String postTimeLabel(String hhmm) {
+  final m = RegExp(r'^(\d\d):(\d\d)$').firstMatch(hhmm);
+  if (m == null) return hhmm;
+  final h = int.parse(m[1]!);
+  return '${h % 12 == 0 ? 12 : h % 12}:${m[2]} ${h < 12 ? 'am' : 'pm'}';
+}
+
+/// "Tue 9 Dec at 6:00 pm".
+String postWhen(Map d) {
+  final t = '${d['time'] ?? ''}';
+  return '${postDayLabel('${d['date'] ?? ''}')}${t.isEmpty ? '' : ' at ${postTimeLabel(t)}'}';
+}
+
+String _postWhere(Map d) =>
+    ((d['channels'] as List?) ?? const []).map((c) => postChannels['$c'] ?? '$c').join(', ');
+
+class UpcomingPostsCard extends StatelessWidget {
+  const UpcomingPostsCard({super.key, this.uid});
+  final String? uid;
+
+  @override
+  Widget build(BuildContext context) {
+    final id = uid ?? _me();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day).toIso8601String().substring(0, 10);
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _user(id).collection('posts').where('date', isGreaterThanOrEqualTo: today).orderBy('date').limit(15).snapshots(),
+      builder: (context, snap) {
+        final all = (snap.data?.docs ?? const <QueryDocumentSnapshot<Map<String, dynamic>>>[])
+            .where((d) => _isStaffSide || d.data()['status'] != 'draft')
+            .toList()
+          ..sort((a, b) => '${a.data()['date']} ${a.data()['time'] ?? ''}'.compareTo('${b.data()['date']} ${b.data()['time'] ?? ''}'));
+        final t = Theme.of(context).textTheme;
+        final scheme = Theme.of(context).colorScheme;
+        final next = all.where((d) => d.data()['status'] != 'posted').toList();
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Icon(Icons.event_available, color: scheme.primary),
+                const SizedBox(width: 8),
+                Text('Coming up', style: t.titleMedium),
+              ]),
+              const SizedBox(height: 8),
+              if (!snap.hasData)
+                const LinearProgressIndicator()
+              else if (next.isEmpty)
+                const Text('No posts are booked yet. Your team will add them to the calendar.')
+              else ...[
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(color: scheme.primaryContainer, borderRadius: BorderRadius.circular(12)),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Next post', style: t.labelMedium?.copyWith(color: scheme.onPrimaryContainer)),
+                    Text(postWhen(next.first.data()), style: t.titleLarge?.copyWith(color: scheme.onPrimaryContainer)),
+                    Text('${next.first.data()['topic'] ?? ''}',
+                        maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: scheme.onPrimaryContainer)),
+                    if (_postWhere(next.first.data()).isNotEmpty)
+                      Text('On ${_postWhere(next.first.data())}', style: t.bodySmall?.copyWith(color: scheme.onPrimaryContainer)),
+                  ]),
+                ),
+                const SizedBox(height: 8),
+                for (final d in all.skip(all.indexOf(next.first) + 1).take(6))
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: d.data()['photoUrl'] != null
+                        ? ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: Image.network('${d.data()['photoUrl']}', width: 40, height: 40, fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => const Icon(Icons.image_outlined)))
+                        : const Icon(Icons.campaign_outlined),
+                    title: Text(postWhen(d.data()), style: t.titleSmall),
+                    subtitle: Text(
+                        '${d.data()['topic'] ?? ''}${_postWhere(d.data()).isEmpty ? '' : '\n${_postWhere(d.data())}'}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis),
+                    trailing: Text(_statusText['${d.data()['status']}'] ?? '',
+                        style: t.bodySmall?.copyWith(color: _statusColor('${d.data()['status']}'))),
+                    onTap: () => _editPost(context, id, d.id, d.data()),
+                  ),
+                if (next.any((d) => d.data()['status'] == 'review'))
+                  const _Note('Posts marked "Waiting for approval" need your OK. Tap one to approve it or ask for changes.'),
+              ],
+            ]),
+          ),
+        );
+      },
+    );
+  }
+}
