@@ -1066,7 +1066,18 @@ async function digestFor(doc) {
   const posts = await ref.collection('posts').where('date', '>=', today).orderBy('date').limit(20).get();
   const todayPosts = posts.docs.filter((p) => p.get('date') === today);
   const waiting = posts.docs.filter((p) => p.get('status') === 'review');
-  if (todayPosts.length) lines.push(`📅 Posting today: ${todayPosts.map((p) => String(p.get('topic') || '').slice(0, 60)).join(', ')}.`);
+  const chName = { google: 'Google', facebook: 'Facebook', instagram: 'Instagram', tiktok: 'TikTok', linkedin: 'LinkedIn' };
+  const whenOf = (p) => {
+    const t = String(p.get('time') || '');
+    const ch = (p.get('channels') || []).map((c) => chName[c] || c).join(', ');
+    return `${t ? ` at ${t}` : ''}${ch ? ` on ${ch}` : ''}`;
+  };
+  if (todayPosts.length) lines.push(`📅 Posting today: ${todayPosts.map((p) => `${String(p.get('topic') || '').slice(0, 60)}${whenOf(p)}`).join('; ')}.`);
+  const next = posts.docs.find((p) => p.get('date') > today && p.get('status') !== 'draft');
+  if (next) {
+    const nd = new Date(`${next.get('date')}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+    lines.push(`🗓️ Next post: ${nd}${whenOf(next)}: ${String(next.get('topic') || '').slice(0, 60)}.`);
+  }
   if (waiting.length) lines.push(`✅ ${waiting.length} post${waiting.length > 1 ? 's' : ''} waiting for your OK in Content Calendar.`);
   else if (posts.empty) lines.push('📅 No posts planned yet. Open Content Calendar and tap the AI plan.');
 
