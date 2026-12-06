@@ -180,8 +180,10 @@ service cloud.firestore {
       match /posts/{id} {
         function validPost(d) {
           return d.keys().hasOnly(['topic', 'caption', 'date', 'status', 'clientNote',
-                   'createdBy', 'createdAt', 'updatedAt', 'approvedAt', 'photoUrl'])
+                   'createdBy', 'createdAt', 'updatedAt', 'approvedAt', 'photoUrl', 'time', 'channels'])
             && okString(d, 'photoUrl', 1500)
+            && okString(d, 'time', 5)
+            && (!('channels' in d) || (d.channels is list && d.channels.size() <= 6))
             && d.topic is string && d.topic.size() <= 300
             && okString(d, 'caption', 2200)
             && okString(d, 'clientNote', 500)
