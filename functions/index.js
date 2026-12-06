@@ -641,11 +641,23 @@ functions.http('aiPlan', async (req, res) => {
     if (!existing.has(d)) dates.push(d);
   }
   if (!dates.length) return res.json({ created: 0, every });
+  // Photo library: at least 15 photos; least-used photos go first.
+  const MIN_PHOTOS = 15;
+  const pSnap = await uref.collection('photos').limit(300).get();
+  if (pSnap.size < MIN_PHOTOS) {
+    return res.status(400).json({ error: `Please upload at least ${MIN_PHOTOS} photos first (you have ${pSnap.size}). Then the AI can schedule a photo for every post.` });
+  }
+  const pics = pSnap.docs
+    .map((d) => ({ ref: d.ref, url: d.get('url'), label: String(d.get('label') || '').slice(0, 120), n: d.get('useCount') || 0, at: d.get('at') ? d.get('at').toMillis() : 0 }))
+    .filter((x) => typeof x.url === 'string' && x.url)
+    .sort((a, b2) => a.n - b2.n || a.at - b2.at);
+  const chosen = dates.map((_, i) => pics[i % pics.length]);
   const biz = String(u.seoBusiness || u.name || 'our business').slice(0, 100);
   const area = String(u.seoArea || '').slice(0, 120);
   const type = String(u.businessType || (u.seoData && u.seoData.kind) || 'local business').slice(0, 60);
   const prompt = `You are the social media and Google Business Profile post planner for ${biz}, a ${type}${area ? ` in ${area}` : ''}.\n` +
     `Plan ${dates.length} posts for these dates: ${dates.join(', ')}.\n` +
+    `Each post already has a photo. Photo descriptions in date order (match the caption to it when given): ${chosen.map((c, i) => `${i + 1}) ${c.label || 'no description'}`).join('; ')}.\n` +
     (notes ? `Owner notes: ${notes}\n` : '') +
     'Mix the themes: best products or services, behind the scenes, team, customer favourite, helpful tip, local area or season, gentle offer reminder (no invented prices or discounts), and a review thank-you.\n' +
     'Each caption: 40-80 words, warm and human, no em dashes, at most 2 emojis, ends with a short call to action, then a new line with 3 hashtags including one for the area. Also suggest which photo to use.\n' +
@@ -673,11 +685,14 @@ functions.http('aiPlan', async (req, res) => {
       const topic = String(it.topic || 'Post').slice(0, 300);
       const caption = String(it.caption || '').replace(/—/g, ',').slice(0, 2200);
       const photo = String(it.photo || '').slice(0, 300);
+      const pic = chosen[i];
       batch.set(uref.collection('posts').doc(), {
         topic, caption, date, status: 'review',
-        clientNote: photo ? `Photo idea: ${photo}`.slice(0, 500) : '',
+        clientNote: pic ? '' : (photo ? `Photo idea: ${photo}`.slice(0, 500) : ''),
+        ...(pic ? { photoUrl: String(pic.url).slice(0, 1500) } : {}),
         createdBy: 'ai', createdAt: admin.firestore.FieldValue.serverTimestamp(),
       });
+      if (pic) batch.update(pic.ref, { useCount: admin.firestore.FieldValue.increment(1), lastUsed: date });
       n++;
     });
     await batch.commit();
@@ -1053,6 +1068,8 @@ async function digestFor(doc) {
   if (waiting.length) lines.push(`✅ ${waiting.length} post${waiting.length > 1 ? 's' : ''} waiting for your OK in Content Calendar.`);
   else if (posts.empty) lines.push('📅 No posts planned yet. Open Content Calendar and tap the AI plan.');
 
+  const photos = await ref.collection('photos').limit(15).get();
+  if (photos.size < 15) lines.push(`📷 Add ${15 - photos.size} more photo${15 - photos.size > 1 ? 's' : ''} to your photo library so posts can go out with pictures.`);
   const joined = await ref.collection('customers').where('at', '>', since).limit(50).get();
   if (!joined.empty) lines.push(`🎉 ${joined.size} new customer${joined.size > 1 ? 's' : ''} joined your offers list.`);
 
