@@ -528,6 +528,7 @@ const APP_URL = 'https://orbhiker-cell.github.io/meghna-app/';
 const GOOGLE_SCOPES = [
   'https://www.googleapis.com/auth/business.manage',
   'https://www.googleapis.com/auth/webmasters.readonly',
+  'https://www.googleapis.com/auth/analytics.readonly',
   'openid', 'email',
 ];
 
@@ -1174,6 +1175,7 @@ functions.http('weeklyActionPlan', async (req, res) => {
     if (!isClientDoc(u)) continue;
     if (u.connections && u.connections.google) {
       try { await gscFor(doc.ref, u); } catch (e) { console.error('gsc weekly', doc.id, e.message); }
+      try { await ga4For(doc.ref, u); } catch (e) { console.error('ga4 weekly', doc.id, e.message); }
     }
     try {
       const items = await makeActionPlan(doc.ref, u);
@@ -1383,11 +1385,27 @@ async function gscFor(ref, u) {
     return (await r.json()).rows || [];
   };
   // Search Console data is about 3 days behind.
-  const [daily, prev, top] = await Promise.all([
+  const [daily, prev, top, histRows, pairs] = await Promise.all([
     q({ startDate: day(30), endDate: day(3), dimensions: ['date'] }),
     q({ startDate: day(58), endDate: day(31) }),
     q({ startDate: day(30), endDate: day(3), dimensions: ['query'], rowLimit: 10 }),
+    q({ startDate: day(480), endDate: day(3), dimensions: ['date'], rowLimit: 500 }).catch(() => []),
+    q({ startDate: day(30), endDate: day(3), dimensions: ['query', 'page'], rowLimit: 500 }).catch(() => []),
   ]);
+  // Daily history (up to 16 months) for the before/after "what our work changed" view.
+  const hist = {};
+  for (const r of histRows) hist[r.keys[0]] = [r.clicks || 0, r.impressions || 0];
+  // Search wins: searches where the site is shown but sits just off the top spots.
+  const topCtr = 0.15;
+  const wins = pairs
+    .filter((r) => (r.position || 99) >= 4 && (r.position || 99) <= 30 && (r.impressions || 0) >= 5)
+    .map((r) => ({
+      q: String(r.keys[0]).slice(0, 100), page: String(r.keys[1]).slice(0, 200),
+      c: r.clicks || 0, i: r.impressions || 0, p: Math.round((r.position || 0) * 10) / 10,
+      gain: Math.max(0, Math.round((r.impressions || 0) * topCtr - (r.clicks || 0))),
+    }))
+    .sort((a, b) => b.gain - a.gain || b.i - a.i)
+    .slice(0, 10);
   const sum = (rows, k) => rows.reduce((a, r) => a + (r[k] || 0), 0);
   const clicks = sum(daily, 'clicks'), impressions = sum(daily, 'impressions');
   const pos = impressions ? daily.reduce((a, r) => a + (r.position || 0) * (r.impressions || 0), 0) / impressions : null;
@@ -1399,10 +1417,127 @@ async function gscFor(ref, u) {
     prevClicks: prev[0] ? prev[0].clicks || 0 : 0, prevImpressions: prev[0] ? prev[0].impressions || 0 : 0,
     daily: daily.map((r) => ({ d: r.keys[0], c: r.clicks || 0, i: r.impressions || 0 })),
     topQueries: top.map((r) => ({ q: String(r.keys[0]).slice(0, 100), c: r.clicks || 0, i: r.impressions || 0, p: Math.round((r.position || 0) * 10) / 10 })),
+    wins,
   };
-  await ref.set({ gscData: data }, { merge: true });
+  if (Object.keys(hist).length) data.hist = hist;
+  // Replace the whole map (old tips stay only if the same searches are still wins).
+  const oldTips = ((u.gscData || {}).tips || []).filter((t) => wins.some((w) => w.q === t.q));
+  data.tips = oldTips;
+  await ref.update({ gscData: data });
   return data;
 }
+
+// AI advice for each search win: what to change on the page / profile / posts.
+functions.http('searchWinsAi', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  const wins = ((x.u.gscData || {}).wins || []).slice(0, 8);
+  if (!wins.length) return res.status(400).json({ error: 'No search wins yet. Refresh the Search Console figures first.' });
+  if (!(await underLimit(`wins_${x.ref.id}`, 5))) return res.status(429).json({ error: 'Please try again tomorrow.' });
+  const bi = bizInfo(x.u);
+  const prompt = `You are a local SEO expert. Business: ${bi.biz}, a ${bi.type}${bi.area ? ` in ${bi.area}` : ''}.
+These Google searches show the business's website but it ranks just off the top spots (last 28 days):
+${wins.map((w, i) => `${i + 1}. "${w.q}" - position ${w.p}, shown ${w.i} times, ${w.c} clicks, page: ${w.page}`).join('\n')}
+For each search, give ONE specific, practical change to move it into the top 3: for example a page title or heading to add,
+a short section of text to add to that page, a Google Business Profile change, or a post idea. Use plain, simple English.
+Do not invent facts about the business. Reply as JSON: [{"q": "<the search exactly>", "action": "<what to do, max 45 words>", "where": "website|google profile|posts"}]`;
+  try {
+    const out = await gemini(prompt, { json: true, temperature: 0.4, maxTokens: 2048 });
+    let tips = [];
+    try { tips = JSON.parse(out); } catch (_) {}
+    tips = (Array.isArray(tips) ? tips : [])
+      .filter((t) => t && wins.some((w) => w.q === t.q))
+      .map((t) => ({ q: String(t.q).slice(0, 100), action: String(t.action || '').slice(0, 400), where: String(t.where || '').slice(0, 20) }));
+    if (!tips.length) return res.status(500).json({ error: 'The AI did not give usable advice. Please try again.' });
+    await x.ref.update({ 'gscData.tips': tips, 'gscData.tipsAt': admin.firestore.FieldValue.serverTimestamp() });
+    await logActivity(x.ref, `Search win tips written for ${tips.length} searches.`);
+    return res.json({ ok: true, count: tips.length });
+  } catch (e) {
+    console.error('searchWinsAi', e.message);
+    return res.status(500).json({ error: 'Could not write the tips right now. Please try again later.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Google Analytics 4: visitors, where they came from and key actions on the website.
+async function ga4For(ref, u) {
+  const sec = await db.collection('secure').doc(ref.id).get();
+  const rt = sec.exists ? sec.get('googleRefreshToken') : '';
+  if (!rt) throw new Error('not connected');
+  if (!String(sec.get('googleScopes') || '').includes('analytics.readonly')) throw new Error('reconnect');
+  const at = await googleAccess(rt);
+  const sums = (await gget('https://analyticsadmin.googleapis.com/v1beta/accountSummaries?pageSize=200', at)).accountSummaries || [];
+  const props = [];
+  for (const a of sums) for (const p of (a.propertySummaries || [])) props.push({ id: p.property, name: p.displayName || '' });
+  if (!props.length) throw new Error('no GA4 property');
+  let host = '';
+  try { host = new URL(String((u.seoData || {}).website || '')).hostname.replace(/^www\./, ''); } catch (_) {}
+  let pick = null;
+  for (const p of props.slice(0, 20)) {
+    try {
+      const streams = (await gget(`https://analyticsadmin.googleapis.com/v1beta/${p.id}/dataStreams`, at)).dataStreams || [];
+      const uri = streams.map((s) => (s.webStreamData || {}).defaultUri || '').find(Boolean) || '';
+      let h = '';
+      try { h = new URL(uri).hostname.replace(/^www\./, ''); } catch (_) {}
+      if (host && h === host) { pick = { ...p, uri }; break; }
+      if (!pick) pick = { ...p, uri };
+    } catch (_) {}
+  }
+  if (!pick) pick = props[0];
+  const run = async (body) => {
+    const r = await fetch(`https://analyticsdata.googleapis.com/v1beta/${pick.id}:runReport`, {
+      method: 'POST', headers: { Authorization: `Bearer ${at}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    if (!r.ok) throw new Error(`ga4 ${r.status} ${(await r.text()).slice(0, 200)}`);
+    return (await r.json()).rows || [];
+  };
+  const range = [{ startDate: '28daysAgo', endDate: 'yesterday' }];
+  const metricsOf = (row) => (row ? row.metricValues.map((m) => Number(m.value) || 0) : [0, 0, 0]);
+  const [tot, prevTot, channels, pages, events] = await Promise.all([
+    run({ dateRanges: range, metrics: [{ name: 'sessions' }, { name: 'activeUsers' }, { name: 'keyEvents' }] }),
+    run({ dateRanges: [{ startDate: '56daysAgo', endDate: '29daysAgo' }], metrics: [{ name: 'sessions' }, { name: 'activeUsers' }, { name: 'keyEvents' }] }),
+    run({ dateRanges: range, dimensions: [{ name: 'sessionDefaultChannelGroup' }], metrics: [{ name: 'sessions' }, { name: 'keyEvents' }], limit: 8,
+      orderBys: [{ metric: { metricName: 'sessions' }, desc: true }] }),
+    run({ dateRanges: range, dimensions: [{ name: 'landingPagePlusQueryString' }], metrics: [{ name: 'sessions' }], limit: 6,
+      orderBys: [{ metric: { metricName: 'sessions' }, desc: true }] }),
+    run({ dateRanges: range, dimensions: [{ name: 'eventName' }], metrics: [{ name: 'keyEvents' }], limit: 8,
+      orderBys: [{ metric: { metricName: 'keyEvents' }, desc: true }] }).catch(() => []),
+  ]);
+  const [sessions, users, keyEvents] = metricsOf(tot[0]);
+  const [pSessions, pUsers, pKeyEvents] = metricsOf(prevTot[0]);
+  const data = {
+    at: admin.firestore.FieldValue.serverTimestamp(),
+    property: String(pick.name).slice(0, 100), site: String(pick.uri || '').slice(0, 200),
+    sessions, users, keyEvents, prevSessions: pSessions, prevUsers: pUsers, prevKeyEvents: pKeyEvents,
+    channels: channels.map((r) => ({ n: String(r.dimensionValues[0].value).slice(0, 40), s: Number(r.metricValues[0].value) || 0, k: Number(r.metricValues[1].value) || 0 })),
+    pages: pages.map((r) => ({ p: String(r.dimensionValues[0].value).slice(0, 120), s: Number(r.metricValues[0].value) || 0 })),
+    events: events.map((r) => ({ n: String(r.dimensionValues[0].value).slice(0, 60), k: Number(r.metricValues[0].value) || 0 })).filter((e) => e.k > 0),
+  };
+  await ref.update({ ga4Data: data });
+  return data;
+}
+
+functions.http('ga4Now', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  if (!(await underLimit(`ga4_${x.ref.id}`, 10))) return res.status(429).json({ error: 'Please try again tomorrow.' });
+  try {
+    const d = await ga4For(x.ref, x.u);
+    return res.json({ ok: true, sessions: d.sessions });
+  } catch (e) {
+    const m = e.message || '';
+    console.error('ga4Now', m);
+    if (m === 'not connected') return res.status(400).json({ error: 'Connect Google first.' });
+    if (m === 'reconnect') return res.status(400).json({ error: 'Google needs one more permission for Analytics. Tap "Connect Google" again and allow Analytics.' });
+    if (m === 'no GA4 property') return res.status(400).json({ error: 'No Google Analytics property found for this Google account.' });
+    if (/ga4 403|analyticsadmin.* 403/.test(m)) return res.status(400).json({ error: 'Google Analytics refused access. Check that this Google account can see the website in Analytics.' });
+    return res.status(500).json({ error: 'Could not read Google Analytics right now. Please try again later.' });
+  }
+});
 
 functions.http('searchConsoleNow', async (req, res) => {
   if (cors(req, res)) return res.status(204).send('');
