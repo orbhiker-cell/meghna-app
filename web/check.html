@@ -44,7 +44,9 @@
     <form id="f">
       <label for="b">Business name</label>
       <input id="b" required maxlength="100" placeholder="e.g. Bright Smile Dental">
-      <label for="a">Area or postcode</label>
+      <label for="ct">Country</label>
+      <select id="ct" style="width:100%;padding:13px 14px;border:1px solid #d9d2c8;border-radius:12px;font-size:16px;background:#fff"><option value="GB">United Kingdom</option><option value="IE">Ireland</option><option value="US">United States</option><option value="CA">Canada</option><option value="AU">Australia</option><option value="NZ">New Zealand</option><option value="IN">India</option><option value="LK">Sri Lanka</option><option value="AE">United Arab Emirates</option><option value="SG">Singapore</option><option value="MY">Malaysia</option><option value="ZA">South Africa</option><option value="DE">Germany</option><option value="FR">France</option><option value="NL">Netherlands</option><option value="ES">Spain</option><option value="IT">Italy</option><option value="SA">Saudi Arabia</option><option value="QA">Qatar</option></select>
+      <label for="a">Town, city or postcode</label>
       <input id="a" required maxlength="120" placeholder="e.g. St John's Wood, London">
       <button id="go" type="submit">Check my business, free</button>
       <div id="err" class="err"></div>
@@ -93,7 +95,7 @@ $('f').addEventListener('submit', async (ev) => {
   $('go').disabled = true; $('go').textContent = 'Checking…';
   try {
     const r = await fetch(API, { method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ business:$('b').value, area:$('a').value }) });
+      body: JSON.stringify({ business:$('b').value, area:$('a').value, country:$('ct').value }) });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || 'Something went wrong.');
     last = j;
@@ -129,6 +131,9 @@ function wa() {
   const t = last ? `Hi, I just checked ${last.name} (score ${last.score}/100). Can you help?` : 'Hi, I would like help with my Google profile.';
   window.open(`https://wa.me/${WA}?text=${encodeURIComponent(t)}`, '_blank');
 }
+</script>
+<script>
+try { const l = (navigator.language || '').split('-')[1]; if (l) { const o = document.querySelector('#ct option[value="' + l.toUpperCase() + '"]'); if (o) o.selected = true; } } catch (_) {}
 </script>
 </body>
 </html>
