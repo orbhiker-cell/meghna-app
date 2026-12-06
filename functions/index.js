@@ -1171,6 +1171,9 @@ functions.http('weeklyActionPlan', async (req, res) => {
   for (const doc of snap.docs) {
     const u = doc.data();
     if (!isClientDoc(u)) continue;
+    if (u.connections && u.connections.google) {
+      try { await gscFor(doc.ref, u); } catch (e) { console.error('gsc weekly', doc.id, e.message); }
+    }
     try {
       const items = await makeActionPlan(doc.ref, u);
       await doc.ref.collection('messages').add({
@@ -1336,4 +1339,67 @@ functions.http('proposal', async (req, res) => {
     acceptedAt: admin.firestore.FieldValue.serverTimestamp(),
   });
   return res.json({ ...pub, status: 'accepted', acceptedName: signer, acceptedAt: new Date().toISOString() });
+});
+
+// ---------------------------------------------------------------------------
+// Google Search Console: searches, clicks and top search words for the
+// client's website, using the access they gave with "Connect Google".
+async function gscFor(ref, u) {
+  const sec = await db.collection('secure').doc(ref.id).get();
+  const rt = sec.exists ? sec.get('googleRefreshToken') : '';
+  if (!rt) throw new Error('not connected');
+  const at = await googleAccess(rt);
+  const sites = ((await gget('https://www.googleapis.com/webmasters/v3/sites', at)).siteEntry || [])
+    .filter((s) => s.permissionLevel !== 'siteUnverifiedUser');
+  if (!sites.length) throw new Error('no Search Console site');
+  let host = '';
+  try { host = new URL(String((u.seoData || {}).website || '')).hostname.replace(/^www\./, ''); } catch (_) {}
+  const pick = sites.find((s) => host && s.siteUrl === `sc-domain:${host}`) ||
+    sites.find((s) => host && s.siteUrl.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '') === host) || sites[0];
+  const day = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+  const q = async (body) => {
+    const r = await fetch(`https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(pick.siteUrl)}/searchAnalytics/query`, {
+      method: 'POST', headers: { Authorization: `Bearer ${at}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    if (!r.ok) throw new Error(`gsc ${r.status} ${(await r.text()).slice(0, 200)}`);
+    return (await r.json()).rows || [];
+  };
+  // Search Console data is about 3 days behind.
+  const [daily, prev, top] = await Promise.all([
+    q({ startDate: day(30), endDate: day(3), dimensions: ['date'] }),
+    q({ startDate: day(58), endDate: day(31) }),
+    q({ startDate: day(30), endDate: day(3), dimensions: ['query'], rowLimit: 10 }),
+  ]);
+  const sum = (rows, k) => rows.reduce((a, r) => a + (r[k] || 0), 0);
+  const clicks = sum(daily, 'clicks'), impressions = sum(daily, 'impressions');
+  const pos = impressions ? daily.reduce((a, r) => a + (r.position || 0) * (r.impressions || 0), 0) / impressions : null;
+  const data = {
+    at: admin.firestore.FieldValue.serverTimestamp(),
+    site: pick.siteUrl, from: day(30), to: day(3),
+    clicks, impressions, ctr: impressions ? Math.round((clicks / impressions) * 1000) / 10 : 0,
+    position: pos ? Math.round(pos * 10) / 10 : null,
+    prevClicks: prev[0] ? prev[0].clicks || 0 : 0, prevImpressions: prev[0] ? prev[0].impressions || 0 : 0,
+    daily: daily.map((r) => ({ d: r.keys[0], c: r.clicks || 0, i: r.impressions || 0 })),
+    topQueries: top.map((r) => ({ q: String(r.keys[0]).slice(0, 100), c: r.clicks || 0, i: r.impressions || 0, p: Math.round((r.position || 0) * 10) / 10 })),
+  };
+  await ref.set({ gscData: data }, { merge: true });
+  return data;
+}
+
+functions.http('searchConsoleNow', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  if (!(await underLimit(`gsc_${x.ref.id}`, 10))) return res.status(429).json({ error: 'Please try again tomorrow.' });
+  try {
+    const d = await gscFor(x.ref, x.u);
+    return res.json({ ok: true, clicks: d.clicks });
+  } catch (e) {
+    const m = e.message || '';
+    console.error('searchConsoleNow', m);
+    if (m === 'not connected') return res.status(400).json({ error: 'Connect Google first (Connect Accounts).' });
+    if (m === 'no Search Console site') return res.status(400).json({ error: 'No website found in Search Console for this Google account. Add the website at search.google.com/search-console first.' });
+    return res.status(500).json({ error: 'Could not read Search Console right now. Please try again later.' });
+  }
 });
