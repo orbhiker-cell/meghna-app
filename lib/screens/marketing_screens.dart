@@ -4751,3 +4751,460 @@ class SocialSummaryCard extends StatelessWidget {
     );
   }
 }
+
+// ============================================================ Report maker
+// Like a "My Reports" suite: pick a template or your own sections, a month,
+// then make a branded PDF and send it to the client.
+const reportSections = <String, String>{
+  'summary': 'Summary',
+  'google': 'Google profile and Maps',
+  'reviews': 'Reviews',
+  'search': 'Google search (Search Console)',
+  'website': 'Website visitors (Analytics)',
+  'ai': 'AI search',
+  'sales': 'Sales',
+  'social': 'Social media',
+  'posts': 'Posts',
+  'work': 'Work we did',
+  'next': 'Next steps',
+};
+
+const reportTemplates = <String, List<String>>{
+  'Full marketing report': ['summary', 'google', 'reviews', 'search', 'website', 'ai', 'sales', 'social', 'posts', 'work', 'next'],
+  'Monthly SEO': ['summary', 'google', 'reviews', 'search', 'ai', 'work', 'next'],
+  'Google Analytics 4': ['summary', 'website'],
+  'Google Search Console': ['summary', 'search'],
+  'Sales': ['summary', 'sales'],
+  'Social media': ['summary', 'social', 'posts'],
+  'Reviews and reputation': ['summary', 'reviews', 'google'],
+};
+
+class _ReportData {
+  _ReportData(this.u, this.month);
+  final Map<String, dynamic> u;
+  final String month;
+  Map<String, dynamic>? seoFirst, seoLast;
+  final orders = <Map<String, dynamic>>[];
+  final posts = <Map<String, dynamic>>[];
+  final social = <String, Map<String, dynamic>>{};
+  final work = <String>[];
+
+  String get prev => _prevYm(month);
+  String get business => '${u['seoBusiness'] ?? u['name'] ?? 'Your business'}';
+  String get cur => currencyOf('${u['seoCountry'] ?? 'GB'}');
+
+  static Future<_ReportData> load(String uid, String month) async {
+    final ref = _user(uid);
+    final d = _ReportData((await ref.get()).data() ?? {}, month);
+    final prev = d.prev;
+    final hist = await ref.collection('seoHistory')
+        .where(FieldPath.documentId, isGreaterThanOrEqualTo: '$month-01')
+        .where(FieldPath.documentId, isLessThanOrEqualTo: '$month-31').get();
+    if (hist.docs.isNotEmpty) {
+      d.seoFirst = hist.docs.first.data();
+      d.seoLast = hist.docs.last.data();
+    }
+    final od = await ref.collection('orderDays').where('date', isGreaterThanOrEqualTo: '$prev-01').get();
+    d.orders.addAll(od.docs.map((x) => x.data()).where((r) => '${r['date']}'.compareTo('$month-32') < 0));
+    final ps = await ref.collection('posts')
+        .where('date', isGreaterThanOrEqualTo: '$month-01').where('date', isLessThanOrEqualTo: '$month-31').get();
+    d.posts.addAll(ps.docs.map((x) => x.data()));
+    final ss = await ref.collection('socialStats').where('month', whereIn: [month, prev]).get();
+    for (final x in ss.docs) {
+      d.social[x.id] = x.data();
+    }
+    try {
+      final wl = await ref.collection('workLog')
+          .where('date', isGreaterThanOrEqualTo: '$month-01').where('date', isLessThanOrEqualTo: '$month-31').get();
+      d.work.addAll(wl.docs.map((x) => '${x.data()['text']}'));
+    } catch (_) {}
+    return d;
+  }
+
+  num? _n(Map? m, String k) => m?[k] is num ? m![k] as num : null;
+  String _chg(num? a, num? b) {
+    if (a == null || b == null) return '';
+    final x = b - a;
+    if (x == 0) return 'no change';
+    final s = x is double ? x.toStringAsFixed(1) : '$x';
+    return x > 0 ? '+$s' : s;
+  }
+
+  // Google search clicks for a month, from the 16-month daily history.
+  (num, num) gscMonth(String ym) {
+    num c = 0, i = 0;
+    for (final r in ((u['gscData'] as Map?)?['hist'] as List?) ?? const []) {
+      if (r is Map && '${r['d']}'.startsWith(ym)) {
+        c += (r['c'] ?? 0) as num;
+        i += (r['i'] ?? 0) as num;
+      }
+    }
+    return (c, i);
+  }
+
+  _SalesSum salesFor(String ym) => _sumWhere(orders, (x) => x.startsWith(ym));
+
+  List<String> summary() {
+    final out = <String>[];
+    final m = _chg(_n(seoFirst, 'mapScore'), _n(seoLast, 'mapScore'));
+    if (seoLast != null) out.add('Google Maps visibility ${_n(seoLast, 'mapScore') ?? '-'}/100${m.isEmpty ? '' : ' ($m)'}.');
+    final r = _chg(_n(seoFirst, 'reviews'), _n(seoLast, 'reviews'));
+    if (r.startsWith('+')) out.add('$r new Google reviews this month.');
+    final c = gscMonth(month).$1;
+    final pc = gscMonth(prev).$1;
+    if (c > 0) out.add('$c clicks from Google search${pc > 0 ? ' (${_pct(c, pc)} vs last month)' : ''}.');
+    final s = salesFor(month), ps = salesFor(prev);
+    if (s.sales > 0) out.add('Sales ${_money(cur, s.sales)}${ps.sales > 0 ? ' (${_pct(s.sales, ps.sales)} vs last month)' : ''}.');
+    final done = posts.where((p) => p['status'] == 'posted').length;
+    if (done > 0) out.add('$done posts published.');
+    if (out.isEmpty) out.add('Figures for this month will fill in as our weekly checks run.');
+    return out;
+  }
+}
+
+Future<Uint8List> buildClientReportPdf(_ReportData d, String title, List<String> sections) async {
+  pw.ThemeData? theme;
+  try {
+    theme = pw.ThemeData.withFont(base: await PdfGoogleFonts.notoSansRegular(), bold: await PdfGoogleFonts.notoSansBold());
+  } catch (_) {}
+  final brand = PdfColor.fromInt(0xFF7A2E0E);
+  final doc = pw.Document(theme: theme);
+  pw.Widget h(String s) => pw.Padding(
+      padding: const pw.EdgeInsets.only(top: 16, bottom: 6),
+      child: pw.Text(s, style: pw.TextStyle(fontSize: 15, fontWeight: pw.FontWeight.bold, color: brand)));
+  pw.Widget boxes(List<(String, String, String)> items) => pw.Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final (l, v, n) in items)
+          pw.Container(
+            width: 120,
+            padding: const pw.EdgeInsets.all(8),
+            decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.grey400), borderRadius: pw.BorderRadius.circular(6)),
+            child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+              pw.Text(l, style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700)),
+              pw.Text(v, style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
+              if (n.isNotEmpty) pw.Text(n, style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey700)),
+            ]),
+          ),
+      ]);
+  pw.Widget note(String s) => pw.Text(s, style: const pw.TextStyle(fontSize: 10, color: PdfColors.grey700));
+  final seo = (d.u['seoData'] as Map?) ?? const {};
+  final ga = (d.u['ga4Data'] as Map?) ?? const {};
+  final gsc = (d.u['gscData'] as Map?) ?? const {};
+  final body = <pw.Widget>[];
+  for (final s in sections) {
+    switch (s) {
+      case 'summary':
+        body..add(h('Summary'))..addAll(d.summary().map((x) => pw.Bullet(text: x)));
+      case 'google':
+        body.add(h('Google profile and Maps'));
+        body.add(d.seoLast == null && seo.isEmpty
+            ? note('No Google check yet this month.')
+            : boxes([
+                ('Maps visibility', '${d._n(d.seoLast, 'mapScore') ?? seo['mapScore'] ?? '-'}/100', d._chg(d._n(d.seoFirst, 'mapScore'), d._n(d.seoLast, 'mapScore'))),
+                ('Profile score', '${d._n(d.seoLast, 'profileScore') ?? seo['profileScore'] ?? '-'}/100', d._chg(d._n(d.seoFirst, 'profileScore'), d._n(d.seoLast, 'profileScore'))),
+                ('Top 3 on the map', '${d._n(d.seoLast, 'top3') ?? seo['top3'] ?? '-'} of ${d._n(d.seoLast, 'total') ?? seo['total'] ?? '-'}', ''),
+              ]));
+        final comps = ((seo['competitors'] as List?) ?? const []).whereType<Map>().take(6).toList();
+        if (comps.isNotEmpty) {
+          body.add(pw.SizedBox(height: 8));
+          body.add(pw.TableHelper.fromTextArray(headers: ['Nearby business', 'Rating', 'Reviews'], data: [
+            for (final c in comps) ['${c['name']}${c['you'] == true ? ' (you)' : ''}', '${c['rating'] ?? '-'}', '${c['reviews'] ?? '-'}'],
+          ]));
+        }
+      case 'reviews':
+        body.add(h('Reviews'));
+        body.add(boxes([
+          ('Google rating', '${d._n(d.seoLast, 'rating') ?? seo['rating'] ?? '-'}', d._chg(d._n(d.seoFirst, 'rating'), d._n(d.seoLast, 'rating'))),
+          ('Total reviews', '${d._n(d.seoLast, 'reviews') ?? seo['reviews'] ?? '-'}', d._chg(d._n(d.seoFirst, 'reviews'), d._n(d.seoLast, 'reviews'))),
+        ]));
+      case 'search':
+        body.add(h('Google search (Search Console)'));
+        final (c, i) = d.gscMonth(d.month);
+        final (pc, pi) = d.gscMonth(d.prev);
+        if (c == 0 && i == 0) {
+          body.add(note('No Search Console figures for this month. Connect Google to switch this on.'));
+        } else {
+          body.add(boxes([
+            ('Clicks', '$c', pc > 0 ? '${_pct(c, pc)} vs last month' : ''),
+            ('Times shown', '$i', pi > 0 ? '${_pct(i, pi)} vs last month' : ''),
+            ('Click rate', i == 0 ? '-' : '${(c / i * 100).toStringAsFixed(1)}%', ''),
+          ]));
+          final q = ((gsc['topQueries'] as List?) ?? const []).whereType<Map>().take(10).toList();
+          if (q.isNotEmpty) {
+            body..add(pw.SizedBox(height: 8))..add(note('Top searches (latest 28 days)'));
+            body.add(pw.TableHelper.fromTextArray(headers: ['Search', 'Clicks', 'Shown', 'Position'], data: [
+              for (final x in q) ['${x['q']}', '${x['c']}', '${x['i']}', '${x['p']}'],
+            ]));
+          }
+        }
+      case 'website':
+        body.add(h('Website visitors (Analytics, latest 28 days)'));
+        if (ga['sessions'] == null) {
+          body.add(note('No Analytics figures yet. Connect Google to switch this on.'));
+        } else {
+          body.add(boxes([
+            ('Visits', '${ga['sessions']}', ga['prevSessions'] is num ? '${_pct(ga['sessions'] as num, ga['prevSessions'] as num)} vs before' : ''),
+            ('Visitors', '${ga['users'] ?? '-'}', ga['prevUsers'] is num ? '${_pct((ga['users'] ?? 0) as num, ga['prevUsers'] as num)} vs before' : ''),
+            ('Key actions', '${ga['keyEvents'] ?? '-'}', ''),
+          ]));
+          final ch = ((ga['channels'] as List?) ?? const []).whereType<Map>().toList();
+          if (ch.isNotEmpty) {
+            body..add(pw.SizedBox(height: 8))..add(pw.TableHelper.fromTextArray(headers: ['Where visitors came from', 'Visits'], data: [
+              for (final x in ch) ['${x['n']}', '${x['s']}'],
+            ]));
+          }
+          final pg = ((ga['pages'] as List?) ?? const []).whereType<Map>().take(8).toList();
+          if (pg.isNotEmpty) {
+            body..add(pw.SizedBox(height: 8))..add(pw.TableHelper.fromTextArray(headers: ['Top pages', 'Visits'], data: [
+              for (final x in pg) ['${x['p']}', '${x['s']}'],
+            ]));
+          }
+        }
+      case 'ai':
+        body.add(h('AI search'));
+        final ai = d.u['aiVisibility'] as Map?;
+        body.add(ai?['score'] == null
+            ? note('No AI search check yet.')
+            : pw.Text('Recommended in ${ai!['score']}% of AI answers we checked (ChatGPT-style questions about your area).'));
+      case 'sales':
+        body.add(h('Sales'));
+        final s = d.salesFor(d.month), p = d.salesFor(d.prev);
+        if (s.sales == 0) {
+          body.add(note('No sales added for this month.'));
+        } else {
+          body.add(boxes([
+            ('Sales', _money(d.cur, s.sales), p.sales > 0 ? '${_pct(s.sales, p.sales)} vs last month' : ''),
+            ('Orders', '${s.orders}', p.orders > 0 ? '${_pct(s.orders, p.orders)} vs last month' : ''),
+            ('Average order', s.orders == 0 ? '-' : _money(d.cur, s.sales / s.orders), ''),
+          ]));
+          body..add(pw.SizedBox(height: 8))..add(pw.TableHelper.fromTextArray(headers: ['Where', 'Sales', 'Share'], data: [
+            for (final e in (s.byChannel.entries.toList()..sort((a, b) => b.value.compareTo(a.value))))
+              [orderPlatforms[e.key] ?? e.key, _money(d.cur, e.value), '${(e.value / s.sales * 100).round()}%'],
+          ]));
+        }
+      case 'social':
+        body.add(h('Social media'));
+        final rows = <List<String>>[];
+        for (final k in socialPlatforms.keys) {
+          final now = d.social['${d.month}_$k'], before = d.social['${d.prev}_$k'];
+          if (now == null) continue;
+          String cell(String f) => '${now[f] ?? '-'}${now[f] is num && before?[f] is num && (before![f] as num) > 0 ? ' (${_pct(now[f] as num, before[f] as num)})' : ''}';
+          rows.add([socialPlatforms[k]!.$1, cell('followers'), cell('reach'), cell('engagement'), cell('clicks')]);
+        }
+        body.add(rows.isEmpty
+            ? note('No social results added for this month.')
+            : pw.TableHelper.fromTextArray(headers: ['Platform', 'Followers', 'Reach', 'Engagement', 'Clicks'], data: rows));
+      case 'posts':
+        body.add(h('Posts'));
+        final done = d.posts.where((p) => p['status'] == 'posted').toList();
+        body.add(pw.Text('${done.length} published, ${d.posts.length} planned this month.'));
+        if (done.isNotEmpty) {
+          body..add(pw.SizedBox(height: 6))..add(pw.TableHelper.fromTextArray(headers: ['Date', 'Post', 'Where'], data: [
+            for (final p in done.take(15))
+              ['${p['date']}', '${p['topic'] ?? ''}', ((p['channels'] as List?) ?? const ['google']).join(', ')],
+          ]));
+        }
+      case 'work':
+        body.add(h('Work we did'));
+        body.add(d.work.isEmpty ? note('Weekly checks, review replies and posts as planned.') : pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start, children: [for (final w in d.work) pw.Bullet(text: w)]));
+      case 'next':
+        body.add(h('Next steps'));
+        final items = (((d.u['actionPlan'] as Map?)?['items']) as List?) ?? const [];
+        body.add(items.isEmpty ? note('Your next action plan arrives on Monday.') : pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [for (final it in items.take(5)) pw.Bullet(text: '${(it as Map)['title'] ?? ''}')]));
+    }
+  }
+  doc.addPage(pw.MultiPage(
+    pageFormat: PdfPageFormat.a4,
+    margin: const pw.EdgeInsets.all(32),
+    header: (c) => pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
+      pw.Text('Meghna Marketing', style: pw.TextStyle(color: brand, fontWeight: pw.FontWeight.bold)),
+      pw.Text('${d.business} · ${_monthLong(d.month)}', style: const pw.TextStyle(fontSize: 9, color: PdfColors.grey700)),
+    ]),
+    footer: (c) => pw.Align(alignment: pw.Alignment.centerRight,
+        child: pw.Text('Page ${c.pageNumber} of ${c.pagesCount}', style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey600))),
+    build: (c) => [
+      pw.SizedBox(height: 8),
+      pw.Text(title, style: pw.TextStyle(fontSize: 24, fontWeight: pw.FontWeight.bold)),
+      pw.Text('${d.business} · ${_monthLong(d.month)}', style: const pw.TextStyle(fontSize: 13)),
+      ...body,
+    ],
+  ));
+  return doc.save();
+}
+
+Future<void> _shareReport(BuildContext context, String uid, String month, String title, List<String> sections) async {
+  try {
+    final d = await _ReportData.load(uid, month);
+    final bytes = await buildClientReportPdf(d, title, sections);
+    await Printing.sharePdf(
+        bytes: bytes,
+        filename: '$title ${d.business} ${_monthLong(month)}.pdf'.replaceAll(RegExp(r'[^A-Za-z0-9 ._-]'), ''));
+  } catch (e) {
+    if (context.mounted) _toast(context, 'Could not make the report: $e');
+  }
+}
+
+/// Team side: build a report from a template or chosen sections.
+class ReportBuilderScreen extends StatefulWidget {
+  const ReportBuilderScreen({super.key, required this.uid});
+  final String uid;
+  @override
+  State<ReportBuilderScreen> createState() => _ReportBuilderScreenState();
+}
+
+class _ReportBuilderScreenState extends State<ReportBuilderScreen> {
+  String _template = 'Full marketing report';
+  late Set<String> _sections = {...reportTemplates[_template]!};
+  late String _month = () {
+    final n = DateTime.now();
+    return _ymOf(DateTime(n.year, n.month - 1, 1)); // last full month
+  }();
+  bool _busy = false;
+  final _title = TextEditingController(text: 'Full marketing report');
+
+  List<String> get _ordered => reportSections.keys.where(_sections.contains).toList();
+
+  Future<void> _send() async {
+    if (_sections.isEmpty) {
+      _toast(context, 'Pick at least one section.');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final title = _title.text.trim().isEmpty ? _template : _title.text.trim();
+      await _user(widget.uid).collection('reports').add({
+        'title': title.length > 80 ? title.substring(0, 80) : title,
+        'month': _month,
+        'sections': _ordered,
+        'by': _myEmail(),
+        'at': FieldValue.serverTimestamp(),
+      });
+      await _user(widget.uid).collection('messages').add({
+        'text': '📊 Your $title for ${_monthLong(_month)} is ready. Open My Services > My reports to view or download it.',
+        'by': _myEmail(),
+        'byName': 'Meghna Marketing',
+        'fromTeam': true,
+        'at': FieldValue.serverTimestamp(),
+      });
+      await logActivity(widget.uid, '$title for ${_monthLong(_month)} sent to the client.');
+      if (mounted) _toast(context, 'Sent to the client.');
+    } catch (e) {
+      if (mounted) _toast(context, 'Could not send: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final n = DateTime.now();
+    final months = [for (var i = 0; i < 12; i++) _ymOf(DateTime(n.year, n.month - i, 1))];
+    return ListView(padding: const EdgeInsets.all(16), children: [
+      Text('Template', style: t.titleMedium),
+      const SizedBox(height: 6),
+      Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final k in reportTemplates.keys)
+          ChoiceChip(
+            label: Text(k),
+            selected: _template == k,
+            onSelected: (_) => setState(() {
+              _template = k;
+              _sections = {...reportTemplates[k]!};
+              _title.text = k;
+            }),
+          ),
+      ]),
+      const SizedBox(height: 14),
+      TextField(controller: _title, decoration: const InputDecoration(labelText: 'Report title')),
+      const SizedBox(height: 14),
+      Text('Month', style: t.titleMedium),
+      DropdownButton<String>(
+        value: _month,
+        items: [for (final m in months) DropdownMenuItem(value: m, child: Text(_monthLong(m)))],
+        onChanged: (v) => setState(() => _month = v ?? _month),
+      ),
+      const SizedBox(height: 10),
+      Text('Sections', style: t.titleMedium),
+      for (final e in reportSections.entries)
+        CheckboxListTile(
+          dense: true,
+          value: _sections.contains(e.key),
+          onChanged: (v) => setState(() => v == true ? _sections.add(e.key) : _sections.remove(e.key)),
+          title: Text(e.value),
+        ),
+      const SizedBox(height: 12),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        OutlinedButton.icon(
+          onPressed: () => _shareReport(context, widget.uid, _month,
+              _title.text.trim().isEmpty ? _template : _title.text.trim(), _ordered),
+          icon: const Icon(Icons.picture_as_pdf),
+          label: const Text('Preview PDF'),
+        ),
+        FilledButton.icon(
+          onPressed: _busy ? null : _send,
+          icon: const Icon(Icons.send),
+          label: Text(_busy ? 'Sending…' : 'Send to client'),
+        ),
+      ]),
+      const SizedBox(height: 16),
+      Text('Sent reports', style: t.titleMedium),
+      _ReportList(uid: widget.uid),
+    ]);
+  }
+}
+
+class _ReportList extends StatelessWidget {
+  const _ReportList({required this.uid});
+  final String uid;
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _user(uid).collection('reports').orderBy('at', descending: true).limit(24).snapshots(),
+      builder: (context, snap) {
+        final docs = snap.data?.docs ?? const [];
+        if (docs.isEmpty) return const Padding(padding: EdgeInsets.all(8), child: Text('No reports sent yet.'));
+        return Column(children: [
+          for (final r in docs)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.description_outlined),
+              title: Text('${r.data()['title']}'),
+              subtitle: Text(_monthLong('${r.data()['month']}')),
+              trailing: IconButton(
+                icon: const Icon(Icons.picture_as_pdf),
+                tooltip: 'Download PDF',
+                onPressed: () => _shareReport(context, uid, '${r.data()['month']}', '${r.data()['title']}',
+                    ((r.data()['sections'] as List?) ?? const []).map((e) => '$e').toList()),
+              ),
+            ),
+        ]);
+      },
+    );
+  }
+}
+
+/// Client side: the reports the team has sent.
+class MyReportsCard extends StatelessWidget {
+  const MyReportsCard({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final uid = _me();
+    if (uid.isEmpty || _isStaffSide) return const SizedBox.shrink();
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Icon(Icons.description_outlined),
+            const SizedBox(width: 8),
+            Text('My reports', style: Theme.of(context).textTheme.titleMedium),
+          ]),
+          _ReportList(uid: uid),
+        ]),
+      ),
+    );
+  }
+}

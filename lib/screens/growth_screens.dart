@@ -354,6 +354,7 @@ class ClientToolsRow extends StatelessWidget {
             ('Proof of work', Icons.insights, ProofScreen(uid: uid)),
             ('Sales report', Icons.point_of_sale, OnlineOrdersScreen(uid: uid)),
             ('Social report', Icons.insights, SocialReportScreen(uid: uid)),
+            ('Make a report', Icons.description_outlined, ReportBuilderScreen(uid: uid)),
             ('Competitors', Icons.leaderboard_outlined, CompetitorWatchScreen(uid: uid)),
           ])
             ActionChip(
