@@ -83,7 +83,7 @@ function profileScore(p) {
 
 const region = (c) => (/^[A-Z]{2}$/.test(String(c || '')) ? String(c) : 'GB');
 
-async function runCheck(business, area, keywordsText, country) {
+async function runCheck(business, area, keywordsIn, country) {
   const rc = region(country);
   const found = await search({ textQuery: `${business} ${area}`, regionCode: rc }, 'places.id');
   if (!found.length) throw new Error(`Could not find "${business}" near "${area}" on Google Maps.`);
@@ -94,9 +94,12 @@ async function runCheck(business, area, keywordsText, country) {
   const name = (p.displayName && p.displayName.text) || business;
   const { latitude: lat, longitude: lng } = p.location;
   const kind = ((p.primaryTypeDisplayName && p.primaryTypeDisplayName.text) || 'business').toLowerCase();
-  let kw = (keywordsText || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const all = (Array.isArray(keywordsIn) ? keywordsIn : String(keywordsIn || '').split(','))
+    .map((s) => String(s).trim().slice(0, 60)).filter(Boolean)
+    .filter((s, i, a) => a.findIndex((x) => x.toLowerCase() === s.toLowerCase()) === i).slice(0, 30);
+  let kw = all.slice(0, 4); // main keywords: full map grid
   if (!kw.length) kw = [kind, `${kind} near me`, `best ${kind}`];
-  kw = kw.slice(0, 4);
+  const extra = all.slice(4); // the rest: position at the business location
 
   const { score, checks } = profileScore(p);
   const pts = grid(lat, lng);
@@ -118,6 +121,17 @@ async function runCheck(business, area, keywordsText, country) {
       }
     }
     ranks[k] = row;
+  }
+  // Extra keywords: one search each, centred on the business.
+  const centre = Math.floor(pts.length / 2);
+  const keywordRanks = kw.map((k) => ({ k, rank: ranks[k][centre] ?? null, main: true }));
+  for (let i = 0; i < extra.length; i += 5) {
+    const res = await Promise.all(extra.slice(i, i + 5).map((k) =>
+      search({ textQuery: k, regionCode: rc, pageSize: 20,
+        locationBias: { circle: { center: { latitude: lat, longitude: lng }, radius: BIAS_M } } }, 'places.id')
+        .then((r) => ({ k, rank: (() => { const at = r.map((x) => x.id).indexOf(tid); return at >= 0 ? at + 1 : null; })(), main: false }))
+        .catch(() => ({ k, rank: null, main: false }))));
+    keywordRanks.push(...res);
   }
   const total = pts.length * kw.length;
   let top3 = 0, top10 = 0;
@@ -147,6 +161,10 @@ async function runCheck(business, area, keywordsText, country) {
       md.push(`| ${labels[r]} | ${ranks[k].slice(r * GRID, r * GRID + GRID).map((x) => (x == null ? '–' : x)).join(' | ')} |`);
     md.push('');
   }
+  md.push('## All keywords', '', 'Position on Google Maps searched from your location (1 = top, – = not in top 20).', '',
+    '| Keyword | Position |', '|---|---|');
+  for (const r of keywordRanks) md.push(`| ${r.k}${r.main ? ' ★' : ''} | ${r.rank == null ? '–' : r.rank} |`);
+  md.push('');
   md.push('## Local competitors', '', 'Who shows in the top 3 most often across these searches.', '',
     '| Business | Top-3 spots | Rating | Reviews |', '|---|---|---|---|');
   for (const c of comp) md.push(`| ${c.you ? `**${c.name} (you)**` : c.name} | ${c.spots} | ${c.rating || '–'} | ${c.reviews || 0} |`);
@@ -163,7 +181,7 @@ async function runCheck(business, area, keywordsText, country) {
     website: p.websiteUri || '', phone: p.nationalPhoneNumber || '',
     hours: (p.regularOpeningHours && p.regularOpeningHours.weekdayDescriptions) || [],
     about: (p.editorialSummary && p.editorialSummary.text) || '',
-    profileScore: score, mapScore, top3, top10, total,
+    profileScore: score, mapScore, top3, top10, total, keywordRanks,
     rating: p.rating || null, reviews: p.userRatingCount || 0,
     keywords: kw,
     ranks: Object.fromEntries(kw.map((k) => [k, ranks[k].map((x) => x || 0)])),
@@ -216,12 +234,65 @@ async function logActivity(ref, text, by = 'system') {
 
 // Runs the check for one client and saves the report, the heatmap data,
 // competitor alerts and a history point (users/{uid}/seoHistory/{yyyy-mm-dd}).
+// AI picks search keywords people use to find this kind of business here.
+async function suggestKeywords(u, have = []) {
+  const { biz, area, type } = bizInfo(u);
+  if (!area) throw new Error('no area');
+  const gq = (((u.gscData || {}).topQueries) || []).slice(0, 15).map((q) => q.q).filter(Boolean);
+  const prompt = [
+    `List 20 Google search keywords that local customers type to find a ${type} like "${biz}" in ${area}` +
+      (u.seoCountry ? ` (country code ${region(u.seoCountry)})` : '') + '.',
+    'Mix: the main service, "near me" searches, "best ..." searches, specific dishes/products/services they offer, and the area name.',
+    'Short (2 to 5 words), lower case, in the language customers there search in. No brand names of other businesses.',
+    gq.length ? `Searches that already bring people to their website: ${gq.join('; ')}.` : '',
+    have.length ? `Already chosen (do not repeat): ${have.join('; ')}.` : '',
+    'Reply with only a JSON array of strings.',
+  ].filter(Boolean).join('\n');
+  const r = await gemini(prompt, { search: true, temperature: 0.3 });
+  const m = String(r.text || '').match(/\[[\s\S]*\]/);
+  let list = [];
+  try { list = JSON.parse(m ? m[0] : '[]'); } catch (_) { list = []; }
+  const seen = new Set(have.map((x) => String(x).toLowerCase()));
+  return list.map((x) => String(x).trim().toLowerCase().slice(0, 60))
+    .filter((x) => x.length > 1 && !seen.has(x) && seen.add(x)).slice(0, 20);
+}
+
+functions.http('aiKeywords', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  if (!(await underLimit(`aik_${x.ref.id}`, 10))) return res.status(429).json({ error: 'You can do this 10 times a day. Please try tomorrow.' });
+  const have = Array.isArray(x.b.have) ? x.b.have.map(String).slice(0, 30) : [];
+  try {
+    const keywords = await suggestKeywords(x.u, have);
+    return res.json({ keywords });
+  } catch (e) {
+    console.error('aiKeywords', e.message);
+    return res.status(e.message === 'no area' ? 400 : 500).json({ error: e.message === 'no area' ? 'Add the business area first.' : 'Could not suggest keywords right now. Please try again.' });
+  }
+});
+
 async function checkAndSave(ref, u, by = 'system') {
+  // Fewer than 10 keywords: let AI fill up to 12 so every client is tracked properly.
+  try {
+    const cur = Array.isArray(u.seoKeywordList) ? u.seoKeywordList.map(String) : String(u.seoKeywords || '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (cur.length < 10 && u.seoBusiness && String(u.seoArea || '').length >= 2) {
+      const more = await suggestKeywords(u, cur);
+      const list = [...cur, ...more].slice(0, Math.max(12, cur.length));
+      if (list.length > cur.length) {
+        await ref.set({ seoKeywordList: list, seoKeywords: list.slice(0, 4).join(', ').slice(0, 200), seoKeywordsAuto: true }, { merge: true });
+        u = { ...u, seoKeywordList: list };
+        await logActivity(ref, `AI added ${list.length - cur.length} search keywords to track (now ${list.length}).`);
+      }
+    }
+  } catch (e) { console.error('auto keywords', ref.id, e.message); }
   const business = String(u.seoBusiness || '').slice(0, 100);
   const area = String(u.seoArea || '').slice(0, 120);
   await ref.set({ seoStatus: 'running', seoLastRun: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
   try {
-    const { md, data } = await runCheck(business, area, String(u.seoKeywords || '').slice(0, 200), u.seoCountry);
+    const list = Array.isArray(u.seoKeywordList) && u.seoKeywordList.length ? u.seoKeywordList : String(u.seoKeywords || '');
+    const { md, data } = await runCheck(business, area, list, u.seoCountry);
     const now = admin.firestore.FieldValue.serverTimestamp();
     const alerts = competitorAlerts(u.seoData, data);
     const seen = new Set(((u.seoData && u.seoData.latestReviews) || []).map((r) => r.id));
