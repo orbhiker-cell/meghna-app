@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 
 import 'package:http/http.dart' as http;
 import 'connected_screens.dart' show MarkdownView;
@@ -303,6 +305,11 @@ class _SeoHeatmapState extends State<SeoHeatmap> {
               _Legend(Color(0xFFE8710A), '11–20'),
               _Legend(Color(0xFF9E9E9E), 'Not in top 20'),
             ]),
+            const Divider(height: 28),
+            if (widget.data['center'] is Map)
+              SeoReachMap(data: widget.data, keyword: k)
+            else
+              Text('The reach map with competitors appears after the next check.', style: t.bodySmall),
           ],
         ),
       ),
@@ -391,5 +398,193 @@ class SeoHistory extends StatelessWidget {
         );
       },
     );
+  }
+}
+
+
+/// Real map for one keyword: a circle per business showing how far it reaches
+/// (the furthest spot where it is in Google's top 3), yours and competitors'.
+/// Tap a business to see its position at each of the 25 spots.
+class SeoReachMap extends StatefulWidget {
+  const SeoReachMap({super.key, required this.data, required this.keyword});
+  final Map<String, dynamic> data;
+  final String keyword;
+  @override
+  State<SeoReachMap> createState() => _SeoReachMapState();
+}
+
+class _Biz {
+  _Biz(this.name, this.you, this.at, this.ranks);
+  final String name;
+  final bool you;
+  final LatLng? at;
+  final List<int> ranks;
+  int get top3 => ranks.where((r) => r > 0 && r <= 3).length;
+}
+
+class _SeoReachMapState extends State<SeoReachMap> {
+  static const _palette = [
+    Color(0xFF1A73E8), Color(0xFFD93025), Color(0xFF8E24AA), Color(0xFF00897B),
+    Color(0xFFF4511E), Color(0xFF6D4C41), Color(0xFF3949AB), Color(0xFFC0CA33),
+  ];
+  Set<int>? _on;
+  int _focus = 0;
+
+  List<LatLng> get _pts {
+    final f = ((widget.data['gridPts'] as List?) ?? const []).map((e) => (e as num).toDouble()).toList();
+    return [for (var i = 0; i + 1 < f.length; i += 2) LatLng(f[i], f[i + 1])];
+  }
+
+  List<_Biz> _businesses() {
+    final out = <_Biz>[];
+    List<int> grid(dynamic g) =>
+        ((g is Map ? g[widget.keyword] : null) as List? ?? const []).map((e) => (e as num).toInt()).toList();
+    for (final c in (widget.data['competitors'] as List?) ?? const []) {
+      final m = Map<String, dynamic>.from(c as Map);
+      final at = m['lat'] is num && m['lng'] is num ? LatLng((m['lat'] as num).toDouble(), (m['lng'] as num).toDouble()) : null;
+      out.add(_Biz('${m['name']}', m['you'] == true, at, grid(m['grid'])));
+    }
+    if (!out.any((b) => b.you) && widget.data['you'] is Map) {
+      final y = Map<String, dynamic>.from(widget.data['you'] as Map);
+      out.insert(0, _Biz('${widget.data['name'] ?? 'You'}', true,
+          LatLng((y['lat'] as num).toDouble(), (y['lng'] as num).toDouble()), grid(y['grid'])));
+    }
+    // You first, then by how many top-3 spots they hold for this keyword.
+    out.sort((a, b) => a.you ? -1 : b.you ? 1 : b.top3.compareTo(a.top3));
+    return out;
+  }
+
+  double _reach(_Biz b, List<LatLng> pts) {
+    if (b.at == null) return 0;
+    var r = 0.0;
+    for (var i = 0; i < pts.length && i < b.ranks.length; i++) {
+      if (b.ranks[i] > 0 && b.ranks[i] <= 3) {
+        final d = const Distance().distance(b.at!, pts[i]);
+        if (d > r) r = d;
+      }
+    }
+    return r;
+  }
+
+  @override
+  void didUpdateWidget(SeoReachMap old) {
+    super.didUpdateWidget(old);
+    if (old.keyword != widget.keyword) _focus = 0;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final pts = _pts;
+    final biz = _businesses();
+    if (pts.isEmpty || biz.isEmpty) return const SizedBox.shrink();
+    _on ??= {for (var i = 0; i < biz.length && i < 4; i++) i};
+    final focus = _focus.clamp(0, biz.length - 1);
+    final fb = biz[focus];
+    Color col(int i) => _palette[i % _palette.length];
+    Color rankCol(int r) => r == 0
+        ? const Color(0xFF9E9E9E)
+        : r <= 3
+            ? const Color(0xFF1E8E3E)
+            : r <= 10
+                ? const Color(0xFFF9AB00)
+                : const Color(0xFFE8710A);
+    final bounds = LatLngBounds.fromPoints([...pts, for (final i in _on!) if (biz[i].at != null) biz[i].at!]);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('Reach map: "${widget.keyword}"', style: t.titleMedium),
+      const SizedBox(height: 4),
+      Text('Each circle shows how far a business reaches the top 3 on Google Maps. '
+          'Dots show ${fb.you ? 'your' : '${fb.name}\'s'} position at each spot.', style: t.bodySmall),
+      const SizedBox(height: 8),
+      ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: SizedBox(
+          height: 360,
+          child: FlutterMap(
+            key: ValueKey('${widget.keyword}-${_on!.join(',')}'),
+            options: MapOptions(
+              initialCameraFit: CameraFit.bounds(bounds: bounds, padding: const EdgeInsets.all(28)),
+              interactionOptions: const InteractionOptions(flags: InteractiveFlag.all & ~InteractiveFlag.rotate),
+            ),
+            children: [
+              TileLayer(
+                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                userAgentPackageName: 'app.meghna.marketing',
+              ),
+              CircleLayer(circles: [
+                for (final i in _on!)
+                  if (biz[i].at != null && _reach(biz[i], pts) > 0)
+                    CircleMarker(
+                      point: biz[i].at!,
+                      radius: _reach(biz[i], pts) + 150,
+                      useRadiusInMeter: true,
+                      color: col(i).withValues(alpha: i == focus ? 0.22 : 0.12),
+                      borderColor: col(i),
+                      borderStrokeWidth: i == focus ? 3 : 1.5,
+                    ),
+              ]),
+              MarkerLayer(markers: [
+                for (var i = 0; i < pts.length; i++)
+                  Marker(
+                    point: pts[i],
+                    width: 26,
+                    height: 26,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: rankCol(i < fb.ranks.length ? fb.ranks[i] : 0),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 1.5),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        i < fb.ranks.length && fb.ranks[i] > 0 ? '${fb.ranks[i]}' : '–',
+                        style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
+                for (final i in _on!)
+                  if (biz[i].at != null)
+                    Marker(
+                      point: biz[i].at!,
+                      width: 34,
+                      height: 34,
+                      child: Icon(biz[i].you ? Icons.star : Icons.location_on, color: col(i), size: 32,
+                          shadows: const [Shadow(color: Colors.white, blurRadius: 4)]),
+                    ),
+              ]),
+              const RichAttributionWidget(attributions: [TextSourceAttribution('OpenStreetMap contributors')]),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 10),
+      Text('Businesses (tick to show, tap the name to see its positions)', style: t.labelLarge),
+      for (var i = 0; i < biz.length; i++)
+        CheckboxListTile(
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          controlAffinity: ListTileControlAffinity.leading,
+          activeColor: col(i),
+          value: _on!.contains(i),
+          onChanged: (v) => setState(() {
+            if (v == true) {
+              _on!.add(i);
+            } else if (_on!.length > 1) {
+              _on!.remove(i);
+            }
+          }),
+          secondary: i == focus ? const Icon(Icons.visibility) : null,
+          title: GestureDetector(
+            onTap: () => setState(() {
+              _focus = i;
+              _on!.add(i);
+            }),
+            child: Text(biz[i].you ? '${biz[i].name} (you)' : biz[i].name,
+                style: TextStyle(color: col(i), fontWeight: biz[i].you || i == focus ? FontWeight.bold : null)),
+          ),
+          subtitle: Text('Top 3 in ${biz[i].top3} of ${pts.length} spots · reach '
+              '${(_reach(biz[i], pts) / 1609.34).toStringAsFixed(1)} miles'),
+        ),
+    ]);
   }
 }
