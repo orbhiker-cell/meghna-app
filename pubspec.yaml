@@ -28,6 +28,8 @@ dependencies:
   printing: ^5.13.2
   qr_flutter: ^4.1.0
   file_picker: ^8.1.2
+  flutter_map: ^8.1.1
+  latlong2: ^0.9.1
 
 dev_dependencies:
   flutter_test:
