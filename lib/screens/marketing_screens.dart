@@ -3427,7 +3427,7 @@ const countryMoney = <String, CountryMoney>{
 };
 
 const planOrder = ['basic', 'growth', 'pro'];
-const defaultUkPrices = {'basic': 99, 'growth': 149, 'pro': 299};
+const defaultUkPrices = {'basic': 29, 'growth': 59, 'pro': 99};
 
 DocumentReference<Map<String, dynamic>> get _priceDoc => FirebaseFirestore.instance.collection('pricing').doc('plans');
 
@@ -3659,23 +3659,33 @@ String _dayMonth(DateTime d) {
   return '${d.day} ${m[d.month - 1]} ${d.year}';
 }
 
-/// The monthly price of the client's plan (or Basic) in their own currency.
-class _TrialPrice extends StatelessWidget {
+/// The monthly price of the client's plan in their own currency, with the
+/// card and currency-conversion fees for their country (worked out by the server,
+/// the same amount the payment page charges).
+class _TrialPrice extends StatefulWidget {
   const _TrialPrice({required this.data, this.style});
   final Map<String, dynamic> data;
   final TextStyle? style;
   @override
+  State<_TrialPrice> createState() => _TrialPriceState();
+}
+
+class _TrialPriceState extends State<_TrialPrice> {
+  late final Future<Map<String, dynamic>> _q = _callApi('payQuote', {'plan': '${widget.data['plan'] ?? 'basic'}'});
+  @override
   Widget build(BuildContext context) {
-    final plan = ['basic', 'growth', 'pro'].contains(data['plan']) ? '${data['plan']}' : 'basic';
-    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-      stream: FirebaseFirestore.instance.collection('pricing').doc('plans').snapshots(),
-      builder: (context, ps) {
-        final iso = '${data['seoCountry'] ?? 'GB'}';
-        final pp = planPrice(ps.data?.data(), iso, plan) ?? planPrice(ps.data?.data(), 'GB', plan);
-        if (pp == null) return const SizedBox.shrink();
-        final from = data['plan'] == null || data['plan'] == 'none' ? 'from ' : '';
-        return Text('${planNames[plan]} plan: $from${pp.symbol}${pp.price} a month',
-            style: style, textAlign: TextAlign.center);
+    return FutureBuilder<Map<String, dynamic>>(
+      future: _q,
+      builder: (context, snap) {
+        final q = snap.data;
+        if (q == null) return const SizedBox.shrink();
+        final sym = '${q['symbol']}';
+        return Text(
+          '${q['planName']} plan: $sym${q['total']} a month\n'
+          '($sym${q['base']} plan + $sym${q['fees']} card and currency fees for your country)',
+          style: widget.style,
+          textAlign: TextAlign.center,
+        );
       },
     );
   }
