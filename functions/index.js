@@ -1032,6 +1032,7 @@ async function findLocation(at, sec, u) {
 
 functions.http('publishPosts', async (req, res) => {
   aiUid = null;
+  await refreshLaunch();
   // Runs every hour. A post goes out on its date once its time (UK time) has passed.
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
   const nowHm = new Date().toLocaleTimeString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit', hour12: false });
@@ -1104,6 +1105,7 @@ async function clientFor(req, res) {
   const ok = target === c.uid || role === 'owner' || role === 'manager' || (role === 'staff' && (u.assignedTo || '') === c.email);
   if (!ok) { res.status(403).json({ error: 'Not allowed.' }); return null; }
   aiUid = target;
+  await refreshLaunch();
   return { c, ref, u, role, b };
 }
 
@@ -2185,6 +2187,15 @@ const TASK_REGION = 'europe-west2';
 
 // Free trial: 60 days, then the work stops until the owner marks the client paid.
 const TRIAL_DAYS = 60;
+// Launch switch (owner, in Pricing): until payments are switched on, every
+// client has full access, no trial countdown and no plan limits.
+let paymentsLive = false;
+let launchCheckedAt = 0;
+async function refreshLaunch() {
+  if (Date.now() - launchCheckedAt < 5 * 60 * 1000) return;
+  launchCheckedAt = Date.now();
+  try { paymentsLive = ((await db.collection('pricing').doc('launch').get()).data() || {}).payments === true; } catch (e) { console.error('launch flag', e.message); }
+}
 // What each paid plan includes. During the free trial everything is on.
 const PLAN_RANK = { basic: 1, growth: 2, pro: 3 };
 const FEATURE_PLAN = {
@@ -2192,7 +2203,7 @@ const FEATURE_PLAN = {
   aiPr: 'pro', competitors: 'pro', searchConsole: 'pro', ownAi: 'pro',
 };
 function planAllows(u, feature) {
-  if (!u || u.paid !== true) return true; // free trial: everything
+  if (!paymentsLive || !u || u.paid !== true) return true; // free trial: everything
   return (PLAN_RANK[u.plan] || 1) >= (PLAN_RANK[FEATURE_PLAN[feature]] || 1);
 }
 function keywordLimit(u) { return planAllows(u, 'reachMap') ? 30 : 10; }
@@ -2203,6 +2214,7 @@ function planBlock(res, x, feature) {
   return true;
 }
 function trialLeft(u) {
+  if (!paymentsLive) return Infinity; // before launch: no trial clock
   if (!u || u.paid === true || u.managed || String(u.email || '').toLowerCase() === OWNER) return Infinity;
   const ends = u.trialEnds && u.trialEnds.toDate ? u.trialEnds.toDate() : null;
   if (!ends) return TRIAL_DAYS;
@@ -2219,6 +2231,7 @@ function wantsJob(job, u) {
 }
 
 async function enqueueAll(job, extra = {}) {
+  await refreshLaunch();
   const worker = process.env.WORKER_URL;
   const sa = process.env.TASK_SA;
   if (!worker || !sa) throw new Error('WORKER_URL / TASK_SA not set');
@@ -2387,6 +2400,7 @@ functions.http('startWork', async (req, res) => {
 
 async function runClientJob(job, ref, payload = {}) {
   aiUid = ref.id;
+  await refreshLaunch();
   const snap = await ref.get();
   if (!snap.exists) return 'gone';
   const u = snap.data();
@@ -2811,6 +2825,7 @@ functions.http('payStart', async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const x = await clientFor(req, res);
   if (!x) return;
+  if (!paymentsLive) return res.status(503).json({ error: 'Plans open after launch. Everything is free for now.' });
   try {
     await secret('stripe-secret');
   } catch (_) {
