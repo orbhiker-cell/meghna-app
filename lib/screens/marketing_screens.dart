@@ -2452,6 +2452,7 @@ class WebsiteToolsScreen extends StatelessWidget {
       builder: (context, snap) {
         final u = snap.data?.data() ?? {};
         return ListView(padding: const EdgeInsets.all(16), children: [
+          WebsiteCheckCard(uid: id, data: u),
           _Section('Google reviews on your website', icon: Icons.web_outlined, [
             const Text('Shows your Google rating, your best recent reviews and a "Write a review" button. '
                 'It updates by itself every week. Paste this where you want it on your website '
@@ -3717,15 +3718,21 @@ class TrialCard extends StatelessWidget {
               Text('Everything is free until ${_dayMonth(tr.ends)}. '
                   'After that, keep it going with a monthly plan.'),
               _TrialPrice(data: data, style: Theme.of(context).textTheme.bodySmall),
-              if (soon) ...[
-                const SizedBox(height: 8),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, runSpacing: 8, children: [
                 FilledButton.icon(
-                  onPressed: () => openWhatsApp(
-                      'Hi, my free trial ends on ${_dayMonth(tr.ends)}. I would like to start my plan.'),
-                  icon: const Icon(Icons.chat),
-                  label: const Text('Start my plan'),
+                  onPressed: () => startCardPayment(context, '${data['plan'] ?? 'basic'}'),
+                  icon: const Icon(Icons.credit_card),
+                  label: const Text('Pay by card'),
                 ),
-              ],
+                if (soon)
+                  OutlinedButton.icon(
+                    onPressed: () => openWhatsApp(
+                        'Hi, my free trial ends on ${_dayMonth(tr.ends)}. I would like to start my plan.'),
+                    icon: const Icon(Icons.chat),
+                    label: const Text('Ask on WhatsApp'),
+                  ),
+              ]),
             ]),
           ),
         );
@@ -3760,6 +3767,12 @@ class TrialEndedScreen extends StatelessWidget {
             _TrialPrice(data: data, style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 16),
             FilledButton.icon(
+              onPressed: () => startCardPayment(context, '${data['plan'] ?? 'basic'}'),
+              icon: const Icon(Icons.credit_card),
+              label: const Text('Pay by card and start now'),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
               onPressed: () => openWhatsApp('Hi, my free trial has ended. I would like to start my plan.'),
               icon: const Icon(Icons.chat),
               label: const Text('Start my plan on WhatsApp'),
@@ -6044,5 +6057,171 @@ class _ThemeTabState extends State<_ThemeTab> {
       const SizedBox(height: 16),
       if (admin) FilledButton.icon(onPressed: _save, icon: const Icon(Icons.save), label: const Text('Save theme')),
     ]);
+  }
+}
+
+
+/// Opens the secure Stripe payment page for the client's monthly plan.
+Future<void> startCardPayment(BuildContext context, String plan) async {
+  _toast(context, 'Opening the secure payment page…');
+  try {
+    final r = await _callApi('payStart', {'plan': plan});
+    final url = '${r['url'] ?? ''}';
+    if (url.startsWith('https://')) {
+      await launchUrl(Uri.parse(url), webOnlyWindowName: '_self');
+    }
+  } catch (e) {
+    if (context.mounted) _toast(context, _err(e));
+  }
+}
+
+/// Website check: speed, title, phone friendliness, broken links and more.
+class WebsiteCheckCard extends StatefulWidget {
+  const WebsiteCheckCard({super.key, required this.uid, required this.data});
+  final String uid;
+  final Map<String, dynamic> data;
+  @override
+  State<WebsiteCheckCard> createState() => _WebsiteCheckCardState();
+}
+
+class _WebsiteCheckCardState extends State<WebsiteCheckCard> {
+  bool _busy = false;
+
+  Future<void> _run() async {
+    setState(() => _busy = true);
+    try {
+      final r = await _callApi('siteAudit', {'uid': widget.uid});
+      if (mounted) _toast(context, 'Website checked: ${r['score']}/100.');
+    } catch (e) {
+      if (mounted) _toast(context, _err(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final a = widget.data['siteAudit'] is Map ? Map<String, dynamic>.from(widget.data['siteAudit'] as Map) : null;
+    final checks = ((a?['checks'] as List?) ?? const []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    final bad = checks.where((c) => c['ok'] != true).toList();
+    final good = checks.where((c) => c['ok'] == true).toList();
+    final score = (a?['score'] as num?)?.toInt();
+    final col = score == null ? Colors.grey : score >= 80 ? Colors.green : score >= 50 ? Colors.orange : Colors.red;
+    return _Section('Website check', icon: Icons.speed, [
+      const Text('Checks your website like Google does: speed on phones, title and description, '
+          'mobile friendliness, your details, broken links and more. It also runs every month.'),
+      const SizedBox(height: 10),
+      if (a != null) ...[
+        Row(children: [
+          CircleAvatar(radius: 28, backgroundColor: col, child: Text('$score', style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.bold))),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${a['url'] ?? ''}', style: t.titleSmall, overflow: TextOverflow.ellipsis),
+              if (a['speed'] != null) Text('Phone speed ${a['speed']}/100${'${a['lcp'] ?? ''}'.isEmpty ? '' : ' · main content in ${a['lcp']}'}', style: t.bodySmall),
+              Text('${bad.length} to fix · ${good.length} good${a['at'] is Timestamp ? ' · checked ${_dayMonth((a['at'] as Timestamp).toDate())}' : ''}', style: t.bodySmall),
+            ]),
+          ),
+        ]),
+        const SizedBox(height: 8),
+        for (final c in bad)
+          ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.error_outline, color: Colors.orange),
+            title: Text('${c['name']}'),
+            subtitle: Text('${c['tip']}'),
+          ),
+        if (good.isNotEmpty)
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text('${good.length} things already good', style: t.bodyMedium),
+            children: [
+              for (final c in good)
+                ListTile(dense: true, leading: const Icon(Icons.check_circle, color: Colors.green), title: Text('${c['name']}')),
+            ],
+          ),
+      ],
+      Align(
+        alignment: Alignment.centerLeft,
+        child: FilledButton.icon(
+          onPressed: _busy ? null : _run,
+          icon: _busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.play_arrow),
+          label: Text(_busy ? 'Checking (up to a minute)…' : (a == null ? 'Check my website' : 'Check again')),
+        ),
+      ),
+    ]);
+  }
+}
+
+/// The bell: alerts like a new low review, a competitor jumping ahead,
+/// listings with wrong details or a new report.
+class AlertsBell extends StatelessWidget {
+  const AlertsBell({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final uid = _me();
+    if (uid.isEmpty || _isStaffSide) return const SizedBox.shrink();
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _user(uid).collection('alerts').where('read', isEqualTo: false).limit(50).snapshots(),
+      builder: (context, snap) {
+        final n = snap.data?.docs.length ?? 0;
+        return IconButton(
+          tooltip: 'Alerts',
+          onPressed: () => openPage(context, 'Alerts', AlertsScreen(uid: uid)),
+          icon: Badge(isLabelVisible: n > 0, label: Text(n > 9 ? '9+' : '$n'), child: const Icon(Icons.notifications_outlined)),
+        );
+      },
+    );
+  }
+}
+
+class AlertsScreen extends StatefulWidget {
+  const AlertsScreen({super.key, required this.uid});
+  final String uid;
+  @override
+  State<AlertsScreen> createState() => _AlertsScreenState();
+}
+
+class _AlertsScreenState extends State<AlertsScreen> {
+  static const _icons = {
+    'seo': Icons.travel_explore, 'listings': Icons.list_alt, 'website': Icons.web,
+    'report': Icons.description_outlined, 'payment': Icons.credit_card, 'info': Icons.notifications,
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    // Opening the list marks everything as read.
+    _user(widget.uid).collection('alerts').where('read', isEqualTo: false).limit(50).get().then((q) async {
+      for (final d in q.docs) {
+        await d.reference.update({'read': true}).catchError((_) {});
+      }
+    }).catchError((_) {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _user(widget.uid).collection('alerts').orderBy('at', descending: true).limit(60).snapshots(),
+      builder: (context, snap) {
+        final docs = snap.data?.docs ?? const <QueryDocumentSnapshot<Map<String, dynamic>>>[];
+        if (snap.hasData && docs.isEmpty) {
+          return const Center(child: Padding(padding: EdgeInsets.all(24), child: Text('No alerts yet. We will tell you here about new reviews, competitors, listings and reports.')));
+        }
+        return ListView(padding: const EdgeInsets.all(12), children: [
+          for (final d in docs)
+            Card(
+              child: ListTile(
+                leading: Icon(_icons[d.data()['kind']] ?? Icons.notifications,
+                    color: d.data()['read'] == true ? Colors.grey : Theme.of(context).colorScheme.primary),
+                title: Text('${d.data()['text']}'),
+                subtitle: d.data()['at'] is Timestamp ? Text(_dayMonth((d.data()['at'] as Timestamp).toDate())) : null,
+              ),
+            ),
+        ]);
+      },
+    );
   }
 }

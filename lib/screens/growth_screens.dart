@@ -2517,6 +2517,8 @@ class ListingsScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 12),
+              _ListingsScanButton(uid: id, scan: u['listingsScan'] as Map?),
+              const SizedBox(height: 12),
               LinearProgressIndicator(
                   value: dirs.isEmpty ? 0 : listed / dirs.length, minHeight: 8),
               const SizedBox(height: 6),
@@ -2532,10 +2534,18 @@ class ListingsScreen extends StatelessWidget {
                         ((st[d.$1]?['at'] is Timestamp)
                             ? ' · ${_when(st[d.$1]!['at'])}'
                             : '') +
+                        ('${st[d.$1]?['issue'] ?? ''}'.isNotEmpty ? '\n${st[d.$1]!['issue']}' : '') +
                         (status(d.$1) != 'listed' && _importTips[d.$1] != null
                             ? '\n${_importTips[d.$1]}'
                             : '')),
                     trailing: Wrap(spacing: 0, children: [
+                      if ('${st[d.$1]?['url'] ?? ''}'.startsWith('https://'))
+                        IconButton(
+                          tooltip: 'Open listing',
+                          icon: const Icon(Icons.open_in_new),
+                          onPressed: () => launchUrl(Uri.parse('${st[d.$1]!['url']}'),
+                              mode: LaunchMode.externalApplication),
+                        ),
                       if (status(d.$1) != 'listed' && _registerUrls[d.$1] != null)
                         IconButton(
                           tooltip: 'Register',
@@ -2569,6 +2579,58 @@ class ListingsScreen extends StatelessWidget {
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+
+/// Runs the automatic listings check (finds each listing online and
+/// compares its name, address and phone with Google).
+class _ListingsScanButton extends StatefulWidget {
+  const _ListingsScanButton({required this.uid, this.scan});
+  final String uid;
+  final Map? scan;
+  @override
+  State<_ListingsScanButton> createState() => _ListingsScanButtonState();
+}
+
+class _ListingsScanButtonState extends State<_ListingsScanButton> {
+  bool _busy = false;
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.scan;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Automatic check', style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 4),
+          Text(s == null
+              ? 'We search each site for your business and compare its name, address and phone with Google. Runs every month.'
+              : 'Last check: ${s['ok'] ?? 0} correct · ${s['fix'] ?? 0} need fixing · ${s['missing'] ?? 0} not found'
+                  '${s['at'] is Timestamp ? ' · ${_when(s['at'])}' : ''}'),
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            onPressed: _busy
+                ? null
+                : () async {
+                    setState(() => _busy = true);
+                    try {
+                      final r = await _callApi('listingsScan', {'uid': widget.uid});
+                      if (context.mounted) _toast(context, 'Done: ${r['ok']} correct, ${r['fix']} to fix, ${r['missing']} not found.');
+                    } catch (e) {
+                      if (context.mounted) _toast(context, '$e'.replaceFirst('Exception: ', ''));
+                    } finally {
+                      if (mounted) setState(() => _busy = false);
+                    }
+                  },
+            icon: _busy
+                ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.manage_search),
+            label: Text(_busy ? 'Checking every site (about a minute)…' : 'Check all listings now'),
+          ),
+        ]),
       ),
     );
   }
