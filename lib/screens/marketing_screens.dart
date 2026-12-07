@@ -3571,6 +3571,7 @@ class _PricingScreenState extends State<PricingScreen> {
         label: const Text('Save prices'),
       ),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 96), children: [
+        const LaunchCard(),
         const AiEngineCard(),
         const ServicePricesCard(),
         const Text('Set your monthly plan prices per country. Clients and proposals use the price for the client\'s country.'),
@@ -3650,7 +3651,8 @@ TrialInfo trialOf(Map<String, dynamic>? d) {
   final ends = data['trialEnds'] is Timestamp
       ? (data['trialEnds'] as Timestamp).toDate()
       : now.add(const Duration(days: trialDays)); // set by the server within a day
-  if (data['paid'] == true || data['managed'] == true) return TrialInfo('paid', 0, ends);
+  watchLaunch();
+  if (!paymentsLive.value || data['paid'] == true || data['managed'] == true) return TrialInfo('paid', 0, ends);
   if (!now.isBefore(ends)) return TrialInfo('ended', 0, ends);
   final left = (ends.difference(now).inHours / 24).ceil();
   return TrialInfo('trial', left, ends);
@@ -3699,6 +3701,14 @@ class TrialCard extends StatelessWidget {
   const TrialCard({super.key});
   @override
   Widget build(BuildContext context) {
+    watchLaunch();
+    return ValueListenableBuilder<bool>(
+      valueListenable: paymentsLive,
+      builder: (context, live, _) => live ? _trialCard(context) : const SizedBox.shrink(),
+    );
+  }
+
+  Widget _trialCard(BuildContext context) {
     final uid = _me();
     if (uid.isEmpty || _isStaffSide) return const SizedBox.shrink();
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
@@ -6676,7 +6686,8 @@ const _featureNames = {
 };
 
 bool planAllows(Map<String, dynamic>? u, String feature) {
-  if (u == null || u['paid'] != true) return true;
+  watchLaunch();
+  if (!paymentsLive.value || u == null || u['paid'] != true) return true;
   return (_planRank['${u['plan']}'] ?? 1) >= (_planRank[featurePlan[feature]] ?? 1);
 }
 
@@ -6717,6 +6728,77 @@ class PlanGate extends StatelessWidget {
         );
         return compact ? card : Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 460), child: Padding(padding: const EdgeInsets.all(16), child: card)));
       },
+    );
+  }
+}
+
+
+// ===================== Launch switch =====================
+/// Until the owner switches payments on, every client has full access:
+/// no trial countdown, no plan limits, no Plans menu and no payment buttons.
+final paymentsLive = ValueNotifier<bool>(false);
+bool _launchWatching = false;
+void watchLaunch() {
+  if (_launchWatching || FirebaseAuth.instance.currentUser == null) return;
+  _launchWatching = true;
+  FirebaseFirestore.instance.collection('pricing').doc('launch').snapshots().listen(
+    (d) => paymentsLive.value = d.data()?['payments'] == true,
+    onError: (_) => _launchWatching = false,
+  );
+}
+
+class LaunchCard extends StatelessWidget {
+  const LaunchCard({super.key});
+  @override
+  Widget build(BuildContext context) {
+    if (!isAdmin()) return const SizedBox.shrink();
+    watchLaunch();
+    return ValueListenableBuilder<bool>(
+      valueListenable: paymentsLive,
+      builder: (context, live, _) => Card(
+        color: live ? null : Theme.of(context).colorScheme.secondaryContainer,
+        child: SwitchListTile(
+          title: const Text('Payments and plans'),
+          subtitle: Text(live
+              ? 'ON: 60-day trials count down, plans and limits apply, clients can pay by card.'
+              : 'OFF: every client has full access for free. No trial countdown, no plans, no payment buttons. '
+                  'Switch on when you launch.'),
+          value: live,
+          onChanged: (v) async {
+            if (v) {
+              final ok = await showDialog<bool>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: const Text('Start payments and plans?'),
+                  content: const Text('Each client gets a 60-day free trial from today, then needs a plan. '
+                      'Plan limits switch on for paying clients.'),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+                    FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Switch on')),
+                  ],
+                ),
+              );
+              if (ok != true) return;
+            }
+            try {
+              if (v) {
+                // Everyone not yet paying gets a fresh 60-day trial from today.
+                final ends = Timestamp.fromDate(DateTime.now().add(const Duration(days: trialDays)));
+                final users = await FirebaseFirestore.instance.collection('users').get();
+                for (final d in users.docs) {
+                  if (d.data()['paid'] == true || d.data()['managed'] == true) continue;
+                  await d.reference.update({'trialEnds': ends}).catchError((_) {});
+                }
+              }
+              await FirebaseFirestore.instance.collection('pricing').doc('launch').set(
+                  {'payments': v, 'by': _myEmail(), 'at': FieldValue.serverTimestamp()});
+              if (context.mounted) _toast(context, v ? 'Payments and plans are on.' : 'Payments off: everyone has full access.');
+            } catch (e) {
+              if (context.mounted) _toast(context, 'Could not save: $e');
+            }
+          },
+        ),
+      ),
     );
   }
 }
