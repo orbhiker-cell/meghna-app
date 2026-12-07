@@ -2539,6 +2539,63 @@ async function stripeApi(path, params) {
   return j;
 }
 
+// Monthly plan prices in pounds. Other countries pay the same, converted to
+// their currency at today's rate, plus that country's card and conversion fees.
+const BASE_GBP = { basic: 29, growth: 59, pro: 99 };
+const EEA = [...EURO, 'SE', 'DK', 'NO', 'PL', 'CZ', 'HU', 'RO', 'BG', 'HR', 'IS', 'LI', 'CH', 'SK', 'SI', 'EE', 'LV', 'LT', 'CY', 'MT'];
+const SYMBOL = { gbp: '£', eur: '€', usd: '$', cad: 'C$', aud: 'A$', nzd: 'NZ$', sgd: 'S$', inr: '₹', myr: 'RM', aed: 'AED ', lkr: 'Rs ', zar: 'R' };
+const WHOLE = ['inr', 'lkr']; // charged in whole units
+// Card fee (%), fixed fee (pounds) and currency conversion (%) by where the client is.
+function feesFor(iso, currency) {
+  const fx = currency === 'gbp' ? 0 : 2;
+  if (iso === 'GB') return { card: 1.5, fixed: 0.20, fx };
+  if (EEA.includes(iso)) return { card: 2.5, fixed: 0.20, fx };
+  return { card: 3.25, fixed: 0.20, fx };
+}
+let fxCache = null;
+async function gbpRates() {
+  if (fxCache && fxCache.exp > Date.now()) return fxCache.rates;
+  const j = await (await fetch('https://open.er-api.com/v6/latest/GBP', { signal: AbortSignal.timeout(8000) })).json();
+  if (!j || !j.rates) throw new Error('no rates');
+  fxCache = { rates: j.rates, exp: Date.now() + 6 * 3600 * 1000 };
+  return j.rates;
+}
+async function planQuote(u, planIn) {
+  const plan = PLAN_NAMES[planIn] ? planIn : (PLAN_NAMES[u.plan] ? u.plan : 'basic');
+  const iso = String(u.seoCountry || 'GB').toUpperCase();
+  const book = (await db.collection('pricing').doc('plans').get()).data() || {};
+  const baseGbp = typeof (book.base || {})[plan] === 'number' ? book.base[plan] : BASE_GBP[plan];
+  let currency = CURRENCY[iso] || (EURO.includes(iso) ? 'eur' : 'gbp');
+  let rate = 1;
+  if (currency !== 'gbp') {
+    try { rate = (await gbpRates())[currency.toUpperCase()] || 0; } catch (_) { rate = 0; }
+    if (!rate) { currency = 'gbp'; rate = 1; }
+  }
+  const own = ((book.countries || {})[iso] || {})[plan]; // a price the owner set by hand for this country
+  const base = typeof own === 'number' && currency !== 'gbp' ? own : baseGbp * rate;
+  const f = feesFor(iso, currency);
+  const pct = (f.card + f.fx) / 100;
+  let total = (base + f.fixed * rate) / (1 - pct); // so the fees are covered in full
+  total = WHOLE.includes(currency) ? Math.ceil(total) : Math.ceil(total * 100) / 100;
+  const baseShown = WHOLE.includes(currency) ? Math.round(base) : Math.round(base * 100) / 100;
+  return {
+    plan, planName: PLAN_NAMES[plan], currency, symbol: SYMBOL[currency] || `${currency.toUpperCase()} `,
+    base: baseShown, fees: Math.round((total - baseShown) * 100) / 100, total, baseGbp,
+    cardPct: f.card, fxPct: f.fx,
+  };
+}
+
+functions.http('payQuote', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  try { return res.json(await planQuote(x.u, x.b.plan)); } catch (e) {
+    console.error('payQuote', e.message);
+    return res.status(500).json({ error: 'Could not work out the price.' });
+  }
+});
+
 functions.http('payStart', async (req, res) => {
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
@@ -2547,27 +2604,22 @@ functions.http('payStart', async (req, res) => {
   try {
     await secret('stripe-secret');
   } catch (_) {
-    return res.status(503).json({ error: 'Card payment is not switched on yet. Please tap "Start my plan on WhatsApp".' });
+    return res.status(503).json({ error: 'Card payment is not switched on yet. Please tap "Ask on WhatsApp".' });
   }
-  const plan = PLAN_NAMES[x.b.plan] ? x.b.plan : (PLAN_NAMES[x.u.plan] ? x.u.plan : 'basic');
-  const iso = String(x.u.seoCountry || 'GB').toUpperCase();
-  const book = (await db.collection('pricing').doc('plans').get()).data() || {};
-  const c = ((book.countries || {})[iso]) || {};
-  let amount = typeof c[plan] === 'number' ? c[plan] : null;
-  let currency = CURRENCY[iso] || (EURO.includes(iso) ? 'eur' : null);
-  if (amount == null || !currency) { amount = (book.base || {})[plan]; currency = 'gbp'; }
-  if (typeof amount !== 'number' || amount <= 0) return res.status(400).json({ error: 'No price is set for this plan yet. Please contact us on WhatsApp.' });
   try {
+    const q = await planQuote(x.u, x.b.plan);
+    const unit = WHOLE.includes(q.currency) ? q.total * 100 : Math.round(q.total * 100);
     const s = await stripeApi('checkout/sessions', {
       mode: 'subscription',
       'line_items[0][quantity]': '1',
-      'line_items[0][price_data][currency]': currency,
-      'line_items[0][price_data][unit_amount]': String(Math.round(amount * 100)),
+      'line_items[0][price_data][currency]': q.currency,
+      'line_items[0][price_data][unit_amount]': String(unit),
       'line_items[0][price_data][recurring][interval]': 'month',
-      'line_items[0][price_data][product_data][name]': `Meghna Marketing ${PLAN_NAMES[plan]} plan`,
+      'line_items[0][price_data][product_data][name]': `Meghna Marketing ${q.planName} plan`,
+      'line_items[0][price_data][product_data][description]': `${q.symbol}${q.base} plan + ${q.symbol}${q.fees} card and currency fees`,
       client_reference_id: x.ref.id,
-      'metadata[uid]': x.ref.id, 'metadata[plan]': plan,
-      'subscription_data[metadata][uid]': x.ref.id, 'subscription_data[metadata][plan]': plan,
+      'metadata[uid]': x.ref.id, 'metadata[plan]': q.plan,
+      'subscription_data[metadata][uid]': x.ref.id, 'subscription_data[metadata][plan]': q.plan,
       ...(x.u.email ? { customer_email: String(x.u.email) } : {}),
       success_url: `${APP_URL}?paid=1`, cancel_url: APP_URL,
     });
