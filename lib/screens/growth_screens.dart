@@ -205,6 +205,12 @@ class PausedGate extends StatelessWidget {
                       'settle your plan and we will switch everything back on.',
                       textAlign: TextAlign.center,
                     ),
+                    if ('${d?['pausedReason'] ?? ''}'.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Text('Reason: ${d!['pausedReason']}',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontWeight: FontWeight.bold)),
+                    ],
                     const SizedBox(height: 16),
                     FilledButton.icon(
                       onPressed: () => openWhatsApp(
@@ -282,15 +288,47 @@ class ClientToolsRow extends StatelessWidget {
               },
             ),
           if (isAdmin()) ...[
-            Text(paused ? 'Paused' : 'Active',
+            Text(paused ? 'Frozen' : 'Active',
                 style: TextStyle(color: paused ? Colors.red : Colors.green)),
             Switch(
               value: !paused,
               onChanged: (on) async {
+                String reason = '';
+                if (!on) {
+                  final c = TextEditingController();
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      title: Text('Freeze $name?'),
+                      content: Column(mainAxisSize: MainAxisSize.min, children: [
+                        const Text('Their app locks straight away and all automatic work stops '
+                            '(posts, SEO checks, reports, messages). Nothing is deleted. '
+                            'Switch it back on any time.'),
+                        TextField(
+                          controller: c,
+                          maxLength: 200,
+                          decoration: const InputDecoration(
+                              labelText: 'Reason the client sees (optional)',
+                              hintText: 'e.g. Payment for December is overdue'),
+                        ),
+                      ]),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+                        FilledButton(
+                          style: FilledButton.styleFrom(backgroundColor: Colors.red),
+                          onPressed: () => Navigator.pop(ctx, true),
+                          child: const Text('Freeze account'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (ok != true) return;
+                  reason = c.text.trim();
+                }
                 try {
-                  await _user(uid).update({'paused': !on});
+                  await _user(uid).update({'paused': !on, 'pausedReason': reason});
                   await logActivity(
-                      uid, on ? 'Account switched back on.' : 'Account paused.');
+                      uid, on ? 'Account switched back on.' : 'Account frozen${reason.isEmpty ? '' : ': $reason'}.');
                 } catch (e) {
                   if (context.mounted) _toast(context, 'Could not save: $e');
                 }
