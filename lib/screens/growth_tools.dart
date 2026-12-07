@@ -402,6 +402,16 @@ class _PosterMakerScreenState extends State<PosterMakerScreen> {
   String get _uid => widget.uid ?? _me();
 
   @override
+  void initState() {
+    super.initState();
+    // Start with the client's brand colour.
+    _user(_uid).get().then((d) {
+      final c = '${(d.data()?['brandKit'] as Map?)?['color'] ?? ''}';
+      if (mounted && RegExp(r'^[0-9A-Fa-f]{6}$').hasMatch(c)) setState(() => _color = Color(int.parse('FF$c', radix: 16)));
+    }).catchError((_) {});
+  }
+
+  @override
   void dispose() {
     for (final c in [_about, _head, _sub, _cta]) {
       c.dispose();

@@ -1,0 +1,592 @@
+part of 'growth_screens.dart';
+
+// ===========================================================================
+// Leads inbox, website articles, brand kit, gift vouchers, competitor ads.
+// ===========================================================================
+
+const leadStages = <String, (String, Color)>{
+  'new': ('New', Color(0xFF1A73E8)),
+  'contacted': ('Contacted', Color(0xFFF9AB00)),
+  'booked': ('Booked', Color(0xFF8E24AA)),
+  'won': ('Won', Color(0xFF1E8E3E)),
+  'lost': ('Lost', Color(0xFF9E9E9E)),
+};
+const leadSources = <String, (String, IconData)>{
+  'website': ('Website', Icons.language),
+  'whatsapp': ('WhatsApp', Icons.chat),
+  'call': ('Phone call', Icons.call),
+  'google': ('Google', Icons.travel_explore),
+  'instagram': ('Instagram', Icons.camera_alt_outlined),
+  'facebook': ('Facebook', Icons.facebook),
+  'walkin': ('Walk-in', Icons.storefront_outlined),
+  'other': ('Other', Icons.more_horiz),
+};
+
+/// Every enquiry in one place, moved through new → contacted → booked → won.
+class LeadsScreen extends StatefulWidget {
+  const LeadsScreen({super.key, this.uid});
+  final String? uid;
+  @override
+  State<LeadsScreen> createState() => _LeadsScreenState();
+}
+
+class _LeadsScreenState extends State<LeadsScreen> {
+  String _stage = 'new';
+  String _cur = '';
+  String get _id => widget.uid ?? _me();
+
+  @override
+  void initState() {
+    super.initState();
+    _user(_id).get().then((d) {
+      if (mounted) setState(() => _cur = currencyOf('${d.data()?['seoCountry'] ?? 'GB'}'));
+    }).catchError((_) {});
+  }
+  CollectionReference<Map<String, dynamic>> get _col => _user(_id).collection('leads');
+
+  Future<void> _edit([QueryDocumentSnapshot<Map<String, dynamic>>? doc]) async {
+    final m = doc?.data() ?? const <String, dynamic>{};
+    final name = TextEditingController(text: '${m['name'] ?? ''}');
+    final phone = TextEditingController(text: '${m['phone'] ?? ''}');
+    final note = TextEditingController(text: '${m['note'] ?? ''}');
+    final value = TextEditingController(text: m['value'] == null ? '' : '${m['value']}');
+    var source = leadSources.containsKey(m['source']) ? '${m['source']}' : 'whatsapp';
+    var stage = leadStages.containsKey(m['stage']) ? '${m['stage']}' : 'new';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          title: Text(doc == null ? 'New lead' : 'Lead'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextField(controller: name, decoration: const InputDecoration(labelText: 'Name')),
+              TextField(controller: phone, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Phone / WhatsApp')),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                key: ValueKey('src$source'),
+                // ignore: deprecated_member_use
+                value: source,
+                decoration: const InputDecoration(labelText: 'Came from'),
+                items: [for (final e in leadSources.entries) DropdownMenuItem(value: e.key, child: Text(e.value.$1))],
+                onChanged: (v) => set(() => source = v ?? 'other'),
+              ),
+              DropdownButtonFormField<String>(
+                key: ValueKey('stg$stage'),
+                // ignore: deprecated_member_use
+                value: stage,
+                decoration: const InputDecoration(labelText: 'Stage'),
+                items: [for (final e in leadStages.entries) DropdownMenuItem(value: e.key, child: Text(e.value.$1))],
+                onChanged: (v) => set(() => stage = v ?? 'new'),
+              ),
+              TextField(controller: value, keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'Value (what they spent or will spend)')),
+              TextField(controller: note, maxLines: 4, decoration: const InputDecoration(labelText: 'Notes')),
+            ]),
+          ),
+          actions: [
+            if (doc != null)
+              TextButton(
+                onPressed: () async {
+                  await doc.reference.delete();
+                  if (ctx.mounted) Navigator.pop(ctx, false);
+                },
+                child: const Text('Delete', style: TextStyle(color: Colors.red)),
+              ),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    final data = {
+      'name': name.text.trim().length > 80 ? name.text.trim().substring(0, 80) : name.text.trim(),
+      'phone': phone.text.trim().length > 30 ? phone.text.trim().substring(0, 30) : phone.text.trim(),
+      'note': note.text.trim().length > 1000 ? note.text.trim().substring(0, 1000) : note.text.trim(),
+      'value': num.tryParse(value.text.trim()),
+      'source': source,
+      'stage': stage,
+      'updatedAt': FieldValue.serverTimestamp(),
+    };
+    try {
+      if (doc == null) {
+        await _col.add({...data, 'kind': 'contact', 'at': FieldValue.serverTimestamp()});
+      } else {
+        await doc.reference.update(data);
+      }
+    } catch (e) {
+      if (mounted) _toast(context, 'Could not save: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final cur = _cur;
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _col.orderBy('at', descending: true).limit(300).snapshots(),
+      builder: (context, snap) {
+        final all = snap.data?.docs ?? const <QueryDocumentSnapshot<Map<String, dynamic>>>[];
+        int count(String s) => all.where((d) => (d.data()['stage'] ?? 'new') == s).length;
+        final month = DateTime.now().toIso8601String().substring(0, 7);
+        var wonValue = 0.0;
+        var wonCount = 0;
+        final bySource = <String, int>{};
+        for (final d in all) {
+          final at = d.data()['at'];
+          final inMonth = at is Timestamp && at.toDate().toIso8601String().startsWith(month);
+          if (inMonth) bySource['${d.data()['source'] ?? 'other'}'] = (bySource['${d.data()['source'] ?? 'other'}'] ?? 0) + 1;
+          if (inMonth && d.data()['stage'] == 'won') {
+            wonCount++;
+            wonValue += (d.data()['value'] as num?)?.toDouble() ?? 0;
+          }
+        }
+        final list = all.where((d) => (d.data()['stage'] ?? 'new') == _stage).toList();
+        return Scaffold(
+          floatingActionButton: FloatingActionButton.extended(
+            onPressed: () => _edit(),
+            icon: const Icon(Icons.person_add_alt),
+            label: const Text('Add lead'),
+          ),
+          body: ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 96), children: [
+            Text('Leads', style: t.headlineSmall),
+            const Text('Every enquiry in one place. Orders, bookings and voucher requests from your free website '
+                'arrive here by themselves; add WhatsApp, phone and walk-in enquiries with the button.'),
+            const SizedBox(height: 12),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('This month', style: t.titleSmall),
+                  const SizedBox(height: 4),
+                  Text('$wonCount won${wonValue > 0 ? ' · $cur${wonValue.toStringAsFixed(wonValue % 1 == 0 ? 0 : 2)}' : ''}'
+                      ' · ${bySource.values.fold<int>(0, (a, b) => a + b)} new enquiries', style: t.titleMedium),
+                  if (bySource.isNotEmpty)
+                    Wrap(spacing: 6, runSpacing: 4, children: [
+                      for (final e in bySource.entries)
+                        Chip(
+                          visualDensity: VisualDensity.compact,
+                          avatar: Icon(leadSources[e.key]?.$2 ?? Icons.more_horiz, size: 16),
+                          label: Text('${leadSources[e.key]?.$1 ?? e.key} ${e.value}'),
+                        ),
+                    ]),
+                ]),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: [
+                for (final e in leadStages.entries)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text('${e.value.$1} ${count(e.key)}'),
+                      selected: _stage == e.key,
+                      onSelected: (_) => setState(() => _stage = e.key),
+                    ),
+                  ),
+              ]),
+            ),
+            const SizedBox(height: 8),
+            if (snap.hasData && list.isEmpty) const Padding(padding: EdgeInsets.all(12), child: Text('Nothing here.')),
+            for (final d in list)
+              Card(
+                child: ListTile(
+                  onTap: () => _edit(d),
+                  leading: CircleAvatar(
+                    backgroundColor: leadStages[d.data()['stage'] ?? 'new']?.$2.withValues(alpha: 0.15),
+                    child: Icon(leadSources[d.data()['source']]?.$2 ?? Icons.person, color: leadStages[d.data()['stage'] ?? 'new']?.$2),
+                  ),
+                  title: Text('${d.data()['name'] ?? ''}'.isEmpty ? '(no name)' : '${d.data()['name']}'),
+                  subtitle: Text([
+                    if ('${d.data()['kind'] ?? ''}' != 'contact' && '${d.data()['kind'] ?? ''}'.isNotEmpty) '${d.data()['kind']}',
+                    if (d.data()['value'] != null) '$cur${d.data()['value']}',
+                    '${d.data()['note'] ?? ''}',
+                  ].where((s) => s.isNotEmpty).join(' · '), maxLines: 3, overflow: TextOverflow.ellipsis),
+                  trailing: Wrap(children: [
+                    if ('${d.data()['phone'] ?? ''}'.replaceAll(RegExp(r'[^0-9]'), '').length >= 7) ...[
+                      IconButton(
+                        tooltip: 'WhatsApp',
+                        icon: const Icon(Icons.chat, color: Color(0xFF25D366)),
+                        onPressed: () => launchUrl(
+                            Uri.parse('https://wa.me/${'${d.data()['phone']}'.replaceAll(RegExp(r'[^0-9]'), '')}'),
+                            mode: LaunchMode.externalApplication),
+                      ),
+                      IconButton(
+                        tooltip: 'Call',
+                        icon: const Icon(Icons.call),
+                        onPressed: () => launchUrl(Uri.parse('tel:${d.data()['phone']}')),
+                      ),
+                    ],
+                    PopupMenuButton<String>(
+                      tooltip: 'Move to',
+                      icon: const Icon(Icons.arrow_forward),
+                      onSelected: (s) => d.reference.update({'stage': s, 'updatedAt': FieldValue.serverTimestamp()}),
+                      itemBuilder: (_) => [
+                        for (final e in leadStages.entries)
+                          if (e.key != _stage) PopupMenuItem(value: e.key, child: Text('Move to ${e.value.$1}')),
+                      ],
+                    ),
+                  ]),
+                ),
+              ),
+          ]),
+        );
+      },
+    );
+  }
+}
+
+/// AI-written local articles published on the free website.
+class ArticlesScreen extends StatefulWidget {
+  const ArticlesScreen({super.key, this.uid});
+  final String? uid;
+  @override
+  State<ArticlesScreen> createState() => _ArticlesScreenState();
+}
+
+class _ArticlesScreenState extends State<ArticlesScreen> {
+  final _topic = TextEditingController();
+  bool _busy = false;
+  String get _id => widget.uid ?? _me();
+
+  @override
+  void dispose() {
+    _topic.dispose();
+    super.dispose();
+  }
+
+  Future<void> _write() async {
+    setState(() => _busy = true);
+    try {
+      final r = await _callApi('blogWrite', {'uid': _id, 'topic': _topic.text.trim()});
+      _topic.clear();
+      if (mounted) _toast(context, 'Written: ${r['title']}. Check it, then publish.');
+    } catch (e) {
+      if (mounted) _toast(context, _err(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _open(QueryDocumentSnapshot<Map<String, dynamic>> d, String slug) async {
+    final title = TextEditingController(text: '${d.data()['title'] ?? ''}');
+    final body = TextEditingController(text: '${d.data()['body'] ?? ''}');
+    final published = d.data()['status'] == 'published';
+    final res = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Article'),
+        content: SizedBox(
+          width: 640,
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextField(controller: title, maxLength: 140, decoration: const InputDecoration(labelText: 'Title')),
+              TextField(controller: body, maxLines: 18, decoration: const InputDecoration(labelText: 'Text', border: OutlineInputBorder())),
+            ]),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, 'delete'), child: const Text('Delete', style: TextStyle(color: Colors.red))),
+          if (published && slug.isNotEmpty)
+            TextButton(onPressed: () => Navigator.pop(ctx, 'open'), child: const Text('Open on website')),
+          TextButton(onPressed: () => Navigator.pop(ctx, 'save'), child: const Text('Save')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, published ? 'unpublish' : 'publish'),
+              child: Text(published ? 'Unpublish' : 'Publish')),
+        ],
+      ),
+    );
+    if (res == null) return;
+    try {
+      if (res == 'delete') {
+        await d.reference.delete();
+      } else if (res == 'open') {
+        await launchUrl(Uri.parse('https://meghna-marketing.web.app/site.html?s=$slug&a=${d.id}'), mode: LaunchMode.externalApplication);
+      } else {
+        await d.reference.update({
+          'title': title.text.trim().length > 140 ? title.text.trim().substring(0, 140) : title.text.trim(),
+          'body': body.text.length > 20000 ? body.text.substring(0, 20000) : body.text,
+          if (res == 'publish') 'status': 'published',
+          if (res == 'unpublish') 'status': 'draft',
+        });
+        if (mounted && res == 'publish') _toast(context, 'Published on your free website.');
+      }
+    } catch (e) {
+      if (mounted) _toast(context, 'Could not save: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(_id).snapshots(),
+      builder: (context, us) {
+        final u = us.data?.data() ?? const <String, dynamic>{};
+        final ms = (u['miniSite'] as Map?) ?? const {};
+        final slug = ms['on'] == true ? '${ms['slug'] ?? ''}' : '';
+        return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: _user(_id).collection('articles').orderBy('at', descending: true).limit(60).snapshots(),
+          builder: (context, snap) {
+            final docs = snap.data?.docs ?? const <QueryDocumentSnapshot<Map<String, dynamic>>>[];
+            return ListView(padding: const EdgeInsets.all(16), children: [
+              Text('Website articles', style: t.headlineSmall),
+              const Text('Helpful local articles (for example "Best biryani near you") on your free website. '
+                  'They help Google and AI tools find and recommend you.'),
+              if (slug.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text('Publish your free website (My Services) to show articles.', style: t.bodySmall?.copyWith(color: Colors.orange.shade800)),
+                ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Write and publish one article every month automatically'),
+                value: u['autoBlog'] == true,
+                onChanged: (v) => _user(_id).update({'autoBlog': v}),
+              ),
+              Row(children: [
+                Expanded(
+                  child: TextField(
+                    controller: _topic,
+                    decoration: const InputDecoration(labelText: 'Topic (optional)', hintText: 'Leave empty to use your keywords'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.icon(
+                  onPressed: _busy ? null : _write,
+                  icon: _busy ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.edit_note),
+                  label: const Text('Write article'),
+                ),
+              ]),
+              const SizedBox(height: 12),
+              if (snap.hasData && docs.isEmpty) const Text('No articles yet.'),
+              for (final d in docs)
+                Card(
+                  child: ListTile(
+                    onTap: () => _open(d, slug),
+                    leading: Icon(d.data()['status'] == 'published' ? Icons.public : Icons.edit_document,
+                        color: d.data()['status'] == 'published' ? Colors.green : null),
+                    title: Text('${d.data()['title']}'),
+                    subtitle: Text('${d.data()['status'] == 'published' ? 'Published' : 'Draft'}'
+                        '${'${d.data()['keyword'] ?? ''}'.isEmpty ? '' : ' · ${d.data()['keyword']}'}'),
+                  ),
+                ),
+            ]);
+          },
+        );
+      },
+    );
+  }
+}
+
+/// Logo, brand colour and tagline, used on the free website and posters.
+class BrandKitCard extends StatefulWidget {
+  const BrandKitCard({super.key, required this.uid});
+  final String uid;
+  @override
+  State<BrandKitCard> createState() => _BrandKitCardState();
+}
+
+class _BrandKitCardState extends State<BrandKitCard> {
+  static const brandColors = ['7A2E0E', 'B71C1C', 'AD1457', '6A1B9A', '1A237E', '0D47A1', '00695C', '1B5E20', 'E65100', '212121'];
+  final _tag = TextEditingController();
+  bool _loaded = false, _busy = false;
+
+  @override
+  void dispose() {
+    _tag.dispose();
+    super.dispose();
+  }
+
+  Future<void> _logo() async {
+    final f = await ImagePicker().pickImage(source: ImageSource.gallery, maxWidth: 800, imageQuality: 90);
+    if (f == null) return;
+    setState(() => _busy = true);
+    try {
+      final ref = FirebaseStorage.instance.ref('posts/${widget.uid}/logo_${DateTime.now().millisecondsSinceEpoch}.png');
+      await ref.putData(await f.readAsBytes(), SettableMetadata(contentType: f.mimeType ?? 'image/png'));
+      await _user(widget.uid).update({'brandKit.logoUrl': await ref.getDownloadURL()});
+      if (mounted) _toast(context, 'Logo saved.');
+    } catch (e) {
+      if (mounted) _toast(context, 'Could not add the logo: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(widget.uid).snapshots(),
+      builder: (context, snap) {
+        final bk = (snap.data?.data()?['brandKit'] as Map?) ?? const {};
+        if (snap.hasData && !_loaded) {
+          _tag.text = '${bk['tagline'] ?? ''}';
+          _loaded = true;
+        }
+        final color = '${bk['color'] ?? '7A2E0E'}';
+        final logo = '${bk['logoUrl'] ?? ''}';
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                const Icon(Icons.palette_outlined),
+                const SizedBox(width: 8),
+                Expanded(child: Text('Your brand kit', style: t.titleMedium)),
+              ]),
+              const SizedBox(height: 4),
+              const Text('Your logo, colour and tagline, used on your free website and as the colour of your posters.'),
+              const SizedBox(height: 10),
+              Row(children: [
+                Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(border: Border.all(color: Colors.black12), borderRadius: BorderRadius.circular(12)),
+                  clipBehavior: Clip.antiAlias,
+                  child: logo.startsWith('https://') ? Image.network(logo, fit: BoxFit.contain) : const Icon(Icons.image_outlined),
+                ),
+                const SizedBox(width: 12),
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : _logo,
+                  icon: const Icon(Icons.upload),
+                  label: Text(logo.isEmpty ? 'Add logo' : 'Change logo'),
+                ),
+              ]),
+              const SizedBox(height: 10),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final c in brandColors)
+                  GestureDetector(
+                    onTap: () => _user(widget.uid).update({'brandKit.color': c}),
+                    child: CircleAvatar(
+                      radius: 16,
+                      backgroundColor: Color(int.parse('FF$c', radix: 16)),
+                      child: color == c ? const Icon(Icons.check, color: Colors.white, size: 18) : null,
+                    ),
+                  ),
+              ]),
+              const SizedBox(height: 8),
+              Row(children: [
+                Expanded(
+                  child: TextField(controller: _tag, maxLength: 120,
+                      decoration: const InputDecoration(labelText: 'Tagline', hintText: 'e.g. Family recipes since 1964')),
+                ),
+                TextButton(
+                  onPressed: () => _user(widget.uid).update({'brandKit.tagline': _tag.text.trim()})
+                      .then((_) => _toast(context, 'Saved.')),
+                  child: const Text('Save'),
+                ),
+              ]),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Gift voucher amounts customers can request from the free website.
+class VouchersCard extends StatefulWidget {
+  const VouchersCard({super.key, required this.uid});
+  final String uid;
+  @override
+  State<VouchersCard> createState() => _VouchersCardState();
+}
+
+class _VouchersCardState extends State<VouchersCard> {
+  final _c = TextEditingController();
+  bool _loaded = false;
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(widget.uid).snapshots(),
+      builder: (context, snap) {
+        final ms = (snap.data?.data()?['miniSite'] as Map?) ?? const {};
+        if (snap.hasData && !_loaded) {
+          _c.text = ((ms['vouchers'] as List?) ?? const []).join(', ');
+          _loaded = true;
+        }
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                const Icon(Icons.card_giftcard),
+                const SizedBox(width: 8),
+                Expanded(child: Text('Gift vouchers', style: Theme.of(context).textTheme.titleMedium)),
+              ]),
+              const SizedBox(height: 4),
+              const Text('Sell gift vouchers from your free website. Customers pick an amount and message you on '
+                  'WhatsApp; you take payment your usual way. Great for birthdays and festivals.'),
+              const SizedBox(height: 8),
+              Row(children: [
+                Expanded(
+                  child: TextField(controller: _c,
+                      decoration: const InputDecoration(labelText: 'Amounts, separated by commas', hintText: '10, 25, 50')),
+                ),
+                TextButton(
+                  onPressed: () async {
+                    if ('${ms['slug'] ?? ''}'.isEmpty) {
+                      _toast(context, 'Publish your free website first.');
+                      return;
+                    }
+                    final list = _c.text.split(',').map((e) => num.tryParse(e.trim())).whereType<num>()
+                        .where((n) => n > 0).take(6).toList();
+                    await _user(widget.uid).update({'miniSite.vouchers': list});
+                    if (context.mounted) _toast(context, list.isEmpty ? 'Vouchers off.' : 'Vouchers on your website.');
+                  },
+                  child: const Text('Save'),
+                ),
+              ]),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Links to each competitor's running Facebook / Instagram ads.
+class CompetitorAdsCard extends StatelessWidget {
+  const CompetitorAdsCard({super.key, required this.names, required this.iso});
+  final List<String> names;
+  final String iso;
+  @override
+  Widget build(BuildContext context) {
+    if (names.isEmpty) return const SizedBox.shrink();
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Competitors\' ads', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 4),
+          const Text('See the Facebook and Instagram ads your competitors are running right now: offers, photos and words.'),
+          const SizedBox(height: 6),
+          for (final n in names.take(8))
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.campaign_outlined),
+              title: Text(n),
+              trailing: TextButton(
+                onPressed: () => launchUrl(
+                    Uri.parse('https://www.facebook.com/ads/library/?active_status=active&ad_type=all'
+                        '&country=${iso.toUpperCase()}&q=${Uri.encodeComponent(n)}&search_type=keyword_unordered'),
+                    mode: LaunchMode.externalApplication),
+                child: const Text('See ads'),
+              ),
+            ),
+        ]),
+      ),
+    );
+  }
+}

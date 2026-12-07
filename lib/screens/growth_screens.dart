@@ -27,6 +27,7 @@ import 'package:file_picker/file_picker.dart';
 part 'marketing_screens.dart';
 part 'world_screens.dart';
 part 'growth_tools.dart';
+part 'growth_more.dart';
 
 const _api = 'https://europe-west2-meghna-marketing.cloudfunctions.net';
 
