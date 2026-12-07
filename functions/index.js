@@ -2712,7 +2712,12 @@ async function planQuote(u, planIn) {
   const plan = PLAN_NAMES[planIn] ? planIn : (PLAN_NAMES[u.plan] ? u.plan : 'basic');
   const iso = String(u.seoCountry || 'GB').toUpperCase();
   const book = (await db.collection('pricing').doc('plans').get()).data() || {};
-  const baseGbp = typeof (book.base || {})[plan] === 'number' ? book.base[plan] : BASE_GBP[plan];
+  let baseGbp = typeof (book.base || {})[plan] === 'number' ? book.base[plan] : BASE_GBP[plan];
+  // Price by service: if the owner set service prices, the client pays for the services they chose.
+  const sp = book.services || {};
+  const chosen = [...new Set(Array.isArray(u.services) ? u.services.map(String) : [])].filter((id) => typeof sp[id] === 'number' && sp[id] > 0);
+  const items = chosen.length ? chosen.map((id) => ({ id, gbp: sp[id] })) : null;
+  if (items) baseGbp = items.reduce((a, x) => a + x.gbp, 0);
   let currency = CURRENCY[iso] || (EURO.includes(iso) ? 'eur' : 'gbp');
   let rate = 1;
   if (currency !== 'gbp') {
@@ -2720,14 +2725,15 @@ async function planQuote(u, planIn) {
     if (!rate) { currency = 'gbp'; rate = 1; }
   }
   const own = ((book.countries || {})[iso] || {})[plan]; // a price the owner set by hand for this country
-  const base = typeof own === 'number' && currency !== 'gbp' ? own : baseGbp * rate;
+  const base = !items && typeof own === 'number' && currency !== 'gbp' ? own : baseGbp * rate;
   const f = feesFor(iso, currency);
   const pct = (f.card + f.fx) / 100;
   let total = (base + f.fixed * rate) / (1 - pct); // so the fees are covered in full
   total = WHOLE.includes(currency) ? Math.ceil(total) : Math.ceil(total * 100) / 100;
   const baseShown = WHOLE.includes(currency) ? Math.round(base) : Math.round(base * 100) / 100;
   return {
-    plan, planName: PLAN_NAMES[plan], currency, symbol: SYMBOL[currency] || `${currency.toUpperCase()} `,
+    plan, planName: items ? `${items.length} service${items.length > 1 ? 's' : ''}` : `${PLAN_NAMES[plan]} plan`, currency,
+    items: items ? items.map((x) => ({ id: x.id, price: WHOLE.includes(currency) ? Math.round(x.gbp * rate) : Math.round(x.gbp * rate * 100) / 100 })) : null, symbol: SYMBOL[currency] || `${currency.toUpperCase()} `,
     base: baseShown, fees: Math.round((total - baseShown) * 100) / 100, total, baseGbp,
     cardPct: f.card, fxPct: f.fx,
   };
@@ -2765,8 +2771,8 @@ functions.http('payStart', async (req, res) => {
       'line_items[0][price_data][currency]': q.currency,
       'line_items[0][price_data][unit_amount]': String(unit),
       'line_items[0][price_data][recurring][interval]': 'month',
-      'line_items[0][price_data][product_data][name]': `Meghna Marketing ${q.planName} plan`,
-      'line_items[0][price_data][product_data][description]': `${q.symbol}${q.base} plan + ${q.symbol}${q.fees} card and currency fees`,
+      'line_items[0][price_data][product_data][name]': `Meghna Marketing: ${q.planName}`,
+      'line_items[0][price_data][product_data][description]': `${q.symbol}${q.base} + ${q.symbol}${q.fees} card and currency fees`,
       client_reference_id: x.ref.id,
       'metadata[uid]': x.ref.id, 'metadata[plan]': q.plan,
       'subscription_data[metadata][uid]': x.ref.id, 'subscription_data[metadata][plan]': q.plan,
