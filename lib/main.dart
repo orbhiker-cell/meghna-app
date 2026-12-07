@@ -287,6 +287,7 @@ const clientSections = {
 const teamSections = {'Customers', 'My Tasks'};
 
 List<int> visibleIndexes() {
+  watchLaunch();
   final admin = isAdmin();
   final team = TeamService.instance.isTeam;
   final allowed = admin
@@ -296,8 +297,9 @@ List<int> visibleIndexes() {
           : clientSections;
   return [
     for (var i = 0; i < sections.length; i++)
-      if (allowed.contains(sections[i].title) ||
-          commonSections.contains(sections[i].title))
+      if ((allowed.contains(sections[i].title) ||
+              commonSections.contains(sections[i].title)) &&
+          (sections[i].title != 'Plans' || paymentsLive.value))
         i
   ];
 }
