@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meghna Marketing | More customers from Google, Maps, AI and social</title>
+<meta name="description" content="Meghna Marketing gets local businesses more customers: Google profile, reviews, Maps ranking, AI search, social posts and reports, done for you. Free for 60 days.">
+<link rel="icon" href="favicon.png">
+<style>
+  :root{--brand:#7A2E0E;--brand2:#B5532A;--ink:#1d1a17;--muted:#6b625a;--line:#ece4dc;--bg:#fbf7f2;--card:#fff;--ok:#1E8E3E}
+  *{box-sizing:border-box}html{scroll-behavior:smooth}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:var(--ink);background:var(--bg);line-height:1.5}
+  a{color:inherit;text-decoration:none}
+  .wrap{max-width:1180px;margin:0 auto;padding:0 20px}
+  header{position:sticky;top:0;z-index:20;background:rgba(251,247,242,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+  .bar{display:flex;align-items:center;gap:28px;height:68px}
+  .logo{font-weight:800;font-size:20px;letter-spacing:-.3px;display:flex;align-items:center;gap:8px}
+  .logo i{width:28px;height:28px;border-radius:8px;background:linear-gradient(135deg,var(--brand),var(--brand2));display:inline-block}
+  nav.top{display:flex;gap:6px;flex:1}
+  .menu{position:relative}
+  .menu>button,.menu>a{font:inherit;background:none;border:0;padding:10px 12px;border-radius:10px;cursor:pointer;font-weight:600;color:var(--ink);display:flex;align-items:center;gap:4px}
+  .menu>button:hover,.menu.open>button,.menu>a:hover{background:#f1e8df}
+  .menu>button::after{content:"";width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg) translateY(-2px);margin-left:4px}
+  .mega{display:none;position:fixed;left:0;right:0;top:68px;background:#fff;border-bottom:1px solid var(--line);box-shadow:0 20px 40px rgba(60,30,10,.08)}
+  .menu.open .mega{display:block}
+  .cols{display:grid;grid-template-columns:repeat(4,1fr);gap:28px;padding:30px 20px 36px;max-width:1180px;margin:0 auto}
+  .cols h4{margin:0 0 12px;font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+  .cols a{display:block;padding:6px 0;font-weight:500}
+  .cols a:hover{color:var(--brand)}
+  .cols a small{display:block;color:var(--muted);font-weight:400;font-size:13px}
+  .cta{margin-left:auto;display:flex;gap:10px;align-items:center}
+  .btn{display:inline-block;padding:11px 20px;border-radius:999px;font-weight:700;border:2px solid var(--brand);color:var(--brand);background:transparent;cursor:pointer;font-size:15px}
+  .btn.solid{background:var(--brand);color:#fff}
+  .btn:hover{filter:brightness(1.08)}
+  .burger{display:none;margin-left:auto;background:none;border:0;font-size:26px;cursor:pointer}
+  .hero{padding:72px 0 56px;display:grid;grid-template-columns:1.1fr .9fr;gap:40px;align-items:center}
+  .hero h1{font-size:52px;line-height:1.05;letter-spacing:-1.5px;margin:0 0 16px}
+  .hero h1 span{color:var(--brand)}
+  .hero p{font-size:19px;color:var(--muted);margin:0 0 24px}
+  .pill{display:inline-block;background:#f3e6db;color:var(--brand);padding:6px 12px;border-radius:999px;font-weight:700;font-size:13px;margin-bottom:14px}
+  .panel{background:#fff;border:1px solid var(--line);border-radius:20px;padding:20px;box-shadow:0 20px 50px rgba(60,30,10,.08)}
+  .score{display:flex;gap:16px;margin-bottom:14px}
+  .score div{flex:1;background:var(--bg);border-radius:14px;padding:14px}
+  .score b{font-size:30px;display:block}
+  .grid5{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+  .grid5 span{aspect-ratio:1;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:13px}
+  section{padding:64px 0}
+  section h2{font-size:36px;letter-spacing:-.8px;margin:0 0 8px}
+  .lead{color:var(--muted);font-size:18px;margin:0 0 32px}
+  .feat{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px}
+  .card h3{margin:0 0 6px;font-size:18px}
+  .card p{margin:0;color:var(--muted)}
+  .group{margin-bottom:28px}
+  .group>h3{font-size:14px;text-transform:uppercase;letter-spacing:.08em;color:var(--brand);margin:0 0 12px}
+  .sol{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .sol .card ul{margin:10px 0 0;padding-left:18px;color:var(--muted)}
+  .toggle{display:inline-flex;background:#efe5db;border-radius:999px;padding:4px;margin-bottom:28px}
+  .toggle button{border:0;background:none;padding:10px 20px;border-radius:999px;font:inherit;font-weight:700;cursor:pointer;color:var(--muted)}
+  .toggle button.on{background:#fff;color:var(--ink);box-shadow:0 2px 6px rgba(0,0,0,.08)}
+  .toggle em{font-style:normal;color:var(--ok);margin-left:6px}
+  .plans{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+  .plan{background:#fff;border:1px solid var(--line);border-radius:20px;padding:26px;display:flex;flex-direction:column}
+  .plan.pop{border:2px solid var(--brand);position:relative}
+  .plan.pop::before{content:"Most popular";position:absolute;top:-13px;left:24px;background:var(--brand);color:#fff;font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px}
+  .plan h3{margin:0;font-size:24px}
+  .plan .tag{color:var(--muted);min-height:44px}
+  .price{font-size:44px;font-weight:800;letter-spacing:-1px;margin:14px 0 0}
+  .price small{font-size:16px;font-weight:600;color:var(--muted)}
+  .billed{color:var(--muted);font-size:14px;min-height:21px}
+  .plan .btn{text-align:center;margin:18px 0}
+  .plan ul{list-style:none;padding:0;margin:0;border-top:1px solid var(--line);padding-top:16px}
+  .plan li{padding:6px 0 6px 26px;position:relative}
+  .plan li::before{content:"";position:absolute;left:4px;top:11px;width:10px;height:6px;border-left:2px solid var(--ok);border-bottom:2px solid var(--ok);transform:rotate(-45deg)}
+  .note{color:var(--muted);font-size:14px;margin-top:18px}
+  details{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin-bottom:10px}
+  summary{font-weight:700;cursor:pointer}
+  footer{border-top:1px solid var(--line);padding:36px 0;color:var(--muted);font-size:14px}
+  footer .wrap{display:flex;flex-wrap:wrap;gap:18px;justify-content:space-between}
+  @media (max-width:900px){
+    nav.top,.cta .btn:not(.solid){display:none}
+    .burger{display:block}
+    header.mob nav.top{display:flex;flex-direction:column;position:fixed;top:68px;left:0;right:0;bottom:0;background:#fff;overflow:auto;padding:12px}
+    .mega{position:static;box-shadow:none;border:0}
+    .cols{grid-template-columns:1fr 1fr;padding:8px 12px 16px}
+    .hero{grid-template-columns:1fr;padding-top:40px}.hero h1{font-size:38px}
+    .feat,.sol,.plans{grid-template-columns:1fr}
+    .cta .btn.solid{padding:9px 14px;font-size:14px}
+  }
+</style>
+</head>
+<body>
+<header id="hdr">
+  <div class="wrap bar">
+    <a class="logo" href="#top"><i></i>Meghna Marketing</a>
+    <nav class="top" id="nav">
+      <div class="menu">
+        <button type="button">Product</button>
+        <div class="mega"><div class="cols">
+          <div><h4>Get started</h4>
+            <a href="#top">Free 60-day trial<small>Everything included, no card needed</small></a>
+            <a href="/">Sign in to the app</a>
+            <a href="#pricing">Plans and prices</a>
+            <a href="https://wa.me/447429993888?text=Hi%2C%20I%27d%20like%20a%20demo%20of%20Meghna%20Marketing" target="_blank" rel="noopener">Book a demo</a>
+          </div>
+          <div><h4>Discover</h4>
+            <a href="#f-maps">Local SEO and Maps ranking</a>
+            <a href="#f-comp">Competitor analysis</a>
+            <a href="#f-ai">AI search visibility</a>
+            <a href="#f-kw">Keyword research</a>
+            <a href="#f-list">Listings for your country</a>
+          </div>
+          <div><h4>Create and optimise</h4>
+            <a href="#f-social">Social media posting</a>
+            <a href="#f-gbp">Google profile and reviews</a>
+            <a href="#f-site">Website check</a>
+            <a href="#f-pr">Digital PR</a>
+          </div>
+          <div><h4>Track</h4>
+            <a href="#f-maps">Rank tracking and reach map</a>
+            <a href="#f-rep">Marketing reports</a>
+            <a href="#f-sales">Sales report</a>
+            <a href="#f-alerts">Alerts</a>
+          </div>
+        </div></div>
+      </div>
+      <div class="menu"><a href="#pricing">Pricing</a></div>
+      <div class="menu">
+        <button type="button">Solutions</button>
+        <div class="mega"><div class="cols">
+          <div><h4>Use cases</h4>
+            <a href="#s-use">Get more Google reviews</a>
+            <a href="#s-use">Rank higher on Google Maps</a>
+            <a href="#s-use">Get recommended by AI</a>
+            <a href="#s-use">Connect with local customers</a>
+            <a href="#s-use">Grow delivery and online orders</a>
+            <a href="#s-use">Fix your website</a>
+          </div>
+          <div><h4>By size</h4>
+            <a href="#s-size">Single location</a>
+            <a href="#s-size">Small groups (2 to 10 sites)</a>
+            <a href="#s-size">Franchises and chains</a>
+            <a href="#s-size">Agencies</a>
+          </div>
+          <div><h4>By role</h4>
+            <a href="#s-size">Business owner</a>
+            <a href="#s-size">Manager</a>
+            <a href="#s-size">Marketing agency</a>
+          </div>
+          <div><h4>By industry</h4>
+            <a href="#s-ind">Restaurants and takeaways</a>
+            <a href="#s-ind">Cafés and bakeries</a>
+            <a href="#s-ind">Salons and barbers</a>
+            <a href="#s-ind">Shops and retail</a>
+            <a href="#s-ind">Clinics and dentists</a>
+            <a href="#s-ind">Trades and home services</a>
+          </div>
+        </div></div>
+      </div>
+      <div class="menu">
+        <button type="button">Resources</button>
+        <div class="mega"><div class="cols">
+          <div><h4>Help</h4>
+            <a href="#faq">Questions and answers</a>
+            <a href="https://wa.me/447429993888" target="_blank" rel="noopener">WhatsApp support</a>
+          </div>
+          <div><h4>Legal</h4>
+            <a href="privacy.html">Privacy policy</a>
+            <a href="terms.html">Terms of service</a>
+          </div>
+        </div></div>
+      </div>
+    </nav>
+    <div class="cta">
+      <a class="btn" href="/">Sign in</a>
+      <a class="btn solid" href="/">Start free</a>
+    </div>
+    <button class="burger" id="burger" aria-label="Menu">☰</button>
+  </div>
+</header>
+
+<main id="top">
+  <div class="wrap hero">
+    <div>
+      <span class="pill">Free for 60 days · cancel any time</span>
+      <h1>More customers from <span>Google, Maps, AI</span> and social.</h1>
+      <p>We look after your Google profile, reviews, Maps ranking, AI search, social posts and reports, so local people find you first and come back.</p>
+      <a class="btn solid" href="/">Start my free 60 days</a>
+      <a class="btn" href="#pricing" style="margin-left:8px">See prices</a>
+    </div>
+    <div class="panel" aria-hidden="true">
+      <div class="score"><div><small>Map visibility</small><b>72</b></div><div><small>Google rating</small><b>4.7★</b></div><div><small>AI mentions</small><b>9</b></div></div>
+      <small style="color:var(--muted)">Your position on Google Maps around you</small>
+      <div class="grid5" style="margin-top:8px" id="demoGrid"></div>
+    </div>
+  </div>
+
+  <section id="features" style="background:#fff">
+    <div class="wrap">
+      <h2>Everything a local business needs, in one app</h2>
+      <p class="lead">Set up once. The work runs every week, and you see the results.</p>
+      <div class="group"><h3>Discover</h3><div class="feat">
+        <div class="card" id="f-maps"><h3>Maps ranking and reach map</h3><p>See where you rank across 25 spots around you, and how far you and your competitors reach the top 3.</p></div>
+        <div class="card" id="f-comp"><h3>Competitor analysis</h3><p>Who beats you on Maps, their ratings and reviews, and alerts when one moves ahead.</p></div>
+        <div class="card" id="f-ai"><h3>AI search visibility</h3><p>Find out if ChatGPT, Gemini and Google AI recommend you, and what to fix so they do.</p></div>
+        <div class="card" id="f-kw"><h3>Keyword research</h3><p>The searches people use to find businesses like yours, picked by AI or set by you.</p></div>
+        <div class="card" id="f-list"><h3>Listings for your country</h3><p>We check your name, address and phone on the directories and delivery apps used where you are.</p></div>
+      </div></div>
+      <div class="group"><h3>Create and optimise</h3><div class="feat">
+        <div class="card" id="f-social"><h3>Social media posting</h3><p>Posts written, scheduled and published to Facebook and Instagram, with results per platform.</p></div>
+        <div class="card" id="f-gbp"><h3>Google profile and reviews</h3><p>Weekly Google posts, AI replies to every review, and QR cards to get more five-star reviews.</p></div>
+        <div class="card" id="f-site"><h3>Website check</h3><p>Speed on phones, titles, broken links and more, with a plain fix list.</p></div>
+        <div class="card" id="f-pr"><h3>Digital PR</h3><p>Local media and blogs that cover businesses like yours, with ready-to-send pitches.</p></div>
+      </div></div>
+      <div class="group"><h3>Track</h3><div class="feat">
+        <div class="card" id="f-rep"><h3>Marketing reports</h3><p>Branded PDF reports from templates, sent to you automatically every month.</p></div>
+        <div class="card" id="f-sales"><h3>Sales report</h3><p>In-store and delivery app sales in one place, month by month.</p></div>
+        <div class="card" id="f-alerts"><h3>Alerts</h3><p>A new low review, a competitor jumping ahead or a listing with wrong details: you hear first.</p></div>
+      </div></div>
+    </div>
+  </section>
+
+  <section id="solutions">
+    <div class="wrap">
+      <h2>Made for local businesses</h2>
+      <p class="lead">Pick what you need. We do the work.</p>
+      <div class="sol">
+        <div class="card" id="s-use"><h3>Use cases</h3><ul><li>Get more Google reviews</li><li>Rank higher on Google Maps</li><li>Get recommended by AI</li><li>Connect with local customers</li><li>Grow delivery and online orders</li><li>Fix your website</li></ul></div>
+        <div class="card" id="s-size"><h3>By size and role</h3><ul><li>Single location owners</li><li>Small groups and managers</li><li>Franchises and chains</li><li>Marketing agencies with many clients</li></ul></div>
+        <div class="card" id="s-ind"><h3>By industry</h3><ul><li>Restaurants and takeaways</li><li>Cafés and bakeries</li><li>Salons and barbers</li><li>Shops and retail</li><li>Clinics and dentists</li><li>Trades and home services</li></ul></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="pricing" style="background:#fff">
+    <div class="wrap" style="text-align:center">
+      <h2>Simple prices</h2>
+      <p class="lead">Free for 60 days. Then monthly, or yearly and save 15%.</p>
+      <div class="toggle" role="tablist">
+        <button type="button" class="on" data-b="month">Monthly</button>
+        <button type="button" data-b="year">Yearly<em>save 15%</em></button>
+      </div>
+      <div class="plans" id="plans" style="text-align:left"></div>
+      <p class="note">Prices in pounds. Outside the UK you pay the same in your own money at today's rate, plus your country's card and currency fees, shown before you pay.</p>
+    </div>
+  </section>
+
+  <section id="faq">
+    <div class="wrap" style="max-width:820px">
+      <h2>Questions</h2>
+      <details><summary>Is it really free for 60 days?</summary><p>Yes. Everything is switched on for 60 days and you don't need a card. Choose a plan when you're ready.</p></details>
+      <details><summary>Can I cancel?</summary><p>Yes, any time. Monthly plans stop at the end of the month you've paid for.</p></details>
+      <details><summary>Which countries do you work in?</summary><p>Anywhere Google Maps works. Listings, delivery apps, phone codes and prices follow your country.</p></details>
+      <details><summary>Can I use my own ChatGPT, Claude or Gemini?</summary><p>Yes. Connect your own AI key in the app and your posts and replies are written by it.</p></details>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span>© <span id="yr"></span> Meghna Marketing · OrbHiker Limited</span>
+    <span><a href="privacy.html">Privacy</a> · <a href="terms.html">Terms</a> · <a href="https://wa.me/447429993888" target="_blank" rel="noopener">WhatsApp</a></span>
+  </div>
+</footer>
+
+<script>
+(function () {
+  document.getElementById('yr').textContent = new Date().getFullYear();
+  // Mega menus: click to open, click outside or Esc to close.
+  var menus = document.querySelectorAll('.menu');
+  menus.forEach(function (m) {
+    var b = m.querySelector('button');
+    if (!b) return;
+    b.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var open = m.classList.contains('open');
+      menus.forEach(function (x) { x.classList.remove('open'); });
+      if (!open) m.classList.add('open');
+    });
+  });
+  document.addEventListener('click', function (e) {
+    if (!e.target.closest('.mega')) menus.forEach(function (x) { x.classList.remove('open'); });
+  });
+  document.querySelectorAll('.mega a, .menu > a').forEach(function (a) {
+    a.addEventListener('click', function () {
+      menus.forEach(function (x) { x.classList.remove('open'); });
+      document.getElementById('hdr').classList.remove('mob');
+    });
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') menus.forEach(function (x) { x.classList.remove('open'); }); });
+  document.getElementById('burger').addEventListener('click', function () { document.getElementById('hdr').classList.toggle('mob'); });
+
+  // Demo grid in the hero.
+  var demo = [1, 2, 1, 3, 5, 2, 1, 1, 2, 4, 1, 1, 1, 1, 3, 3, 2, 1, 2, 8, 6, 4, 3, 7, 12];
+  var g = document.getElementById('demoGrid');
+  demo.forEach(function (r) {
+    var s = document.createElement('span');
+    s.textContent = r;
+    s.style.background = r <= 3 ? '#1E8E3E' : r <= 10 ? '#F9AB00' : '#E8710A';
+    g.appendChild(s);
+  });
+
+  // Plans from the app's server (same prices as inside the app).
+  var data = {
+    symbol: '£', yearlyDiscount: 0.15, plans: [
+      { id: 'basic', name: 'Basic', tag: 'For one local business getting started', month: 29, features: [] },
+      { id: 'growth', name: 'Growth', tag: 'For busy businesses that want more customers', month: 59, features: [] },
+      { id: 'pro', name: 'Pro', tag: 'For multi-site businesses and fast growth', month: 99, features: [] }
+    ]
+  };
+  var billing = 'month';
+  function money(v) { return (Math.round(v * 100) / 100).toFixed(v % 1 ? 2 : 0); }
+  function draw() {
+    var box = document.getElementById('plans');
+    box.innerHTML = '';
+    data.plans.forEach(function (p) {
+      var yearPm = p.month * (1 - data.yearlyDiscount);
+      var div = document.createElement('div');
+      div.className = 'plan' + (p.id === 'growth' ? ' pop' : '');
+      var h = document.createElement('h3'); h.textContent = p.name; div.appendChild(h);
+      var t = document.createElement('div'); t.className = 'tag'; t.textContent = p.tag; div.appendChild(t);
+      var pr = document.createElement('div'); pr.className = 'price';
+      pr.textContent = data.symbol + money(billing === 'year' ? yearPm : p.month);
+      var sm = document.createElement('small'); sm.textContent = ' /month'; pr.appendChild(sm); div.appendChild(pr);
+      var bl = document.createElement('div'); bl.className = 'billed';
+      bl.textContent = billing === 'year'
+        ? data.symbol + money(yearPm * 12) + ' billed yearly · save ' + data.symbol + money(p.month * 12 - yearPm * 12)
+        : 'billed monthly';
+      div.appendChild(bl);
+      var a = document.createElement('a'); a.className = 'btn' + (p.id === 'growth' ? ' solid' : ''); a.href = '/';
+      a.textContent = 'Start free for 60 days'; div.appendChild(a);
+      var ul = document.createElement('ul');
+      (p.features || []).forEach(function (f) { var li = document.createElement('li'); li.textContent = f; ul.appendChild(li); });
+      div.appendChild(ul);
+      box.appendChild(div);
+    });
+  }
+  document.querySelectorAll('.toggle button').forEach(function (b) {
+    b.addEventListener('click', function () {
+      billing = b.getAttribute('data-b');
+      document.querySelectorAll('.toggle button').forEach(function (x) { x.classList.toggle('on', x === b); });
+      draw();
+    });
+  });
+  draw();
+  fetch('https://europe-west2-meghna-marketing.cloudfunctions.net/publicPlans')
+    .then(function (r) { return r.json(); })
+    .then(function (j) { if (j && j.plans) { data = j; draw(); } })
+    .catch(function () {});
+})();
+</script>
+</body>
+</html>
