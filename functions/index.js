@@ -324,6 +324,7 @@ async function checkAndSave(ref, u, by = 'system') {
       competitors: data.competitors,
     });
     await logActivity(ref, `Local SEO check done: map ${data.mapScore}/100, profile ${data.profileScore}/100.`, by);
+    await addAlerts(ref, alerts, 'seo');
   } catch (e) {
     await ref.set({ seoStatus: 'failed' }, { merge: true });
     throw e;
@@ -2280,6 +2281,9 @@ async function runClientJob(job, ref, payload = {}) {
       });
       lines.push(`📄 Your full PDF report is in My Services > My reports.`);
     }
+    if (ar.sections && ar.sections.length) await addAlerts(ref, [`Your ${label} report is ready in My Services > My reports.`], 'report');
+    try { await listingsScanFor(ref, u); } catch (e) { console.error('monthly listings', ref.id, e.message); }
+    try { if ((u.seoData || {}).website) await siteAuditFor(ref, u); } catch (e) { console.error('monthly site', ref.id, e.message); }
     if (m.rating) lines.push(`⭐ Google rating ${m.rating}${m.reviewsGained != null ? `, ${sign(m.reviewsGained)} reviews` : ''}.`);
     if (m.mapScore != null) lines.push(`📍 Map visibility ${m.mapScore}/100${m.mapChange != null ? ` (${sign(m.mapChange)})` : ''}.`);
     if (m.sales > 0) lines.push(`📈 Sales added this month: ${m.sales.toFixed(2)} from ${m.orders} orders.`);
@@ -2321,4 +2325,297 @@ functions.http('monthlyReport', async (req, res) => {
   const now = new Date();
   const prev = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
   return res.json(await enqueueAll('monthly', { month: prev.toISOString().slice(0, 7) }));
+});
+
+
+// ===================== Alerts (the bell in the app) =====================
+async function addAlerts(ref, texts, kind = 'info') {
+  const list = (texts || []).map((t) => String(t).slice(0, 300)).filter(Boolean).slice(0, 10);
+  if (!list.length) return;
+  const b = db.batch();
+  for (const text of list) {
+    b.set(ref.collection('alerts').doc(), { text, kind, read: false, at: admin.firestore.FieldValue.serverTimestamp() });
+  }
+  await b.commit().catch((e) => console.error('alerts', e.message));
+}
+
+// ===================== Listings check (name, address, phone everywhere) =====================
+const LISTING_SITES = [
+  ['apple', 'Apple Maps', 'maps.apple.com'], ['bing', 'Bing Places', 'bing.com/maps'],
+  ['facebook', 'Facebook', 'facebook.com'], ['instagram', 'Instagram', 'instagram.com'],
+  ['yelp', 'Yelp', 'yelp'], ['tripadvisor', 'Tripadvisor', 'tripadvisor', true],
+  ['yell', 'Yell', 'yell.com'], ['foursquare', 'Foursquare', 'foursquare.com'],
+  ['trustpilot', 'Trustpilot', 'trustpilot.com'], ['nextdoor', 'Nextdoor', 'nextdoor'],
+  ['ubereats', 'Uber Eats', 'ubereats.com', true], ['deliveroo', 'Deliveroo', 'deliveroo', true],
+  ['justeat', 'Just Eat', 'just-eat', true],
+];
+const digitsTail = (s) => String(s || '').replace(/\D/g, '').slice(-9);
+const squash = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g, '');
+function postcodeOf(s) {
+  const t = String(s || '').toUpperCase();
+  const uk = t.match(/\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b/);
+  if (uk) return uk[0].replace(/\s/g, '');
+  const n = t.match(/\b\d{5,6}\b/);
+  return n ? n[0] : '';
+}
+
+async function listingsScanFor(ref, u) {
+  const d = u.seoData || {};
+  const name = String(d.name || u.seoBusiness || '').trim();
+  const address = String(d.address || u.seoArea || '').trim();
+  const phone = String(d.phone || u.phone || '').trim();
+  if (!name || !address) throw new Error('Run the Local SEO check first so we know your exact details.');
+  const kind = String(d.kind || u.businessType || '').toLowerCase();
+  const food = /restaurant|takeaway|cafe|food|bar|pub|bakery/.test(kind);
+  const sites = LISTING_SITES.filter((x) => !x[3] || food);
+  const prompt = 'Use Google Search to find this exact business\'s listing page on each website below.\n' +
+    `Business: ${name}\nAddress: ${address}\nPhone: ${phone || 'unknown'}\nWebsite: ${d.website || 'unknown'}\n\n` +
+    'Websites (id: site):\n' + sites.map((x) => `${x[0]}: ${x[2]}`).join('\n') +
+    '\n\nFor each id, give the listing URL and the name, address and phone exactly as that listing shows them. ' +
+    'Only include a listing if you are confident it is this business at this address (an old address of the same business counts). ' +
+    'If you cannot find it, set found to false. Never invent details.\n' +
+    'Reply with a JSON array only: [{"id":"apple","found":true,"url":"...","name":"...","address":"...","phone":"..."}]';
+  const text = await gemini(prompt, { search: true, temperature: 0.1, maxTokens: 4096 });
+  const rows = Object.fromEntries(jsonList(text).filter((r) => r && r.id).map((r) => [String(r.id), r]));
+  const myPc = postcodeOf(address), myPhone = digitsTail(phone), myName = squash(name);
+  const existing = Object.fromEntries((await ref.collection('listings').get()).docs.map((x) => [x.id, x.data()]));
+  const b = db.batch();
+  const problems = [];
+  let ok = 0, fix = 0, missing = 0;
+  for (const [id, label] of sites) {
+    const r = rows[id];
+    const prev = existing[id] || {};
+    const data = { by: 'auto', at: admin.firestore.FieldValue.serverTimestamp() };
+    if (!r || r.found === false || !cleanUrl(r.url)) {
+      if (prev.status === 'listed' && prev.by && prev.by !== 'auto') continue; // the team confirmed it by hand
+      Object.assign(data, { status: 'missing', issue: 'Not found online. Add the business here.', url: '' });
+      missing++;
+    } else {
+      const issues = [];
+      const n = squash(r.name);
+      if (n && myName && !(n.includes(myName.slice(0, 8)) || myName.includes(n.slice(0, 8)))) issues.push(`name shows "${String(r.name).slice(0, 60)}"`);
+      const pc = postcodeOf(r.address);
+      if (myPc && pc && pc !== myPc) issues.push(`address shows "${String(r.address).slice(0, 80)}"`);
+      const ph = digitsTail(r.phone);
+      if (myPhone && ph && ph !== myPhone) issues.push(`phone shows "${String(r.phone).slice(0, 30)}"`);
+      if (issues.length) { fix++; problems.push(`${label}: ${issues.join(', ')}`); }
+      else ok++;
+      Object.assign(data, {
+        status: issues.length ? 'fix' : 'listed', url: cleanUrl(r.url),
+        issue: issues.length ? `Update it: ${issues.join('; ')}.` : '',
+        found: { name: String(r.name || '').slice(0, 100), address: String(r.address || '').slice(0, 200), phone: String(r.phone || '').slice(0, 40) },
+      });
+    }
+    b.set(ref.collection('listings').doc(id), data, { merge: true });
+  }
+  await b.commit();
+  await ref.set({ listingsScan: { ok, fix, missing, at: admin.firestore.FieldValue.serverTimestamp() } }, { merge: true });
+  await logActivity(ref, `Listings checked: ${ok} correct, ${fix} need fixing, ${missing} missing.`);
+  if (problems.length) await addAlerts(ref, [`${problems.length} listing${problems.length > 1 ? 's show' : ' shows'} wrong details: ${problems.slice(0, 3).join(' · ')}. Open Listings to fix.`], 'listings');
+  return { ok, fix, missing };
+}
+
+functions.http('listingsScan', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  if (!(await underLimit(`lst_${x.ref.id}`, 3))) return res.status(429).json({ error: 'You can run this 3 times a day. Please try tomorrow.' });
+  try {
+    return res.json({ ok: true, ...(await listingsScanFor(x.ref, x.u)) });
+  } catch (e) {
+    console.error('listingsScan', e.message);
+    return res.status(500).json({ error: e.message.startsWith('Run the') ? e.message : 'Could not check listings right now. Please try again later.' });
+  }
+});
+
+// ===================== Website check =====================
+async function siteAuditFor(ref, u) {
+  const d = u.seoData || {};
+  let url = String(d.website || u.website || '').trim();
+  if (!url) throw new Error('No website found. Add your website to your Google profile, then run Local SEO.');
+  if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
+  const UA = { 'User-Agent': 'Mozilla/5.0 (compatible; MeghnaMarketingCheck/1.0)' };
+  const checks = [];
+  const add = (name, ok, tip, w = 1) => checks.push({ name, ok: !!ok, tip: ok ? '' : tip, w });
+  const t0 = Date.now();
+  let r = null, html = '', finalUrl = url;
+  try {
+    r = await fetch(url, { redirect: 'follow', headers: UA, signal: AbortSignal.timeout(20000) });
+    html = (await r.text()).slice(0, 3000000);
+    finalUrl = r.url || url;
+  } catch (e) { /* recorded below */ }
+  const ms = Date.now() - t0;
+  add('Website opens', r && r.ok, r ? `The site gives error ${r.status}. Ask your web person to fix it.` : 'The website did not open. Check the address on your Google profile.', 3);
+  if (r && r.ok) {
+    const low = html.toLowerCase();
+    const title = ((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '').replace(/\s+/g, ' ').trim();
+    const desc = ((html.match(/<meta[^>]+name=["']description["'][^>]*>/i) || [''])[0].match(/content=["']([^"']*)["']/i) || [])[1] || '';
+    const h1 = (html.match(/<h1[\s>]/gi) || []).length;
+    const biz = String(d.name || u.seoBusiness || 'Your business');
+    const area = String(u.seoArea || '').split(',')[0];
+    add('Secure (https)', finalUrl.startsWith('https://'), 'Turn on HTTPS (a free SSL certificate). Browsers warn people about sites without it.', 2);
+    add('Page title', title.length >= 10 && title.length <= 65,
+      title ? `Your title is ${title.length} characters. Keep it 10–65, with what you do and where, e.g. "${biz} | ${d.kind || 'business'} in ${area}".`
+        : `Add a page title, e.g. "${biz} | ${d.kind || 'business'} in ${area}".`, 2);
+    add('Search description', desc.length >= 50 && desc.length <= 160,
+      desc ? `Your description is ${desc.length} characters. Aim for 50–160 that sell a visit.` : 'Add a meta description (50–160 characters) saying what you offer and where.', 1);
+    add('Main heading (H1)', h1 === 1, h1 ? `The page has ${h1} main headings. Use exactly one.` : 'Add one main heading (H1) with what you do and where.', 1);
+    add('Works on phones', /<meta[^>]+name=["']viewport["']/i.test(html), 'Add a mobile viewport tag so the site fits phones. Most customers visit on a phone.', 2);
+    add('Business details for Google (schema)', /application\/ld\+json/i.test(html), 'Add the schema code from Website Tools so Google and AI tools read your details.', 1);
+    const ph = digitsTail(d.phone || u.phone);
+    add('Phone number on the page', !ph || html.replace(/\D/g, '').includes(ph), 'Show your phone number on the home page, the same as on Google.', 1);
+    const pc = postcodeOf(d.address);
+    add('Address on the page', !pc || html.toUpperCase().replace(/\s/g, '').includes(pc), 'Show your full address (with postcode) on the home page, the same as on Google.', 1);
+    const imgs = html.match(/<img\b[^>]*>/gi) || [];
+    const noAlt = imgs.filter((t) => !/\balt=["'][^"']+["']/i.test(t)).length;
+    add('Image descriptions', noAlt <= 2, `${noAlt} of ${imgs.length} images have no description (alt text). Describe each, e.g. "lamb biryani at ${biz}".`, 1);
+    add('Page size', html.length < 600000, `The page code is ${Math.round(html.length / 1024)} KB. Remove unused plugins and scripts.`, 1);
+    const origin = new URL(finalUrl).origin;
+    const head = async (h) => {
+      try {
+        let x = await fetch(h, { method: 'HEAD', redirect: 'follow', headers: UA, signal: AbortSignal.timeout(8000) });
+        if (x.status === 405 || x.status === 403) x = await fetch(h, { redirect: 'follow', headers: UA, signal: AbortSignal.timeout(8000) });
+        return x.status;
+      } catch (_) { return 0; }
+    };
+    const [robots, sitemap] = await Promise.all([head(`${origin}/robots.txt`), head(`${origin}/sitemap.xml`)]);
+    add('Sitemap for Google', sitemap > 0 && sitemap < 400, 'Add a sitemap.xml and submit it in Google Search Console so all pages get found.', 1);
+    const links = [...new Set([...html.matchAll(/<a\b[^>]*href=["']([^"'#]+)["']/gi)].map((m) => {
+      try { return new URL(m[1], finalUrl).href; } catch (_) { return ''; }
+    }).filter((h) => h.startsWith(origin) && !/\.(jpg|jpeg|png|gif|pdf|webp|svg)(\?|$)/i.test(h)))].slice(0, 15);
+    const statuses = await Promise.all(links.map(head));
+    const broken = links.filter((_, i) => statuses[i] >= 400);
+    add('No broken links', !broken.length, `Broken link${broken.length > 1 ? 's' : ''}: ${broken.slice(0, 3).map((h) => h.replace(origin, '') || '/').join(', ')}. Fix or remove them.`, 1);
+    void robots; void low;
+  }
+  let speed = null, lcp = '';
+  try {
+    const ps = await (await fetch(`https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(finalUrl)}&strategy=mobile&category=performance`,
+      { signal: AbortSignal.timeout(70000) })).json();
+    const lr = ps.lighthouseResult || {};
+    if (lr.categories && lr.categories.performance) speed = Math.round(lr.categories.performance.score * 100);
+    lcp = ((lr.audits || {})['largest-contentful-paint'] || {}).displayValue || '';
+  } catch (e) { console.error('pagespeed', e.message); }
+  if (speed != null) add('Fast on phones', speed >= 50, `Phone speed score is ${speed}/100${lcp ? ` (main content shows after ${lcp})` : ''}. Compress big photos and remove unused plugins.`, 3);
+  else if (r && r.ok) add('Loads quickly', ms < 4000, `The page took ${(ms / 1000).toFixed(1)} seconds to load. Compress big photos and remove unused plugins.`, 2);
+  const tot = checks.reduce((a, c) => a + c.w, 0);
+  const score = tot ? Math.round((100 * checks.reduce((a, c) => a + (c.ok ? c.w : 0), 0)) / tot) : 0;
+  await ref.set({ siteAudit: { url: finalUrl, score, speed, lcp, ms, checks, at: admin.firestore.FieldValue.serverTimestamp() } }, { merge: true });
+  const bad = checks.filter((c) => !c.ok).length;
+  await logActivity(ref, `Website checked: ${score}/100, ${bad} thing${bad === 1 ? '' : 's'} to fix.`);
+  if (score < 60) await addAlerts(ref, [`Your website scored ${score}/100. Open Website Tools to see what to fix.`], 'website');
+  return { score, bad };
+}
+
+functions.http('siteAudit', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  if (!(await underLimit(`site_${x.ref.id}`, 5))) return res.status(429).json({ error: 'You can run this 5 times a day. Please try tomorrow.' });
+  try {
+    return res.json({ ok: true, ...(await siteAuditFor(x.ref, x.u)) });
+  } catch (e) {
+    console.error('siteAudit', e.message);
+    return res.status(500).json({ error: e.message.startsWith('No website') ? e.message : 'Could not check the website right now. Please try again later.' });
+  }
+});
+
+// ===================== Card payments (Stripe) =====================
+const CURRENCY = { GB: 'gbp', IN: 'inr', US: 'usd', CA: 'cad', AU: 'aud', NZ: 'nzd', SG: 'sgd', MY: 'myr', AE: 'aed', LK: 'lkr', ZA: 'zar' };
+const EURO = ['IE', 'DE', 'FR', 'NL', 'ES', 'IT', 'PT', 'BE', 'AT', 'FI', 'GR', 'LU'];
+const PLAN_NAMES = { basic: 'Basic', growth: 'Growth', pro: 'Pro' };
+
+async function stripeApi(path, params) {
+  const key = await secret('stripe-secret');
+  const r = await fetch(`https://api.stripe.com/v1/${path}`, {
+    method: params ? 'POST' : 'GET',
+    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: params ? new URLSearchParams(params).toString() : undefined,
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error(`stripe ${path}: ${(j.error && j.error.message) || r.status}`);
+  return j;
+}
+
+functions.http('payStart', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  try {
+    await secret('stripe-secret');
+  } catch (_) {
+    return res.status(503).json({ error: 'Card payment is not switched on yet. Please tap "Start my plan on WhatsApp".' });
+  }
+  const plan = PLAN_NAMES[x.b.plan] ? x.b.plan : (PLAN_NAMES[x.u.plan] ? x.u.plan : 'basic');
+  const iso = String(x.u.seoCountry || 'GB').toUpperCase();
+  const book = (await db.collection('pricing').doc('plans').get()).data() || {};
+  const c = ((book.countries || {})[iso]) || {};
+  let amount = typeof c[plan] === 'number' ? c[plan] : null;
+  let currency = CURRENCY[iso] || (EURO.includes(iso) ? 'eur' : null);
+  if (amount == null || !currency) { amount = (book.base || {})[plan]; currency = 'gbp'; }
+  if (typeof amount !== 'number' || amount <= 0) return res.status(400).json({ error: 'No price is set for this plan yet. Please contact us on WhatsApp.' });
+  try {
+    const s = await stripeApi('checkout/sessions', {
+      mode: 'subscription',
+      'line_items[0][quantity]': '1',
+      'line_items[0][price_data][currency]': currency,
+      'line_items[0][price_data][unit_amount]': String(Math.round(amount * 100)),
+      'line_items[0][price_data][recurring][interval]': 'month',
+      'line_items[0][price_data][product_data][name]': `Meghna Marketing ${PLAN_NAMES[plan]} plan`,
+      client_reference_id: x.ref.id,
+      'metadata[uid]': x.ref.id, 'metadata[plan]': plan,
+      'subscription_data[metadata][uid]': x.ref.id, 'subscription_data[metadata][plan]': plan,
+      ...(x.u.email ? { customer_email: String(x.u.email) } : {}),
+      success_url: `${APP_URL}?paid=1`, cancel_url: APP_URL,
+    });
+    return res.json({ url: s.url });
+  } catch (e) {
+    console.error('payStart', e.message);
+    return res.status(500).json({ error: 'Could not open the payment page. Please try again.' });
+  }
+});
+
+functions.http('stripeHook', async (req, res) => {
+  let whsec;
+  try { whsec = await secret('stripe-webhook-secret'); } catch (_) { return res.status(503).send('not set up'); }
+  const sig = String(req.get('stripe-signature') || '');
+  const parts = Object.fromEntries(sig.split(',').map((p) => p.split('=')).filter((p) => p.length === 2).map(([k, v]) => [k, v]));
+  const raw = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(req.body || {});
+  const expect = require('crypto').createHmac('sha256', whsec).update(`${parts.t}.${raw}`).digest('hex');
+  const v1s = sig.split(',').filter((p) => p.startsWith('v1=')).map((p) => p.slice(3));
+  const fresh = Math.abs(Date.now() / 1000 - Number(parts.t || 0)) < 600;
+  if (!fresh || !v1s.some((v) => v.length === expect.length && require('crypto').timingSafeEqual(Buffer.from(v), Buffer.from(expect)))) {
+    return res.status(400).send('bad signature');
+  }
+  const ev = JSON.parse(raw);
+  const o = (ev.data && ev.data.object) || {};
+  try {
+    if (ev.type === 'checkout.session.completed') {
+      const uid = String(o.client_reference_id || (o.metadata || {}).uid || '');
+      if (uid) {
+        const ref = db.collection('users').doc(uid);
+        const plan = PLAN_NAMES[(o.metadata || {}).plan] ? o.metadata.plan : undefined;
+        await ref.set({ paid: true, stripeCustomer: String(o.customer || ''), stripeSub: String(o.subscription || ''), ...(plan ? { plan } : {}) }, { merge: true });
+        await logActivity(ref, `Plan started by card${plan ? ` (${PLAN_NAMES[plan]})` : ''}.`);
+        await addAlerts(ref, ['Thank you! Your plan is active and everything keeps running.'], 'payment');
+      }
+    } else if (ev.type === 'customer.subscription.deleted') {
+      const q = await db.collection('users').where('stripeSub', '==', String(o.id || '')).limit(1).get();
+      for (const d of q.docs) {
+        await d.ref.set({ paid: false }, { merge: true });
+        await logActivity(d.ref, 'Card plan cancelled.');
+        await addAlerts(d.ref, ['Your plan has been cancelled. Start it again any time from My Services.'], 'payment');
+      }
+    } else if (ev.type === 'invoice.payment_failed') {
+      const q = await db.collection('users').where('stripeSub', '==', String(o.subscription || '')).limit(1).get();
+      for (const d of q.docs) await addAlerts(d.ref, ['Your monthly card payment did not go through. Please update your card from the email Stripe sent you.'], 'payment');
+    }
+    return res.json({ received: true });
+  } catch (e) {
+    console.error('stripeHook', e.message);
+    return res.status(500).send('error');
+  }
 });
