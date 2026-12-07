@@ -452,6 +452,7 @@ class _HomeShellState extends State<HomeShell> {
                             tooltip: 'Help',
                             icon: const Icon(Icons.support_agent),
                             onPressed: () => showHelpBot(context)),
+                      const AlertsBell(),
                       const RegionClock(),
                     ]),
                 body: SafeArea(left: false, child: body),
@@ -475,6 +476,7 @@ class _HomeShellState extends State<HomeShell> {
                             tooltip: 'Help',
                             icon: const Icon(Icons.support_agent),
                             onPressed: () => showHelpBot(context)),
+                      const AlertsBell(),
                       const RegionClock(),
                     ]),
       drawer: NavigationDrawer(
