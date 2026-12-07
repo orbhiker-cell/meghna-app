@@ -1207,7 +1207,32 @@ async function aiEngineFor(uid) {
   return null;
 }
 
+const LANG_NAMES = {
+  en: 'English', hi: 'Hindi', ta: 'Tamil', te: 'Telugu', ml: 'Malayalam', kn: 'Kannada', mr: 'Marathi', bn: 'Bengali',
+  ur: 'Urdu', pa: 'Punjabi', gu: 'Gujarati', si: 'Sinhala', ne: 'Nepali', sw: 'Swahili', ha: 'Hausa', yo: 'Yoruba',
+  am: 'Amharic', id: 'Indonesian', ms: 'Malay', fil: 'Filipino', vi: 'Vietnamese', th: 'Thai', ar: 'Arabic',
+  es: 'Spanish', fr: 'French', pt: 'Portuguese', zh: 'Chinese', ru: 'Russian', pl: 'Polish', tr: 'Turkish',
+};
+const langCache = {};
+async function contentLangFor(uid) {
+  if (!uid) return '';
+  const c = langCache[uid];
+  if (c && c.exp > Date.now()) return c.v;
+  let v = '';
+  try { v = String(((await db.collection('users').doc(uid).get()).data() || {}).contentLang || ''); } catch (_) { /* default */ }
+  langCache[uid] = { v, exp: Date.now() + 5 * 60 * 1000 };
+  return v;
+}
+
 async function gemini(prompt, opts = {}) {
+  // Write in the client's chosen language (posts, replies, offers, plans).
+  if (!opts.search && aiUid) {
+    const lang = LANG_NAMES[await contentLangFor(aiUid)];
+    if (lang && lang !== 'English') {
+      prompt = `${prompt}\n\nWrite every sentence meant for customers or the business owner in ${lang}, in simple everyday words. ` +
+        'Keep JSON keys, URLs, numbers, brand names and hashtags as they are.';
+    }
+  }
   // Web-search answers need Google's search grounding, so they always use Gemini.
   if (!opts.search) {
     let eng = null;
@@ -2518,11 +2543,27 @@ async function addAlerts(ref, texts, kind = 'info') {
     b.set(ref.collection('alerts').doc(), { text, kind, read: false, at: admin.firestore.FieldValue.serverTimestamp() });
   }
   await b.commit().catch((e) => console.error('alerts', e.message));
+  // Also on WhatsApp, if the client gave a number and the WhatsApp Business API is set up.
+  try {
+    const u = (await ref.get()).data() || {};
+    const to = String(u.whatsappAlerts || '').replace(/[^0-9]/g, '');
+    if (to.length >= 8) {
+      const [tok, phoneId] = await Promise.all([secret('whatsapp-token'), secret('whatsapp-phone-id')]);
+      for (const text of list.slice(0, 3)) {
+        const r = await fetch(`https://graph.facebook.com/v21.0/${phoneId}/messages`, {
+          method: 'POST', headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ messaging_product: 'whatsapp', to, type: 'template',
+            template: { name: 'meghna_alert', language: { code: 'en' }, components: [{ type: 'body', parameters: [{ type: 'text', text: text.slice(0, 900) }] }] } }),
+        });
+        if (!r.ok) { console.error('whatsapp alert', ref.id, r.status, (await r.text()).slice(0, 200)); break; }
+      }
+    }
+  } catch (_) { /* WhatsApp not set up yet */ }
 }
 
 // ===================== Listings check (name, address, phone everywhere) =====================
 const LISTING_GLOBAL = [["google", "Google Business Profile", "google.com/maps", false], ["apple", "Apple Business Connect (Apple Maps)", "maps.apple.com", false], ["bing", "Bing Places", "bing.com/maps", false], ["facebook", "Facebook", "facebook.com", false], ["instagram", "Instagram", "instagram.com", false], ["tripadvisor", "Tripadvisor", "tripadvisor.com", true], ["foursquare", "Foursquare", "foursquare.com", false], ["trustpilot", "Trustpilot", "trustpilot.com", false]];
-const LISTING_BY_COUNTRY = {"GB": [["yelp", "Yelp", "yelp.co.uk", false], ["yell", "Yell", "yell.com", false], ["thomson", "Thomson Local", "thomsonlocal.com", false], ["nextdoor", "Nextdoor", "nextdoor.co.uk", false], ["cylex", "Cylex UK", "cylex-uk.co.uk", false], ["hotfrog", "Hotfrog", "hotfrog.co.uk", false], ["freeindex", "FreeIndex", "freeindex.co.uk", false], ["scoot", "Scoot", "scoot.co.uk", false], ["192", "192.com", "192.com", false], ["ubereats", "Uber Eats", "ubereats.com", true], ["deliveroo", "Deliveroo", "deliveroo.co.uk", true], ["justeat", "Just Eat", "just-eat.co.uk", true]], "IE": [["yelp", "Yelp", "yelp.ie", false], ["goldenpages", "Golden Pages", "goldenpages.ie", false], ["ubereats", "Uber Eats", "ubereats.com", true], ["deliveroo", "Deliveroo", "deliveroo.ie", true], ["justeat", "Just Eat", "just-eat.ie", true]], "IN": [["justdial", "Justdial", "justdial.com", false], ["sulekha", "Sulekha", "sulekha.com", false], ["indiamart", "IndiaMART", "indiamart.com", false], ["magicpin", "magicpin", "magicpin.in", false], ["zomato", "Zomato", "zomato.com", true], ["swiggy", "Swiggy", "swiggy.com", true]], "US": [["yelp", "Yelp", "yelp.com", false], ["bbb", "Better Business Bureau", "bbb.org", false], ["yellowpages", "Yellow Pages", "yellowpages.com", false], ["nextdoor", "Nextdoor", "nextdoor.com", false], ["opentable", "OpenTable", "opentable.com", true], ["doordash", "DoorDash", "doordash.com", true], ["grubhub", "Grubhub", "grubhub.com", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "CA": [["yelp", "Yelp", "yelp.ca", false], ["yellowpages", "Yellow Pages Canada", "yellowpages.ca", false], ["bbb", "Better Business Bureau", "bbb.org", false], ["doordash", "DoorDash", "doordash.com", true], ["skip", "SkipTheDishes", "skipthedishes.com", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "AU": [["yelp", "Yelp", "yelp.com.au", false], ["yellowpages", "Yellow (Australia)", "yellowpages.com.au", false], ["truelocal", "True Local", "truelocal.com.au", false], ["menulog", "Menulog", "menulog.com.au", true], ["doordash", "DoorDash", "doordash.com", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "NZ": [["yellownz", "Yellow NZ", "yellow.co.nz", false], ["finda", "Finda", "finda.co.nz", false], ["doordash", "DoorDash", "doordash.com", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "AE": [["yellowpagesae", "Yellow Pages UAE", "yellowpages-uae.com", false], ["talabat", "talabat", "talabat.com", true], ["deliveroo", "Deliveroo", "deliveroo.ae", true]], "SG": [["grabfood", "GrabFood", "food.grab.com", true], ["foodpanda", "foodpanda", "foodpanda.sg", true]], "MY": [["grabfood", "GrabFood", "food.grab.com", true], ["foodpanda", "foodpanda", "foodpanda.my", true]], "LK": [["pickme", "PickMe Food", "pickme.lk", true]], "ZA": [["mrd", "Mr D", "mrdfood.com", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "DE": [["yelp", "Yelp", "yelp.de", false], ["lieferando", "Lieferando", "lieferando.de", true], ["wolt", "Wolt", "wolt.com", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "AT": [["lieferando", "Lieferando", "lieferando.at", true], ["wolt", "Wolt", "wolt.com", true]], "NL": [["thuisbezorgd", "Thuisbezorgd", "thuisbezorgd.nl", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "FR": [["pagesjaunes", "PagesJaunes", "pagesjaunes.fr", false], ["deliveroo", "Deliveroo", "deliveroo.fr", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "ES": [["glovo", "Glovo", "glovoapp.com", true], ["justeat", "Just Eat", "just-eat.es", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "IT": [["glovo", "Glovo", "glovoapp.com", true], ["justeat", "Just Eat", "justeat.it", true], ["deliveroo", "Deliveroo", "deliveroo.it", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "PT": [["glovo", "Glovo", "glovoapp.com", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "BE": [["deliveroo", "Deliveroo", "deliveroo.be", true], ["takeaway", "Takeaway.com", "takeaway.com", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "_": [["yelp", "Yelp", "yelp.com", false]]};
+const LISTING_BY_COUNTRY = {"GB": [["yelp", "Yelp", "yelp.co.uk", false], ["yell", "Yell", "yell.com", false], ["thomson", "Thomson Local", "thomsonlocal.com", false], ["nextdoor", "Nextdoor", "nextdoor.co.uk", false], ["cylex", "Cylex UK", "cylex-uk.co.uk", false], ["hotfrog", "Hotfrog", "hotfrog.co.uk", false], ["freeindex", "FreeIndex", "freeindex.co.uk", false], ["scoot", "Scoot", "scoot.co.uk", false], ["192", "192.com", "192.com", false], ["ubereats", "Uber Eats", "ubereats.com", true], ["deliveroo", "Deliveroo", "deliveroo.co.uk", true], ["justeat", "Just Eat", "just-eat.co.uk", true]], "IE": [["yelp", "Yelp", "yelp.ie", false], ["goldenpages", "Golden Pages", "goldenpages.ie", false], ["ubereats", "Uber Eats", "ubereats.com", true], ["deliveroo", "Deliveroo", "deliveroo.ie", true], ["justeat", "Just Eat", "just-eat.ie", true]], "IN": [["justdial", "Justdial", "justdial.com", false], ["sulekha", "Sulekha", "sulekha.com", false], ["indiamart", "IndiaMART", "indiamart.com", false], ["magicpin", "magicpin", "magicpin.in", false], ["zomato", "Zomato", "zomato.com", true], ["swiggy", "Swiggy", "swiggy.com", true], ["ondc", "ONDC (Paytm, Magicpin and more)", "ondc.org", false], ["amazonin", "Amazon India", "amazon.in", false], ["flipkart", "Flipkart", "flipkart.com", false]], "US": [["yelp", "Yelp", "yelp.com", false], ["bbb", "Better Business Bureau", "bbb.org", false], ["yellowpages", "Yellow Pages", "yellowpages.com", false], ["nextdoor", "Nextdoor", "nextdoor.com", false], ["opentable", "OpenTable", "opentable.com", true], ["doordash", "DoorDash", "doordash.com", true], ["grubhub", "Grubhub", "grubhub.com", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "CA": [["yelp", "Yelp", "yelp.ca", false], ["yellowpages", "Yellow Pages Canada", "yellowpages.ca", false], ["bbb", "Better Business Bureau", "bbb.org", false], ["doordash", "DoorDash", "doordash.com", true], ["skip", "SkipTheDishes", "skipthedishes.com", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "AU": [["yelp", "Yelp", "yelp.com.au", false], ["yellowpages", "Yellow (Australia)", "yellowpages.com.au", false], ["truelocal", "True Local", "truelocal.com.au", false], ["menulog", "Menulog", "menulog.com.au", true], ["doordash", "DoorDash", "doordash.com", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "NZ": [["yellownz", "Yellow NZ", "yellow.co.nz", false], ["finda", "Finda", "finda.co.nz", false], ["doordash", "DoorDash", "doordash.com", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "AE": [["yellowpagesae", "Yellow Pages UAE", "yellowpages-uae.com", false], ["talabat", "talabat", "talabat.com", true], ["deliveroo", "Deliveroo", "deliveroo.ae", true]], "SG": [["grabfood", "GrabFood", "food.grab.com", true], ["foodpanda", "foodpanda", "foodpanda.sg", true], ["shopee", "Shopee", "shopee.sg", false]], "MY": [["grabfood", "GrabFood", "food.grab.com", true], ["foodpanda", "foodpanda", "foodpanda.my", true], ["shopee", "Shopee", "shopee.com.my", false], ["lazada", "Lazada", "lazada.com.my", false]], "LK": [["pickme", "PickMe Food", "pickme.lk", true], ["daraz", "Daraz", "daraz.lk", false]], "ZA": [["mrd", "Mr D", "mrdfood.com", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "DE": [["yelp", "Yelp", "yelp.de", false], ["lieferando", "Lieferando", "lieferando.de", true], ["wolt", "Wolt", "wolt.com", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "AT": [["lieferando", "Lieferando", "lieferando.at", true], ["wolt", "Wolt", "wolt.com", true]], "NL": [["thuisbezorgd", "Thuisbezorgd", "thuisbezorgd.nl", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "FR": [["pagesjaunes", "PagesJaunes", "pagesjaunes.fr", false], ["deliveroo", "Deliveroo", "deliveroo.fr", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "ES": [["glovo", "Glovo", "glovoapp.com", true], ["justeat", "Just Eat", "just-eat.es", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "IT": [["glovo", "Glovo", "glovoapp.com", true], ["justeat", "Just Eat", "justeat.it", true], ["deliveroo", "Deliveroo", "deliveroo.it", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "PT": [["glovo", "Glovo", "glovoapp.com", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "BE": [["deliveroo", "Deliveroo", "deliveroo.be", true], ["takeaway", "Takeaway.com", "takeaway.com", true], ["ubereats", "Uber Eats", "ubereats.com", true]], "_": [["yelp", "Yelp", "yelp.com", false]], "PK": [["daraz", "Daraz", "daraz.pk", false], ["foodpanda", "foodpanda", "foodpanda.pk", true], ["olx", "OLX", "olx.com.pk", false]], "BD": [["daraz", "Daraz", "daraz.com.bd", false], ["foodpanda", "foodpanda", "foodpanda.com.bd", true], ["pathao", "Pathao Food", "pathao.com", true]], "NP": [["daraz", "Daraz", "daraz.com.np", false], ["foodmandu", "Foodmandu", "foodmandu.com", true]], "KE": [["jumia", "Jumia", "jumia.co.ke", false], ["glovo", "Glovo", "glovoapp.com", true], ["boltfood", "Bolt Food", "food.bolt.eu", true], ["ubereats", "Uber Eats", "ubereats.com", true], ["yellowke", "Yellow Pages Kenya", "yellowpageskenya.com", false]], "NG": [["jumia", "Jumia", "jumia.com.ng", false], ["glovo", "Glovo", "glovoapp.com", true], ["boltfood", "Bolt Food", "food.bolt.eu", true], ["chowdeck", "Chowdeck", "chowdeck.com", true], ["vconnect", "VConnect", "vconnect.com", false]], "GH": [["jumia", "Jumia", "jumia.com.gh", false], ["glovo", "Glovo", "glovoapp.com", true], ["boltfood", "Bolt Food", "food.bolt.eu", true]], "UG": [["jumia", "Jumia", "jumia.ug", false], ["glovo", "Glovo", "glovoapp.com", true]], "EG": [["jumia", "Jumia", "jumia.com.eg", false], ["talabat", "talabat", "talabat.com", true], ["elmenus", "elmenus", "elmenus.com", true]], "MA": [["jumia", "Jumia", "jumia.ma", false], ["glovo", "Glovo", "glovoapp.com", true]], "PH": [["shopee", "Shopee", "shopee.ph", false], ["grabfood", "GrabFood", "food.grab.com", true], ["foodpanda", "foodpanda", "foodpanda.ph", true], ["lazada", "Lazada", "lazada.com.ph", false]], "ID": [["shopee", "Shopee", "shopee.co.id", false], ["grabfood", "GrabFood", "food.grab.com", true], ["tokopedia", "Tokopedia", "tokopedia.com", false], ["gofood", "GoFood", "gojek.com", true]], "VN": [["shopee", "Shopee", "shopee.vn", false], ["grabfood", "GrabFood", "food.grab.com", true], ["lazada", "Lazada", "lazada.vn", false]], "TH": [["shopee", "Shopee", "shopee.co.th", false], ["grabfood", "GrabFood", "food.grab.com", true], ["lineman", "LINE MAN", "lineman.line.me", true]]};
 const digitsTail = (s) => String(s || '').replace(/\D/g, '').slice(-9);
 const squash = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g, '');
 function postcodeOf(s) {
@@ -2971,6 +3012,59 @@ functions.http('publicPlans', async (req, res) => {
     return res.json({ currency: 'GBP', symbol: '£', trialDays: TRIAL_DAYS, yearlyDiscount: YEARLY_DISCOUNT, plans });
   } catch (e) {
     console.error('publicPlans', e.message);
+    return res.status(500).json({ error: 'unavailable' });
+  }
+});
+
+// ===================== Free one-page website =====================
+// Public data for meghna-marketing.web.app/site.html?s=<slug> (only what is on Google anyway).
+functions.http('publicSite', async (req, res) => {
+  aiUid = null;
+  res.set('Access-Control-Allow-Origin', '*');
+  res.set('Cache-Control', 'public, max-age=300');
+  if (req.method === 'OPTIONS') return res.status(204).send('');
+  const slug = String(req.query.s || '').toLowerCase();
+  if (!/^[a-z0-9-]{3,60}$/.test(slug)) return res.status(400).json({ error: 'bad' });
+  try {
+    const q = await db.collection('users').where('miniSite.slug', '==', slug).limit(1).get();
+    const d = q.docs[0];
+    const u = d ? d.data() : null;
+    if (!u || !u.miniSite || u.miniSite.on !== true || u.paused === true) return res.status(404).json({ error: 'not found' });
+    const sd = u.seoData || {};
+    const ms = u.miniSite;
+    const nm = String(sd.name || u.seoBusiness || '');
+    const ad = String(sd.address || u.seoArea || '');
+    return res.json({
+      name: nm, kind: String(sd.kind || u.businessType || ''), address: ad, phone: String(sd.phone || u.phone || ''),
+      website: String(sd.website || ''), rating: sd.rating || null, reviews: sd.reviews || null,
+      mapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${nm} ${ad}`)}`,
+      about: String(ms.about || '').slice(0, 800), hours: String(ms.hours || '').slice(0, 400),
+      whatsapp: String(ms.whatsapp || '').replace(/[^0-9]/g, ''), color: String(ms.color || '7A2E0E').replace(/[^0-9A-Fa-f]/g, '').slice(0, 6),
+      photo: /^https:\/\//.test(String(ms.photo || '')) ? String(ms.photo) : '',
+      offer: String(ms.offer || '').slice(0, 200), lang: String(u.contentLang || 'en'),
+    });
+  } catch (e) {
+    console.error('publicSite', e.message);
+    return res.status(500).json({ error: 'unavailable' });
+  }
+});
+
+// ===================== Local agents =====================
+// Public stats for one agent's referral code (counts only, no client details).
+functions.http('agentStats', async (req, res) => {
+  aiUid = null;
+  res.set('Access-Control-Allow-Origin', '*');
+  if (req.method === 'OPTIONS') return res.status(204).send('');
+  const code = String(req.query.code || '').toUpperCase();
+  if (!/^[A-Z0-9]{4,12}$/.test(code)) return res.status(400).json({ error: 'bad' });
+  try {
+    const a = await db.collection('agents').doc(code).get();
+    if (!a.exists || a.get('active') === false) return res.status(404).json({ error: 'not found' });
+    const q = await db.collection('users').where('referredBy', '==', code).get();
+    const paid = q.docs.filter((d) => d.get('paid') === true).length;
+    return res.json({ name: String(a.get('name') || ''), signups: q.size, paying: paid, commission: a.get('commission') || 0 });
+  } catch (e) {
+    console.error('agentStats', e.message);
     return res.status(500).json({ error: 'unavailable' });
   }
 });
