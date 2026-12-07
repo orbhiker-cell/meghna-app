@@ -7,6 +7,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'connected_screens.dart' show MarkdownView;
 import 'countries.dart';
 import 'growth_screens.dart' show KeywordsEditor, PlanGate, LiteGate;
@@ -429,6 +430,31 @@ class _SeoReachMapState extends State<SeoReachMap> {
   ];
   Set<int>? _on;
   int _focus = 0;
+  String _type = 'map'; // map, satellite, terrain (remembered on this device)
+
+  // Free map styles: OpenStreetMap streets, Esri satellite photos (with place
+  // names on top) and OpenTopoMap terrain.
+  static const _styles = {
+    'map': ('Map', 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', 'OpenStreetMap contributors', 19),
+    'satellite': ('Satellite',
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        'Esri, Maxar, Earthstar Geographics', 19),
+    'terrain': ('Terrain', 'https://tile.opentopomap.org/{z}/{x}/{y}.png', 'OpenTopoMap (CC-BY-SA), OpenStreetMap contributors', 17),
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((p) {
+      final v = p.getString('mapType') ?? 'map';
+      if (mounted && _styles.containsKey(v) && v != _type) setState(() => _type = v);
+    }).catchError((_) {});
+  }
+
+  void _setType(String v) {
+    setState(() => _type = v);
+    SharedPreferences.getInstance().then((p) => p.setString('mapType', v)).catchError((_) => false);
+  }
 
   List<LatLng> get _pts {
     final f = ((widget.data['gridPts'] as List?) ?? const []).map((e) => (e as num).toDouble()).toList();
@@ -496,6 +522,20 @@ class _SeoReachMapState extends State<SeoReachMap> {
       Text('Each circle shows how far a business reaches the top 3 on Google Maps. '
           'Dots show ${fb.you ? 'your' : '${fb.name}\'s'} position at each spot.', style: t.bodySmall),
       const SizedBox(height: 8),
+      SegmentedButton<String>(
+        segments: [
+          for (final e in _styles.entries)
+            ButtonSegment(
+              value: e.key,
+              label: Text(e.value.$1),
+              icon: Icon(e.key == 'map' ? Icons.map_outlined : e.key == 'satellite' ? Icons.satellite_alt : Icons.terrain),
+            ),
+        ],
+        selected: {_type},
+        onSelectionChanged: (v) => _setType(v.first),
+        showSelectedIcon: false,
+      ),
+      const SizedBox(height: 8),
       ClipRRect(
         borderRadius: BorderRadius.circular(12),
         child: SizedBox(
@@ -508,9 +548,17 @@ class _SeoReachMapState extends State<SeoReachMap> {
             ),
             children: [
               TileLayer(
-                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                key: ValueKey(_type),
+                urlTemplate: _styles[_type]!.$2,
+                maxNativeZoom: _styles[_type]!.$4,
                 userAgentPackageName: 'app.meghna.marketing',
               ),
+              if (_type == 'satellite')
+                TileLayer(
+                  urlTemplate:
+                      'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+                  userAgentPackageName: 'app.meghna.marketing',
+                ),
               CircleLayer(circles: [
                 for (final i in _on!)
                   if (biz[i].at != null && _reach(biz[i], pts) > 0)
@@ -552,7 +600,7 @@ class _SeoReachMapState extends State<SeoReachMap> {
                           shadows: const [Shadow(color: Colors.white, blurRadius: 4)]),
                     ),
               ]),
-              const RichAttributionWidget(attributions: [TextSourceAttribution('OpenStreetMap contributors')]),
+              RichAttributionWidget(attributions: [TextSourceAttribution(_styles[_type]!.$3)]),
             ],
           ),
         ),
