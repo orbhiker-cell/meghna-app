@@ -115,7 +115,8 @@ class AuthService {
       await u.reload();
       await u.getIdToken(true);
     } catch (_) {}
-    await _doc(u.uid).set(p.toMap(), SetOptions(merge: true));
+    // The saved email is always the login email (the database checks this).
+    await _doc(u.uid).set({...p.toMap(), 'email': (u.email ?? p.email).trim().toLowerCase()}, SetOptions(merge: true));
     if (p.name.trim().isNotEmpty && u.displayName != p.name.trim()) {
       await u.updateDisplayName(p.name.trim());
     }
