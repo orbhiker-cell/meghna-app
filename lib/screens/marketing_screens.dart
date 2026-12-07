@@ -3571,6 +3571,7 @@ class _PricingScreenState extends State<PricingScreen> {
         label: const Text('Save prices'),
       ),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 96), children: [
+        const AiEngineCard(),
         const Text('Set your monthly plan prices per country. Clients and proposals use the price for the client\'s country.'),
         const SizedBox(height: 12),
         Text('🇬🇧 United Kingdom (your base prices)', style: t.titleMedium),
@@ -6231,6 +6232,184 @@ class _AlertsScreenState extends State<AlertsScreen> {
               ),
             ),
         ]);
+      },
+    );
+  }
+}
+
+/// A client connects their own AI account (ChatGPT, Claude or Gemini API key).
+/// The app's AI writing, replies and plans then run on their account.
+class OwnAiCard extends StatefulWidget {
+  const OwnAiCard({super.key, required this.uid});
+  final String uid;
+  @override
+  State<OwnAiCard> createState() => _OwnAiCardState();
+}
+
+class _OwnAiCardState extends State<OwnAiCard> {
+  static const _providers = {
+    'openai': ('ChatGPT (OpenAI)', 'https://platform.openai.com/api-keys'),
+    'anthropic': ('Claude (Anthropic)', 'https://console.anthropic.com/settings/keys'),
+    'google': ('Gemini (Google)', 'https://aistudio.google.com/app/apikey'),
+  };
+  String _p = 'openai';
+  final _key = TextEditingController();
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _key.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save({bool remove = false}) async {
+    setState(() => _busy = true);
+    try {
+      final body = <String, dynamic>{'uid': widget.uid};
+      if (remove) {
+        body['remove'] = true;
+      } else {
+        body['provider'] = _p;
+        body['key'] = _key.text.trim();
+      }
+      final r = await _callApi('aiKeySave', body);
+      _key.clear();
+      if (mounted) {
+        _toast(context, remove ? 'Disconnected. The app\'s own AI is used again.' : 'Connected: ${r['name']} (${r['model']}).');
+      }
+    } catch (e) {
+      if (mounted) _toast(context, _err(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(widget.uid).snapshots(),
+      builder: (context, snap) {
+        final own = snap.data?.data()?['aiOwn'] as Map?;
+        final on = own != null && own['provider'] != null;
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                const Icon(Icons.auto_awesome),
+                const SizedBox(width: 8),
+                Expanded(child: Text('Use your own AI account', style: t.titleMedium)),
+              ]),
+              const SizedBox(height: 6),
+              const Text('Connect ChatGPT, Claude or Gemini with an API key. Your posts, review replies, '
+                  'offers and plans are then written by your own AI. Searches of Google always use Gemini.'),
+              const SizedBox(height: 4),
+              Text('An API key is different from a ChatGPT Plus or Claude Pro subscription. '
+                  'Create one on the provider\'s developer site and add a little credit there.', style: t.bodySmall),
+              const SizedBox(height: 10),
+              if (on) ...[
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.check_circle, color: Colors.green),
+                  title: Text('Connected: ${own['name']}'),
+                  subtitle: Text('Key ending ${own['last4'] ?? '…'} · model ${own['model'] ?? ''}'
+                      '${'${own['error'] ?? ''}'.isNotEmpty ? '\nLast problem: ${own['error']} (the app used its own AI instead)' : ''}'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : () => _save(remove: true),
+                  icon: const Icon(Icons.link_off),
+                  label: const Text('Disconnect'),
+                ),
+              ] else ...[
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (final e in _providers.entries)
+                    ChoiceChip(label: Text(e.value.$1), selected: _p == e.key, onSelected: (_) => setState(() => _p = e.key)),
+                ]),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _key,
+                  obscureText: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: const InputDecoration(labelText: 'Paste your API key', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  FilledButton.icon(
+                    onPressed: _busy ? null : () => _save(),
+                    icon: _busy
+                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.link),
+                    label: const Text('Test and connect'),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => launchUrl(Uri.parse(_providers[_p]!.$2), mode: LaunchMode.externalApplication),
+                    icon: const Icon(Icons.open_in_new, size: 18),
+                    label: const Text('Get a key'),
+                  ),
+                ]),
+              ],
+            ]),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Owner: which AI the app uses for clients without their own key.
+class AiEngineCard extends StatefulWidget {
+  const AiEngineCard({super.key});
+  @override
+  State<AiEngineCard> createState() => _AiEngineCardState();
+}
+
+class _AiEngineCardState extends State<AiEngineCard> {
+  bool _busy = false;
+  static const _names = {'gemini': 'Gemini (default)', 'openai': 'ChatGPT', 'anthropic': 'Claude'};
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isAdmin()) return const SizedBox.shrink();
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: FirebaseFirestore.instance.collection('pricing').doc('ai').snapshots(),
+      builder: (context, snap) {
+        final d = snap.data?.data() ?? const <String, dynamic>{};
+        final cur = '${d['provider'] ?? 'gemini'}';
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('App AI engine', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 4),
+              Text('Used for every client who has not connected their own AI. Now: ${_names[cur] ?? cur}'
+                  '${'${d['model'] ?? ''}'.isNotEmpty ? ' (${d['model']})' : ''}. '
+                  'Google searches always use Gemini. For ChatGPT or Claude, first add your key in Cloud Shell: bash setup-ai-keys.sh'),
+              const SizedBox(height: 8),
+              Wrap(spacing: 8, children: [
+                for (final e in _names.entries)
+                  ChoiceChip(
+                    label: Text(e.value),
+                    selected: cur == e.key,
+                    onSelected: _busy
+                        ? null
+                        : (_) async {
+                            setState(() => _busy = true);
+                            try {
+                              final r = await _callApi('aiEngineSet', {'provider': e.key});
+                              if (context.mounted) _toast(context, 'App AI is now ${_names[r['provider']]}.');
+                            } catch (err) {
+                              if (context.mounted) _toast(context, _err(err));
+                            } finally {
+                              if (mounted) setState(() => _busy = false);
+                            }
+                          },
+                  ),
+              ]),
+            ]),
+          ),
+        );
       },
     );
   }
