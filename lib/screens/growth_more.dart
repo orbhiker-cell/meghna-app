@@ -19,6 +19,7 @@ const leadSources = <String, (String, IconData)>{
   'instagram': ('Instagram', Icons.camera_alt_outlined),
   'facebook': ('Facebook', Icons.facebook),
   'walkin': ('Walk-in', Icons.storefront_outlined),
+  'finder': ('Lead finder', Icons.business_center_outlined),
   'other': ('Other', Icons.more_horiz),
 };
 
@@ -119,6 +120,67 @@ class _EnquiriesScreenState extends State<EnquiriesScreen> {
     }
   }
 
+  bool _finding = false;
+  Future<void> _find() async {
+    const types = {
+      'offices': 'Offices & companies',
+      'schools': 'Schools & colleges',
+      'medical': 'Hospitals & clinics',
+      'property': 'Estate agents',
+      'venues': 'Theatres, studios, gyms & hotels',
+      'community': 'Temples, churches & community groups',
+    };
+    var kind = 'offices';
+    var miles = 1.5;
+    final area = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          title: const Text('Find company leads'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Finds nearby organisations that could book team meals, parties or catering, '
+                  'with only the phone numbers and general emails they publish. They are added here as new enquiries.'),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                key: ValueKey('k$kind'),
+                // ignore: deprecated_member_use
+                value: kind,
+                decoration: const InputDecoration(labelText: 'Type of organisation'),
+                items: [for (final e in types.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+                onChanged: (v) => set(() => kind = v ?? 'offices'),
+              ),
+              TextField(controller: area, decoration: const InputDecoration(
+                  labelText: 'Area (optional)', hintText: 'Leave empty to search around your address')),
+              const SizedBox(height: 8),
+              Text('Within ${miles.toStringAsFixed(1)} miles'),
+              Slider(value: miles, min: 0.5, max: 5, divisions: 9, onChanged: (v) => set(() => miles = v)),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Search')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _finding = true);
+    try {
+      final r = await _callApi('findLeads', {'uid': _id, 'kind': kind, 'area': area.text.trim(), 'miles': miles});
+      if (!mounted) return;
+      final n = (r['added'] as num?)?.toInt() ?? 0;
+      setState(() => _stage = 'new');
+      _toast(context, n == 0 ? 'No new organisations found. Try another type or a bigger distance.'
+          : 'Added $n new lead${n == 1 ? '' : 's'} (${r['withEmail'] ?? 0} with an email). Check each before you contact them.');
+    } catch (e) {
+      if (mounted) _toast(context, _err(e));
+    } finally {
+      if (mounted) setState(() => _finding = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
@@ -152,6 +214,17 @@ class _EnquiriesScreenState extends State<EnquiriesScreen> {
             Text('Enquiries', style: t.headlineSmall),
             const Text('Every enquiry in one place. Orders, bookings and voucher requests from your free website '
                 'arrive here by themselves; add WhatsApp, phone and walk-in enquiries with the button.'),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                onPressed: _finding ? null : _find,
+                icon: _finding
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.business_center_outlined),
+                label: Text(_finding ? 'Searching… (about a minute)' : 'Find company leads nearby'),
+              ),
+            ),
             const SizedBox(height: 12),
             Card(
               child: Padding(
@@ -203,7 +276,10 @@ class _EnquiriesScreenState extends State<EnquiriesScreen> {
                     if ('${d.data()['kind'] ?? ''}' != 'contact' && '${d.data()['kind'] ?? ''}'.isNotEmpty) '${d.data()['kind']}',
                     if (d.data()['value'] != null) '$cur${d.data()['value']}',
                     '${d.data()['note'] ?? ''}',
-                  ].where((s) => s.isNotEmpty).join(' · '), maxLines: 3, overflow: TextOverflow.ellipsis),
+                    '${d.data()['why'] ?? ''}',
+                    '${d.data()['email'] ?? ''}',
+                    '${d.data()['address'] ?? ''}',
+                  ].where((s) => s.isNotEmpty).join(' · '), maxLines: 4, overflow: TextOverflow.ellipsis),
                   trailing: Wrap(children: [
                     if ('${d.data()['phone'] ?? ''}'.replaceAll(RegExp(r'[^0-9]'), '').length >= 7) ...[
                       IconButton(
@@ -219,6 +295,18 @@ class _EnquiriesScreenState extends State<EnquiriesScreen> {
                         onPressed: () => launchUrl(Uri.parse('tel:${d.data()['phone']}')),
                       ),
                     ],
+                    if ('${d.data()['email'] ?? ''}'.contains('@'))
+                      IconButton(
+                        tooltip: 'Email',
+                        icon: const Icon(Icons.email_outlined),
+                        onPressed: () => launchUrl(Uri.parse('mailto:${d.data()['email']}')),
+                      ),
+                    if ('${d.data()['web'] ?? ''}'.startsWith('http'))
+                      IconButton(
+                        tooltip: 'Website',
+                        icon: const Icon(Icons.open_in_new),
+                        onPressed: () => launchUrl(Uri.parse('${d.data()['web']}'), mode: LaunchMode.externalApplication),
+                      ),
                     PopupMenuButton<String>(
                       tooltip: 'Move to',
                       icon: const Icon(Icons.arrow_forward),
