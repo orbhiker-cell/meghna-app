@@ -2487,6 +2487,13 @@ async function runClientJob(job, ref, payload = {}) {
     }
     if (ar.sections && ar.sections.length) await addAlerts(ref, [`Your ${label} report is ready in My Services > My reports.`], 'report');
     try { await listingsScanFor(ref, u); } catch (e) { console.error('monthly listings', ref.id, e.message); }
+    try {
+      if (u.autoBlog === true && (u.miniSite || {}).on === true) {
+        const a = await writeArticle(ref, u, '');
+        await ref.collection('articles').doc(a.id).update({ status: 'published' });
+        await addAlerts(ref, [`New article on your website: "${a.title}".`], 'info');
+      }
+    } catch (e) { console.error('monthly article', ref.id, e.message); }
     try { if ((u.seoData || {}).website && planAllows(u, 'website')) await siteAuditFor(ref, u); } catch (e) { console.error('monthly site', ref.id, e.message); }
     if (m.rating) lines.push(`⭐ Google rating ${m.rating}${m.reviewsGained != null ? `, ${sign(m.reviewsGained)} reviews` : ''}.`);
     if (m.mapScore != null) lines.push(`📍 Map visibility ${m.mapScore}/100${m.mapChange != null ? ` (${sign(m.mapChange)})` : ''}.`);
@@ -3032,6 +3039,7 @@ functions.http('publicSite', async (req, res) => {
     if (!u || !u.miniSite || u.miniSite.on !== true || u.paused === true) return res.status(404).json({ error: 'not found' });
     const sd = u.seoData || {};
     const ms = u.miniSite;
+    if (u.brandKit && /^[0-9A-Fa-f]{6}$/.test(String(u.brandKit.color || ''))) ms.color = u.brandKit.color;
     const nm = String(sd.name || u.seoBusiness || '');
     const ad = String(sd.address || u.seoArea || '');
     return res.json({
@@ -3047,6 +3055,15 @@ functions.http('publicSite', async (req, res) => {
         desc: String(m.desc || '').slice(0, 160), cat: String(m.cat || '').slice(0, 40),
       })).filter((m) => m.name),
       orders: ms.orders === true, booking: ms.booking === true, currency: String(ms.currency || '').slice(0, 6),
+      vouchers: (Array.isArray(ms.vouchers) ? ms.vouchers : []).filter((v) => typeof v === 'number' && v > 0).slice(0, 6),
+      logo: /^https:\/\//.test(String((u.brandKit || {}).logoUrl || '')) ? String(u.brandKit.logoUrl) : '',
+      tagline: String((u.brandKit || {}).tagline || '').slice(0, 120),
+      articles: await d.ref.collection('articles').where('status', '==', 'published').limit(30).get()
+        .then((q) => q.docs.map((a) => ({ id: a.id, title: String(a.get('title') || ''), at: a.get('at') ? a.get('at').toMillis() : 0 }))
+          .sort((x, y) => y.at - x.at).slice(0, 20)).catch(() => []),
+      article: req.query.a ? await d.ref.collection('articles').doc(String(req.query.a).slice(0, 40)).get()
+        .then((a) => (a.exists && a.get('status') === 'published' ? { title: String(a.get('title') || ''), body: String(a.get('body') || ''),
+          meta: String(a.get('meta') || '') } : null)).catch(() => null) : null,
     });
   } catch (e) {
     console.error('publicSite', e.message);
@@ -3178,5 +3195,80 @@ functions.http('posterText', async (req, res) => {
   } catch (e) {
     console.error('posterText', e.message);
     return res.status(500).json({ error: 'Could not write poster words right now.' });
+  }
+});
+
+// ===================== Leads from the free website =====================
+// Orders, bookings and voucher requests sent from site.html are saved as leads.
+functions.http('siteLead', async (req, res) => {
+  aiUid = null;
+  res.set('Access-Control-Allow-Origin', '*');
+  res.set('Access-Control-Allow-Headers', 'Content-Type');
+  if (req.method === 'OPTIONS') return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const b = req.body || {};
+  const slug = String(b.s || '').toLowerCase();
+  const kind = ['order', 'booking', 'voucher', 'contact'].includes(b.kind) ? b.kind : 'contact';
+  if (!/^[a-z0-9-]{3,60}$/.test(slug)) return res.status(400).json({ error: 'bad' });
+  const ip = String(req.get('x-forwarded-for') || req.ip || '').split(',')[0].trim();
+  if (!(await underLimit(`lead_${ip}`, 20))) return res.status(429).json({ error: 'busy' });
+  try {
+    const q = await db.collection('users').where('miniSite.slug', '==', slug).limit(1).get();
+    const d = q.docs[0];
+    if (!d || !(d.get('miniSite') || {}).on) return res.status(404).json({ error: 'not found' });
+    if (!(await underLimit(`leads_${d.id}`, 300))) return res.status(429).json({ error: 'busy' });
+    const value = typeof b.value === 'number' && b.value >= 0 && b.value < 1e7 ? Math.round(b.value * 100) / 100 : null;
+    await d.ref.collection('leads').add({
+      name: String(b.name || '').slice(0, 80), phone: String(b.phone || '').slice(0, 30),
+      source: 'website', kind, note: String(b.note || '').slice(0, 1000), value,
+      stage: 'new', at: admin.firestore.FieldValue.serverTimestamp(), updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    const label = { order: 'order', booking: 'table booking', voucher: 'gift voucher request', contact: 'enquiry' }[kind];
+    await addAlerts(d.ref, [`New ${label} from your website${b.name ? ` (${String(b.name).slice(0, 40)})` : ''}. Open Leads.`], 'info');
+    return res.json({ ok: true });
+  } catch (e) {
+    console.error('siteLead', e.message);
+    return res.status(500).json({ error: 'unavailable' });
+  }
+});
+
+// ===================== Articles for the website (local SEO) =====================
+async function writeArticle(ref, u, topicIn) {
+  const kws = (Array.isArray(u.seoKeywordList) && u.seoKeywordList.length ? u.seoKeywordList : String(u.seoKeywords || '').split(','))
+    .map((k) => String(k).trim()).filter(Boolean);
+  const done = (await ref.collection('articles').limit(60).get()).docs.map((a) => String(a.get('keyword') || '').toLowerCase());
+  const keyword = String(topicIn || '').trim() || kws.find((k) => !done.includes(k.toLowerCase())) || kws[0] || `${u.businessType || 'local business'} ${u.seoArea || ''}`;
+  const biz = u.seoBusiness || u.name || 'our business';
+  const prompt = `Write a helpful local article for the website of ${biz}, a ${u.businessType || 'local business'} in ${u.seoArea || 'the area'}. ` +
+    `Main search phrase: "${keyword}". Aim to help a local person deciding where to go, not to stuff keywords. ` +
+    'Use real-sounding, honest advice; never invent awards, prices, reviews or facts about the business. ' +
+    'Length about 600 words. Format in simple Markdown: a # title, short paragraphs, 2-4 ## subheadings, one bullet list, ' +
+    'and end with a short call to visit or contact the business. ' +
+    'Reply with JSON only: {"title":"...","meta":"search description under 155 characters","body":"the markdown"}';
+  const { text } = await gemini(prompt, { temperature: 0.7, maxTokens: 4096, json: true });
+  const m = text.match(/\{[\s\S]*\}/);
+  const o = m ? JSON.parse(m[0]) : {};
+  if (!o.body) throw new Error('no article');
+  const doc = await ref.collection('articles').add({
+    title: String(o.title || keyword).slice(0, 140), meta: String(o.meta || '').slice(0, 160),
+    body: String(o.body).slice(0, 20000), keyword: String(keyword).slice(0, 100),
+    status: 'draft', at: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  return { id: doc.id, title: String(o.title || keyword) };
+}
+
+functions.http('blogWrite', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  if (!(await underLimit(`blog_${x.ref.id}`, 6))) return res.status(429).json({ error: 'You can write 6 articles a day. Please try tomorrow.' });
+  try {
+    const r = await writeArticle(x.ref, x.u, String(x.b.topic || '').slice(0, 120));
+    await logActivity(x.ref, `Article written: ${r.title}.`, x.c.email);
+    return res.json({ ok: true, ...r });
+  } catch (e) {
+    console.error('blogWrite', e.message);
+    return res.status(500).json({ error: 'Could not write the article right now. Please try again.' });
   }
 });
