@@ -227,6 +227,7 @@ final List<AppSection> sections = [
   AppSection('AI Search', Icons.auto_awesome, (_) => const AiSearchScreen()),
   AppSection('Competitors', Icons.leaderboard_outlined,
       (_) => const CompetitorWatchScreen()),
+  AppSection('Plans', Icons.workspace_premium_outlined, (_) => const PlansScreen()),
   AppSection('Connect Accounts', Icons.link,
       (_) => const ConnectAccountsScreen()),
   // Everyone.
@@ -279,6 +280,7 @@ const clientSections = {
   'AI Search',
   'Competitors',
   'Connect Accounts',
+  'Plans',
 };
 
 /// Team members (managers and staff) work on clients from Customers.
