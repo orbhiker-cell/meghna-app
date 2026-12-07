@@ -228,11 +228,19 @@ class _MiniSiteCardState extends State<MiniSiteCard> {
     setState(() => _busy = true);
     try {
       final old = (d['miniSite'] as Map?) ?? const {};
-      await _user(widget.uid).update({
+      final hadSlug = '${old['slug'] ?? ''}'.isNotEmpty;
+      final slug = hadSlug ? '${old['slug']}' : _slugFor(d);
+      final batch = FirebaseFirestore.instance.batch();
+      // Reserve the address first, so nobody else can use it.
+      if (!hadSlug) {
+        batch.set(FirebaseFirestore.instance.collection('slugs').doc(slug),
+            {'uid': widget.uid, 'at': FieldValue.serverTimestamp()});
+      }
+      batch.update(_user(widget.uid), {
         'miniSite': {
           ...Map<String, dynamic>.from(old),
           'on': on,
-          'slug': '${old['slug'] ?? ''}'.isNotEmpty ? old['slug'] : _slugFor(d),
+          'slug': slug,
           'about': _about.text.trim(),
           'hours': _hours.text.trim(),
           'whatsapp': _wa.text.replaceAll(RegExp(r'[^0-9]'), ''),
@@ -241,6 +249,7 @@ class _MiniSiteCardState extends State<MiniSiteCard> {
           'color': '${old['color'] ?? '7A2E0E'}',
         },
       });
+      await batch.commit();
       if (mounted) _toast(context, on ? 'Your website is live.' : 'Website saved (not public).');
     } catch (e) {
       if (mounted) _toast(context, 'Could not save: $e');
