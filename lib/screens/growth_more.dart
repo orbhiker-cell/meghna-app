@@ -23,14 +23,14 @@ const leadSources = <String, (String, IconData)>{
 };
 
 /// Every enquiry in one place, moved through new → contacted → booked → won.
-class LeadsScreen extends StatefulWidget {
-  const LeadsScreen({super.key, this.uid});
+class EnquiriesScreen extends StatefulWidget {
+  const EnquiriesScreen({super.key, this.uid});
   final String? uid;
   @override
-  State<LeadsScreen> createState() => _LeadsScreenState();
+  State<EnquiriesScreen> createState() => _EnquiriesScreenState();
 }
 
-class _LeadsScreenState extends State<LeadsScreen> {
+class _EnquiriesScreenState extends State<EnquiriesScreen> {
   String _stage = 'new';
   String _cur = '';
   String get _id => widget.uid ?? _me();
@@ -149,7 +149,7 @@ class _LeadsScreenState extends State<LeadsScreen> {
             label: const Text('Add lead'),
           ),
           body: ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 96), children: [
-            Text('Leads', style: t.headlineSmall),
+            Text('Enquiries', style: t.headlineSmall),
             const Text('Every enquiry in one place. Orders, bookings and voucher requests from your free website '
                 'arrive here by themselves; add WhatsApp, phone and walk-in enquiries with the button.'),
             const SizedBox(height: 12),
