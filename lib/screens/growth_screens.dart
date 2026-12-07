@@ -2376,31 +2376,44 @@ class _AiPlanCardState extends State<_AiPlanCard> {
 
 // ============================================================== Listings
 
-/// Directories where a local business should be listed (like Semrush
-/// Listing Management). Status is kept per client.
-const _directories = <(String, String, String, bool)>[
-  // id, name, domain, restaurantsOnly
-  ('google', 'Google Business Profile', 'google.com/maps', false),
-  ('apple', 'Apple Business Connect (Apple Maps)', 'maps.apple.com', false),
-  ('bing', 'Bing Places', 'bing.com/maps', false),
-  ('facebook', 'Facebook', 'facebook.com', false),
-  ('instagram', 'Instagram', 'instagram.com', false),
-  ('yelp', 'Yelp', 'yelp.co.uk', false),
-  ('tripadvisor', 'Tripadvisor', 'tripadvisor.co.uk', true),
-  ('yell', 'Yell', 'yell.com', false),
-  ('thomson', 'Thomson Local', 'thomsonlocal.com', false),
-  ('foursquare', 'Foursquare', 'foursquare.com', false),
-  ('trustpilot', 'Trustpilot', 'trustpilot.com', false),
-  ('nextdoor', 'Nextdoor', 'nextdoor.co.uk', false),
-  ('cylex', 'Cylex UK', 'cylex-uk.co.uk', false),
-  ('hotfrog', 'Hotfrog', 'hotfrog.co.uk', false),
-  ('freeindex', 'FreeIndex', 'freeindex.co.uk', false),
-  ('scoot', 'Scoot', 'scoot.co.uk', false),
-  ('192', '192.com', '192.com', false),
-  ('ubereats', 'Uber Eats', 'ubereats.com', true),
-  ('deliveroo', 'Deliveroo', 'deliveroo.co.uk', true),
-  ('justeat', 'Just Eat', 'just-eat.co.uk', true),
+/// Directories everywhere, then the main ones in each country (by ISO code).
+/// (id, name, domain, restaurantsOnly, sign-up link).
+const _globalDirs = <(String, String, String, bool, String)>[
+  ('google', 'Google Business Profile', 'google.com/maps', false, 'https://business.google.com/create'),
+  ('apple', 'Apple Business Connect (Apple Maps)', 'maps.apple.com', false, 'https://businessconnect.apple.com/'),
+  ('bing', 'Bing Places', 'bing.com/maps', false, 'https://www.bingplaces.com/'),
+  ('facebook', 'Facebook', 'facebook.com', false, 'https://www.facebook.com/pages/create'),
+  ('instagram', 'Instagram', 'instagram.com', false, 'https://business.instagram.com/getting-started'),
+  ('tripadvisor', 'Tripadvisor', 'tripadvisor.com', true, 'https://www.tripadvisor.com/Owners'),
+  ('foursquare', 'Foursquare', 'foursquare.com', false, 'https://business.foursquare.com/'),
+  ('trustpilot', 'Trustpilot', 'trustpilot.com', false, 'https://business.trustpilot.com/signup'),
 ];
+const _countryDirs = <String, List<(String, String, String, bool, String)>>{
+  'GB': [('yelp', 'Yelp', 'yelp.co.uk', false, 'https://biz.yelp.co.uk/'), ('yell', 'Yell', 'yell.com', false, 'https://www.yell.com/free-listing/'), ('thomson', 'Thomson Local', 'thomsonlocal.com', false, 'https://www.thomsonlocal.com/'), ('nextdoor', 'Nextdoor', 'nextdoor.co.uk', false, 'https://business.nextdoor.com/'), ('cylex', 'Cylex UK', 'cylex-uk.co.uk', false, 'https://www.cylex-uk.co.uk/'), ('hotfrog', 'Hotfrog', 'hotfrog.co.uk', false, 'https://www.hotfrog.co.uk/'), ('freeindex', 'FreeIndex', 'freeindex.co.uk', false, 'https://www.freeindex.co.uk/'), ('scoot', 'Scoot', 'scoot.co.uk', false, 'https://www.scoot.co.uk/'), ('192', '192.com', '192.com', false, 'https://www.192.com/'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/gb/en/'), ('deliveroo', 'Deliveroo', 'deliveroo.co.uk', true, 'https://restaurants.deliveroo.com/en-gb/'), ('justeat', 'Just Eat', 'just-eat.co.uk', true, 'https://restaurants.just-eat.co.uk/')],
+  'IE': [('yelp', 'Yelp', 'yelp.ie', false, 'https://biz.yelp.ie/'), ('goldenpages', 'Golden Pages', 'goldenpages.ie', false, 'https://www.goldenpages.ie/'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/ie/en/'), ('deliveroo', 'Deliveroo', 'deliveroo.ie', true, 'https://restaurants.deliveroo.com/en-ie/'), ('justeat', 'Just Eat', 'just-eat.ie', true, 'https://restaurants.just-eat.ie/')],
+  'IN': [('justdial', 'Justdial', 'justdial.com', false, 'https://www.justdial.com/Free-Listing'), ('sulekha', 'Sulekha', 'sulekha.com', false, 'https://www.sulekha.com/'), ('indiamart', 'IndiaMART', 'indiamart.com', false, 'https://seller.indiamart.com/'), ('magicpin', 'magicpin', 'magicpin.in', false, 'https://www.magicpin.in/'), ('zomato', 'Zomato', 'zomato.com', true, 'https://www.zomato.com/partner-with-us'), ('swiggy', 'Swiggy', 'swiggy.com', true, 'https://partner.swiggy.com/')],
+  'US': [('yelp', 'Yelp', 'yelp.com', false, 'https://biz.yelp.com/'), ('bbb', 'Better Business Bureau', 'bbb.org', false, 'https://www.bbb.org/get-accredited'), ('yellowpages', 'Yellow Pages', 'yellowpages.com', false, 'https://www.yellowpages.com/'), ('nextdoor', 'Nextdoor', 'nextdoor.com', false, 'https://business.nextdoor.com/'), ('opentable', 'OpenTable', 'opentable.com', true, 'https://restaurant.opentable.com/'), ('doordash', 'DoorDash', 'doordash.com', true, 'https://get.doordash.com/'), ('grubhub', 'Grubhub', 'grubhub.com', true, 'https://get.grubhub.com/'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/us/en/')],
+  'CA': [('yelp', 'Yelp', 'yelp.ca', false, 'https://biz.yelp.ca/'), ('yellowpages', 'Yellow Pages Canada', 'yellowpages.ca', false, 'https://www.yellowpages.ca/'), ('bbb', 'Better Business Bureau', 'bbb.org', false, 'https://www.bbb.org/get-accredited'), ('doordash', 'DoorDash', 'doordash.com', true, 'https://get.doordash.com/en-ca'), ('skip', 'SkipTheDishes', 'skipthedishes.com', true, 'https://www.skipthedishes.com/'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/ca/en/')],
+  'AU': [('yelp', 'Yelp', 'yelp.com.au', false, 'https://biz.yelp.com.au/'), ('yellowpages', 'Yellow (Australia)', 'yellowpages.com.au', false, 'https://www.yellow.com.au/'), ('truelocal', 'True Local', 'truelocal.com.au', false, 'https://www.truelocal.com.au/'), ('menulog', 'Menulog', 'menulog.com.au', true, 'https://www.menulog.com.au/'), ('doordash', 'DoorDash', 'doordash.com', true, 'https://get.doordash.com/en-au'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/au/en/')],
+  'NZ': [('yellownz', 'Yellow NZ', 'yellow.co.nz', false, 'https://yellow.co.nz/'), ('finda', 'Finda', 'finda.co.nz', false, 'https://www.finda.co.nz/'), ('doordash', 'DoorDash', 'doordash.com', true, 'https://get.doordash.com/en-nz'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/nz/en/')],
+  'AE': [('yellowpagesae', 'Yellow Pages UAE', 'yellowpages-uae.com', false, 'https://www.yellowpages-uae.com/'), ('talabat', 'talabat', 'talabat.com', true, 'https://www.talabat.com/'), ('deliveroo', 'Deliveroo', 'deliveroo.ae', true, 'https://restaurants.deliveroo.com/en-ae/')],
+  'SG': [('grabfood', 'GrabFood', 'food.grab.com', true, 'https://www.grab.com/sg/merchant/'), ('foodpanda', 'foodpanda', 'foodpanda.sg', true, 'https://www.foodpanda.sg/')],
+  'MY': [('grabfood', 'GrabFood', 'food.grab.com', true, 'https://www.grab.com/my/merchant/'), ('foodpanda', 'foodpanda', 'foodpanda.my', true, 'https://www.foodpanda.my/')],
+  'LK': [('pickme', 'PickMe Food', 'pickme.lk', true, 'https://pickme.lk/')],
+  'ZA': [('mrd', 'Mr D', 'mrdfood.com', true, 'https://www.mrdfood.com/'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/za/en/')],
+  'DE': [('yelp', 'Yelp', 'yelp.de', false, 'https://biz.yelp.de/'), ('lieferando', 'Lieferando', 'lieferando.de', true, 'https://www.lieferando.de/'), ('wolt', 'Wolt', 'wolt.com', true, 'https://wolt.com/merchant'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/de/en/')],
+  'AT': [('lieferando', 'Lieferando', 'lieferando.at', true, 'https://www.lieferando.at/'), ('wolt', 'Wolt', 'wolt.com', true, 'https://wolt.com/merchant')],
+  'NL': [('thuisbezorgd', 'Thuisbezorgd', 'thuisbezorgd.nl', true, 'https://www.thuisbezorgd.nl/'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/nl/en/')],
+  'FR': [('pagesjaunes', 'PagesJaunes', 'pagesjaunes.fr', false, 'https://www.solocal.com/'), ('deliveroo', 'Deliveroo', 'deliveroo.fr', true, 'https://restaurants.deliveroo.com/fr/'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/fr/en/')],
+  'ES': [('glovo', 'Glovo', 'glovoapp.com', true, 'https://glovoapp.com/'), ('justeat', 'Just Eat', 'just-eat.es', true, 'https://www.just-eat.es/'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/es/en/')],
+  'IT': [('glovo', 'Glovo', 'glovoapp.com', true, 'https://glovoapp.com/'), ('justeat', 'Just Eat', 'justeat.it', true, 'https://www.justeat.it/'), ('deliveroo', 'Deliveroo', 'deliveroo.it', true, 'https://restaurants.deliveroo.com/it/'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/it/en/')],
+  'PT': [('glovo', 'Glovo', 'glovoapp.com', true, 'https://glovoapp.com/'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/pt/en/')],
+  'BE': [('deliveroo', 'Deliveroo', 'deliveroo.be', true, 'https://restaurants.deliveroo.com/'), ('takeaway', 'Takeaway.com', 'takeaway.com', true, 'https://www.takeaway.com/'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/be/en/')],
+  '_': [('yelp', 'Yelp', 'yelp.com', false, 'https://biz.yelp.com/')],
+};
+
+List<(String, String, String, bool, String)> _directoriesFor(String iso) =>
+    [..._globalDirs, ...(_countryDirs[iso.toUpperCase()] ?? _countryDirs['_']!)];
 
 /// Business details as a code for the Chrome autofill helper.
 String _autofillCode(Map<String, dynamic> u) {
@@ -2440,28 +2453,6 @@ const _importTips = {
 };
 
 /// Free business sign-up page for each directory.
-const _registerUrls = {
-  'google': 'https://business.google.com/create',
-  'apple': 'https://businessconnect.apple.com/',
-  'bing': 'https://www.bingplaces.com/',
-  'facebook': 'https://www.facebook.com/pages/create',
-  'instagram': 'https://business.instagram.com/getting-started',
-  'yelp': 'https://biz.yelp.co.uk/',
-  'tripadvisor': 'https://www.tripadvisor.co.uk/Owners',
-  'yell': 'https://www.yell.com/free-listing/',
-  'thomson': 'https://www.thomsonlocal.com/',
-  'foursquare': 'https://business.foursquare.com/',
-  'trustpilot': 'https://business.trustpilot.com/signup',
-  'nextdoor': 'https://business.nextdoor.com/',
-  'cylex': 'https://www.cylex-uk.co.uk/',
-  'hotfrog': 'https://www.hotfrog.co.uk/',
-  'freeindex': 'https://www.freeindex.co.uk/',
-  'scoot': 'https://www.scoot.co.uk/',
-  '192': 'https://www.192.com/',
-  'ubereats': 'https://merchants.ubereats.com/gb/en/',
-  'deliveroo': 'https://restaurants.deliveroo.com/en-gb/',
-  'justeat': 'https://restaurants.just-eat.co.uk/',
-};
 
 const _listingStatus = {
   'listed': ('Listed', Colors.green, Icons.check_circle),
@@ -2492,7 +2483,8 @@ class ListingsScreen extends StatelessWidget {
           final st = {
             for (final d in lSnap.data?.docs ?? const []) d.id: d.data()
           };
-          final dirs = _directories.where((d) => !d.$4 || food).toList();
+          final iso = '${u['seoCountry'] ?? 'GB'}'.toUpperCase();
+          final dirs = _directoriesFor(iso).where((d) => !d.$4 || food).toList();
           String status(String did) {
             if (did == 'google' && (u['seoData'] as Map?)?['placeId'] != null &&
                 st['google'] == null) {
@@ -2506,6 +2498,7 @@ class ListingsScreen extends StatelessWidget {
             padding: const EdgeInsets.all(16),
             children: [
               Text('Business listings', style: t.headlineSmall),
+              Text('Sites used in your country ($iso). Change the country in Local SEO.', style: t.bodySmall),
               Text(
                   'Your name, address and phone should be the same on every site. '
                   'Matching listings help you rank higher on Google Maps and in AI answers.'),
@@ -2584,11 +2577,11 @@ class ListingsScreen extends StatelessWidget {
                           onPressed: () => launchUrl(Uri.parse('${st[d.$1]!['url']}'),
                               mode: LaunchMode.externalApplication),
                         ),
-                      if (status(d.$1) != 'listed' && _registerUrls[d.$1] != null)
+                      if (status(d.$1) != 'listed' && d.$5.isNotEmpty)
                         IconButton(
                           tooltip: 'Register',
                           icon: const Icon(Icons.add_business_outlined),
-                          onPressed: () => launchUrl(Uri.parse(_registerUrls[d.$1]!),
+                          onPressed: () => launchUrl(Uri.parse(d.$5),
                               mode: LaunchMode.externalApplication),
                         ),
                       IconButton(
