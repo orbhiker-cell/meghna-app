@@ -294,7 +294,7 @@ async function checkAndSave(ref, u, by = 'system') {
     const cur = Array.isArray(u.seoKeywordList) ? u.seoKeywordList.map(String) : String(u.seoKeywords || '').split(',').map((s) => s.trim()).filter(Boolean);
     if (cur.length < 10 && u.seoBusiness && String(u.seoArea || '').length >= 2) {
       const more = await suggestKeywords(u, cur);
-      const list = [...cur, ...more].slice(0, Math.max(12, cur.length));
+      const list = [...cur, ...more].slice(0, Math.min(keywordLimit(u), Math.max(12, cur.length)));
       if (list.length > cur.length) {
         await ref.set({ seoKeywordList: list, seoKeywords: list.slice(0, 4).join(', ').slice(0, 200), seoKeywordsAuto: true }, { merge: true });
         u = { ...u, seoKeywordList: list };
@@ -306,7 +306,7 @@ async function checkAndSave(ref, u, by = 'system') {
   const area = String(u.seoArea || '').slice(0, 120);
   await ref.set({ seoStatus: 'running', seoLastRun: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
   try {
-    const list = Array.isArray(u.seoKeywordList) && u.seoKeywordList.length ? u.seoKeywordList : String(u.seoKeywords || '');
+    const list = Array.isArray(u.seoKeywordList) && u.seoKeywordList.length ? u.seoKeywordList.slice(0, keywordLimit(u)) : String(u.seoKeywords || '');
     const { md, data } = await runCheck(business, area, list, u.seoCountry);
     const now = admin.firestore.FieldValue.serverTimestamp();
     const alerts = competitorAlerts(u.seoData, data);
@@ -862,7 +862,7 @@ async function publishMeta(today, isDue) {
     if (!page || !page.token) continue;
     const uref = db.collection('users').doc(s.id);
     const u = (await uref.get()).data() || {};
-    if (u.paused === true || trialEnded(u)) continue;
+    if (u.paused === true || trialEnded(u) || !planAllows(u, 'social')) continue;
     const docs = (await uref.collection('posts').where('date', '>=', from).where('date', '<=', today).get()).docs
       .filter((d) => ['approved', 'posted'].includes(d.get('status')) && d.get('source') !== 'github')
       .filter(isDue);
@@ -1187,7 +1187,8 @@ async function aiEngineFor(uid) {
     let mine = c && c.exp > Date.now() ? c.v : undefined;
     if (mine === undefined) {
       const sd = (await db.collection('secure').doc(uid).get()).data() || {};
-      mine = sd.aiKey && sd.aiProvider ? { provider: sd.aiProvider, key: sd.aiKey, own: true } : null;
+      const ud = sd.aiKey ? ((await db.collection('users').doc(uid).get()).data() || {}) : {};
+      mine = sd.aiKey && sd.aiProvider && planAllows(ud, 'ownAi') ? { provider: sd.aiProvider, key: sd.aiKey, own: true } : null;
       aiKeyCache[`u:${uid}`] = { v: mine, exp: Date.now() + 5 * 60 * 1000 };
     }
     if (mine) return mine;
@@ -1372,6 +1373,7 @@ functions.http('prFind', async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const x = await clientFor(req, res);
   if (!x) return;
+  if (planBlock(res, x, 'aiPr')) return;
   if (!(await underLimit(`prf_${x.ref.id}`, 5))) return res.status(429).json({ error: 'You can do this 5 times a day. Please try tomorrow.' });
   try {
     const out = await prFindFor(x.ref, x.u);
@@ -1389,6 +1391,7 @@ functions.http('prPitch', async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const x = await clientFor(req, res);
   if (!x) return;
+  if (planBlock(res, x, 'aiPr')) return;
   if (!(await underLimit(`prp_${x.ref.id}`, 20))) return res.status(429).json({ error: 'You can do this 20 times a day. Please try tomorrow.' });
   const id = String(x.b.id || '');
   if (!/^[A-Za-z0-9]{10,40}$/.test(id)) return res.status(400).json({ error: 'Pick an outlet.' });
@@ -1453,6 +1456,7 @@ functions.http('aiVisibility', async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const x = await clientFor(req, res);
   if (!x) return;
+  if (planBlock(res, x, 'aiSearch')) return;
   if (!(await underLimit(`aiv_${x.ref.id}`, 3))) return res.status(429).json({ error: 'You can run this 3 times a day. Please try tomorrow.' });
   if (!bizInfo(x.u).area) return res.status(400).json({ error: 'Add the business area in Local SEO first.' });
   try {
@@ -2181,6 +2185,23 @@ const TASK_REGION = 'europe-west2';
 
 // Free trial: 60 days, then the work stops until the owner marks the client paid.
 const TRIAL_DAYS = 60;
+// What each paid plan includes. During the free trial everything is on.
+const PLAN_RANK = { basic: 1, growth: 2, pro: 3 };
+const FEATURE_PLAN = {
+  social: 'growth', reachMap: 'growth', website: 'growth', aiSearch: 'growth', customers: 'growth', sales: 'growth',
+  aiPr: 'pro', competitors: 'pro', searchConsole: 'pro', ownAi: 'pro',
+};
+function planAllows(u, feature) {
+  if (!u || u.paid !== true) return true; // free trial: everything
+  return (PLAN_RANK[u.plan] || 1) >= (PLAN_RANK[FEATURE_PLAN[feature]] || 1);
+}
+function keywordLimit(u) { return planAllows(u, 'reachMap') ? 30 : 10; }
+function planBlock(res, x, feature) {
+  if (x.role !== 'client' || planAllows(x.u, feature)) return false;
+  const need = FEATURE_PLAN[feature] === 'pro' ? 'Pro' : 'Growth';
+  res.status(403).json({ error: `This is part of the ${need} plan. Open Plans to upgrade.`, upgrade: FEATURE_PLAN[feature] });
+  return true;
+}
 function trialLeft(u) {
   if (!u || u.paid === true || u.managed || String(u.email || '').toLowerCase() === OWNER) return Infinity;
   const ends = u.trialEnds && u.trialEnds.toDate ? u.trialEnds.toDate() : null;
@@ -2392,7 +2413,7 @@ async function runClientJob(job, ref, payload = {}) {
     if (u.connections && u.connections.facebook) {
       try { await metaSync(ref); } catch (e) { console.error('meta weekly', ref.id, e.message); }
     }
-    if (u.seoBusiness) {
+    if (u.seoBusiness && planAllows(u, 'aiPr')) {
       try { await prMonitorFor(ref, u); } catch (e) { console.error('pr weekly', ref.id, e.message); }
     }
     if (u.connections && u.connections.google) {
@@ -2427,7 +2448,7 @@ async function runClientJob(job, ref, payload = {}) {
     }
     if (ar.sections && ar.sections.length) await addAlerts(ref, [`Your ${label} report is ready in My Services > My reports.`], 'report');
     try { await listingsScanFor(ref, u); } catch (e) { console.error('monthly listings', ref.id, e.message); }
-    try { if ((u.seoData || {}).website) await siteAuditFor(ref, u); } catch (e) { console.error('monthly site', ref.id, e.message); }
+    try { if ((u.seoData || {}).website && planAllows(u, 'website')) await siteAuditFor(ref, u); } catch (e) { console.error('monthly site', ref.id, e.message); }
     if (m.rating) lines.push(`⭐ Google rating ${m.rating}${m.reviewsGained != null ? `, ${sign(m.reviewsGained)} reviews` : ''}.`);
     if (m.mapScore != null) lines.push(`📍 Map visibility ${m.mapScore}/100${m.mapChange != null ? ` (${sign(m.mapChange)})` : ''}.`);
     if (m.sales > 0) lines.push(`📈 Sales added this month: ${m.sales.toFixed(2)} from ${m.orders} orders.`);
@@ -2656,6 +2677,7 @@ functions.http('siteAudit', async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const x = await clientFor(req, res);
   if (!x) return;
+  if (planBlock(res, x, 'website')) return;
   if (!(await underLimit(`site_${x.ref.id}`, 5))) return res.status(429).json({ error: 'You can run this 5 times a day. Please try tomorrow.' });
   try {
     return res.json({ ok: true, ...(await siteAuditFor(x.ref, x.u)) });
@@ -2876,6 +2898,7 @@ functions.http('aiKeySave', async (req, res) => {
     await logActivity(x.ref, 'Own AI account disconnected. Back to the app\'s AI.', x.c.email);
     return res.json({ ok: true });
   }
+  if (planBlock(res, x, 'ownAi')) return;
   const key = String(x.b.key || '').trim();
   if (!AI_PROVIDERS[provider] || key.length < 20 || key.length > 300 || /\s/.test(key)) {
     return res.status(400).json({ error: 'Choose ChatGPT, Claude or Gemini and paste the full API key.' });
