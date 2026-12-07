@@ -3734,9 +3734,9 @@ class TrialCard extends StatelessWidget {
               const SizedBox(height: 8),
               Wrap(spacing: 8, runSpacing: 8, children: [
                 FilledButton.icon(
-                  onPressed: () => startCardPayment(context, '${data['plan'] ?? 'basic'}'),
-                  icon: const Icon(Icons.credit_card),
-                  label: const Text('Pay by card'),
+                  onPressed: () => openPage(context, 'Plans', const PlansScreen()),
+                  icon: const Icon(Icons.workspace_premium_outlined),
+                  label: const Text('See plans and subscribe'),
                 ),
                 if (soon)
                   OutlinedButton.icon(
@@ -3780,9 +3780,10 @@ class TrialEndedScreen extends StatelessWidget {
             _TrialPrice(data: data, style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 16),
             FilledButton.icon(
-              onPressed: () => startCardPayment(context, '${data['plan'] ?? 'basic'}'),
-              icon: const Icon(Icons.credit_card),
-              label: const Text('Pay by card and start now'),
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+                  builder: (_) => Scaffold(appBar: AppBar(title: const Text('Plans')), body: const PlansScreen()))),
+              icon: const Icon(Icons.workspace_premium_outlined),
+              label: const Text('Choose a plan and start now'),
             ),
             const SizedBox(height: 8),
             OutlinedButton.icon(
@@ -6075,10 +6076,10 @@ class _ThemeTabState extends State<_ThemeTab> {
 
 
 /// Opens the secure Stripe payment page for the client's monthly plan.
-Future<void> startCardPayment(BuildContext context, String plan) async {
+Future<void> startCardPayment(BuildContext context, String plan, {String billing = 'month', bool forcePlan = false}) async {
   _toast(context, 'Opening the secure payment page…');
   try {
-    final r = await _callApi('payStart', {'plan': plan});
+    final r = await _callApi('payStart', {'plan': plan, 'billing': billing, 'forcePlan': forcePlan});
     final url = '${r['url'] ?? ''}';
     if (url.startsWith('https://')) {
       await launchUrl(Uri.parse(url), webOnlyWindowName: '_self');
@@ -6525,6 +6526,132 @@ class _ServicePricesCardState extends State<ServicePricesCard> {
           ),
         ]),
       ),
+    );
+  }
+}
+
+
+/// Plans to choose from (like a pricing page): Basic, Growth and Pro with what
+/// each includes, monthly or yearly (15% off). Prices are in the client's own
+/// currency with their country's card and conversion fees.
+class PlansScreen extends StatefulWidget {
+  const PlansScreen({super.key});
+  @override
+  State<PlansScreen> createState() => _PlansScreenState();
+}
+
+class _PlansScreenState extends State<PlansScreen> {
+  String _billing = 'month';
+  final Map<String, Future<Map<String, dynamic>>> _q = {};
+
+  Future<Map<String, dynamic>> _quote(String plan) =>
+      _q.putIfAbsent('$plan-$_billing', () => _callApi('payQuote', {'plan': plan, 'billing': _billing, 'forcePlan': true}));
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final cs = Theme.of(context).colorScheme;
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(_me()).snapshots(),
+      builder: (context, us) {
+        final u = us.data?.data() ?? const <String, dynamic>{};
+        final current = u['paid'] == true ? '${u['plan'] ?? ''}' : '';
+        return ListView(padding: const EdgeInsets.all(16), children: [
+          Text('Choose your plan', style: t.headlineSmall, textAlign: TextAlign.center),
+          const SizedBox(height: 4),
+          Text('Cancel any time. Pay yearly and save 15%.', textAlign: TextAlign.center, style: t.bodyMedium),
+          const SizedBox(height: 12),
+          Center(
+            child: SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'month', label: Text('Monthly')),
+                ButtonSegment(value: 'year', label: Text('Yearly  –15%')),
+              ],
+              selected: {_billing},
+              onSelectionChanged: (v) => setState(() => _billing = v.first),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Wrap(spacing: 12, runSpacing: 12, alignment: WrapAlignment.center, children: [
+            for (final plan in ['basic', 'growth', 'pro'])
+              SizedBox(
+                width: 320,
+                child: FutureBuilder<Map<String, dynamic>>(
+                  future: _quote(plan),
+                  builder: (context, snap) {
+                    final q = snap.data;
+                    final popular = plan == 'growth';
+                    final mine = current == plan;
+                    return Card(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        side: BorderSide(color: popular ? cs.primary : cs.outlineVariant, width: popular ? 2 : 1),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: q == null
+                            ? SizedBox(
+                                height: 220,
+                                child: Center(
+                                  child: snap.hasError
+                                      ? Text(_err(snap.error!))
+                                      : const CircularProgressIndicator()))
+                            : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Row(children: [
+                                  Text(planNames[plan] ?? plan, style: t.titleLarge),
+                                  const Spacer(),
+                                  if (popular) Chip(label: const Text('Most popular'), backgroundColor: cs.primaryContainer),
+                                ]),
+                                Text('${q['tag']}', style: t.bodySmall),
+                                const SizedBox(height: 12),
+                                Text.rich(TextSpan(children: [
+                                  TextSpan(text: '${q['symbol']}${q['perMonth']}', style: t.headlineMedium?.copyWith(fontWeight: FontWeight.bold)),
+                                  const TextSpan(text: ' /month'),
+                                ])),
+                                Text(
+                                  _billing == 'year'
+                                      ? '${q['symbol']}${q['total']} billed yearly · you save ${q['symbol']}${q['saving']}'
+                                      : 'billed monthly',
+                                  style: t.bodySmall,
+                                ),
+                                Text('Includes card and currency fees for your country', style: t.bodySmall?.copyWith(color: cs.outline)),
+                                const SizedBox(height: 12),
+                                SizedBox(
+                                  width: double.infinity,
+                                  child: mine
+                                      ? const OutlinedButton(onPressed: null, child: Text('Your current plan'))
+                                      : FilledButton(
+                                          onPressed: () => startCardPayment(context, plan, billing: _billing, forcePlan: true),
+                                          child: Text(_billing == 'year' ? 'Subscribe yearly' : 'Subscribe'),
+                                        ),
+                                ),
+                                const Divider(height: 24),
+                                for (final f in (q['features'] as List? ?? const []))
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 3),
+                                    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                      Icon(Icons.check, size: 18, color: cs.primary),
+                                      const SizedBox(width: 6),
+                                      Expanded(child: Text('$f')),
+                                    ]),
+                                  ),
+                              ]),
+                      ),
+                    );
+                  },
+                ),
+              ),
+          ]),
+          const SizedBox(height: 16),
+          Center(
+            child: TextButton.icon(
+              onPressed: () => openWhatsApp('Hi, I have a question about the Meghna Marketing plans.'),
+              icon: const Icon(Icons.chat),
+              label: const Text('Questions? Ask us on WhatsApp'),
+            ),
+          ),
+        ]);
+      },
     );
   }
 }
