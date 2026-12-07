@@ -3574,6 +3574,7 @@ class _PricingScreenState extends State<PricingScreen> {
         const LaunchCard(),
         const AiEngineCard(),
         const ServicePricesCard(),
+        const PayWaysCard(),
         const Text('Set your monthly plan prices per country. Clients and proposals use the price for the client\'s country.'),
         const SizedBox(height: 12),
         Text('🇬🇧 United Kingdom (your base prices)', style: t.titleMedium),
@@ -3702,6 +3703,7 @@ class TrialCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     watchLaunch();
+    attachReferral();
     return ValueListenableBuilder<bool>(
       valueListenable: paymentsLive,
       builder: (context, live, _) => live ? _trialCard(context) : const SizedBox.shrink(),
@@ -4167,12 +4169,20 @@ const orderAppsById = <String, OrderApp>{
   'foodpanda': OrderApp('foodpanda', 'foodpanda', 'https://foodpanda.portal.restaurant/'),
   'wolt': OrderApp('wolt', 'Wolt', 'https://merchant.wolt.com/', 'https://merchant.wolt.com/'),
   'glovo': OrderApp('glovo', 'Glovo', 'https://sell.glovoapp.com/', 'https://sell.glovoapp.com/'),
+  'boltfood': OrderApp('boltfood', 'Bolt Food', 'https://partners.food.bolt.eu/', 'https://bolt.eu/en/food/partners/'),
+  'chowdeck': OrderApp('chowdeck', 'Chowdeck', 'https://chowdeck.com/', 'https://chowdeck.com/'),
+  'pathao': OrderApp('pathao', 'Pathao Food', 'https://pathao.com/', 'https://pathao.com/'),
+  'foodmandu': OrderApp('foodmandu', 'Foodmandu', 'https://foodmandu.com/', 'https://foodmandu.com/'),
+  'gofood': OrderApp('gofood', 'GoFood', 'https://gobiz.co.id/', 'https://www.gojek.com/gobiz/'),
+  'lineman': OrderApp('lineman', 'LINE MAN', 'https://lineman.line.me/', 'https://lineman.line.me/'),
+  'elmenus': OrderApp('elmenus', 'elmenus', 'https://www.elmenus.com/', 'https://www.elmenus.com/'),
+  'magicpin': OrderApp('magicpin', 'magicpin', 'https://www.magicpin.in/', 'https://www.magicpin.in/'),
 };
 
 const _orderAppsByCountry = <String, List<String>>{
   'GB': ['ubereats', 'deliveroo', 'justeat'],
   'IE': ['ubereats', 'deliveroo'],
-  'IN': ['swiggy', 'zomato'],
+  'IN': ['swiggy', 'zomato', 'magicpin'],
   'US': ['ubereats', 'doordash', 'grubhub'],
   'CA': ['ubereats', 'doordash'],
   'AU': ['ubereats', 'doordash', 'menulog'],
@@ -4180,12 +4190,13 @@ const _orderAppsByCountry = <String, List<String>>{
   'AE': ['talabat', 'deliveroo'], 'QA': ['talabat', 'deliveroo'], 'KW': ['talabat', 'deliveroo'],
   'BH': ['talabat'], 'OM': ['talabat'],
   'SG': ['grab', 'foodpanda', 'deliveroo'], 'HK': ['foodpanda', 'deliveroo'],
-  'MY': ['grab', 'foodpanda'], 'TH': ['grab', 'foodpanda'], 'PH': ['grab', 'foodpanda'],
-  'ID': ['grab'], 'VN': ['grab'], 'TW': ['foodpanda', 'ubereats'],
-  'PK': ['foodpanda'], 'BD': ['foodpanda'],
+  'MY': ['grab', 'foodpanda'], 'TH': ['grab', 'lineman', 'foodpanda'], 'PH': ['grab', 'foodpanda'],
+  'ID': ['grab', 'gofood'], 'VN': ['grab'], 'TW': ['foodpanda', 'ubereats'],
+  'PK': ['foodpanda'], 'BD': ['foodpanda', 'pathao'], 'NP': ['foodmandu'],
+  'NG': ['chowdeck', 'glovo', 'boltfood'], 'GH': ['glovo', 'boltfood'], 'EG': ['talabat', 'elmenus'], 'MA': ['glovo'],
   'FR': ['ubereats', 'deliveroo'], 'BE': ['ubereats', 'deliveroo'], 'IT': ['deliveroo', 'glovo', 'ubereats'],
   'ES': ['glovo', 'ubereats'], 'PT': ['glovo', 'ubereats'], 'NL': ['ubereats'], 'DE': ['ubereats', 'wolt'],
-  'JP': ['ubereats', 'wolt'], 'ZA': ['ubereats'], 'KE': ['glovo', 'ubereats'], 'UG': ['glovo'],
+  'JP': ['ubereats', 'wolt'], 'ZA': ['ubereats'], 'KE': ['glovo', 'boltfood', 'ubereats'], 'UG': ['glovo'],
   'FI': ['wolt'], 'SE': ['wolt', 'ubereats'], 'NO': ['wolt'], 'DK': ['wolt'], 'EE': ['wolt'], 'LV': ['wolt'],
   'LT': ['wolt'], 'PL': ['wolt', 'glovo', 'ubereats'], 'CZ': ['wolt'], 'SK': ['wolt'], 'HR': ['wolt', 'glovo'],
   'CY': ['wolt'], 'GR': ['wolt'], 'AT': ['wolt'],
@@ -6655,6 +6666,11 @@ class _PlansScreenState extends State<PlansScreen> {
               ),
           ]),
           const SizedBox(height: 16),
+          LocalPayList(
+              iso: '${u['seoCountry'] ?? 'GB'}',
+              planName: planNames['${u['plan'] ?? 'basic'}'] ?? 'Basic',
+              billing: _billing == 'year' ? 'yearly' : 'monthly'),
+          const SizedBox(height: 8),
           Center(
             child: TextButton.icon(
               onPressed: () => openWhatsApp('Hi, I have a question about the Meghna Marketing plans.'),
