@@ -3572,6 +3572,7 @@ class _PricingScreenState extends State<PricingScreen> {
       ),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 96), children: [
         const AiEngineCard(),
+        const ServicePricesCard(),
         const Text('Set your monthly plan prices per country. Clients and proposals use the price for the client\'s country.'),
         const SizedBox(height: 12),
         Text('🇬🇧 United Kingdom (your base prices)', style: t.titleMedium),
@@ -3682,7 +3683,8 @@ class _TrialPriceState extends State<_TrialPrice> {
         if (q == null) return const SizedBox.shrink();
         final sym = '${q['symbol']}';
         return Text(
-          '${q['planName']} plan: $sym${q['total']} a month\n'
+          '${q['planName']}: $sym${q['total']} a month\n'
+          '${q['items'] is List ? '${(q['items'] as List).map((e) => '${serviceCatalog.where((x) => x.id == (e as Map)['id']).map((x) => x.name).firstOrNull ?? e['id']} $sym${e['price']}').join(' · ')}\n' : ''}'
           '($sym${q['base']} plan + $sym${q['fees']} card and currency fees for your country)',
           style: widget.style,
           textAlign: TextAlign.center,
@@ -6411,6 +6413,118 @@ class _AiEngineCardState extends State<AiEngineCard> {
           ),
         );
       },
+    );
+  }
+}
+
+
+/// Owner: a monthly price (in pounds) for each service. When set, each client
+/// pays for the services they chose; other countries pay it converted, plus fees.
+class ServicePricesCard extends StatefulWidget {
+  const ServicePricesCard({super.key});
+  @override
+  State<ServicePricesCard> createState() => _ServicePricesCardState();
+}
+
+class _ServicePricesCardState extends State<ServicePricesCard> {
+  final _c = {for (final s in serviceCatalog) s.id: TextEditingController()};
+  bool _loaded = false, _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    FirebaseFirestore.instance.collection('pricing').doc('plans').get().then((d) {
+      final m = (d.data()?['services'] as Map?) ?? const {};
+      for (final e in _c.entries) {
+        final v = m[e.key];
+        if (v is num) e.value.text = v == v.roundToDouble() ? '${v.toInt()}' : '$v';
+      }
+      if (mounted) setState(() => _loaded = true);
+    }).catchError((_) {
+      if (mounted) setState(() => _loaded = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    for (final c in _c.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final out = <String, dynamic>{};
+    for (final e in _c.entries) {
+      final t = e.value.text.trim();
+      if (t.isEmpty) continue;
+      final v = num.tryParse(t);
+      if (v == null || v < 0 || v > 100000) {
+        _toast(context, 'Check the price for ${serviceCatalog.firstWhere((s) => s.id == e.key).name}.');
+        return;
+      }
+      if (v > 0) out[e.key] = v;
+    }
+    setState(() => _saving = true);
+    try {
+      await FirebaseFirestore.instance.collection('pricing').doc('plans').set({'services': out}, SetOptions(merge: true));
+      if (mounted) _toast(context, out.isEmpty ? 'Service prices cleared: plan prices are used.' : 'Service prices saved.');
+    } catch (e) {
+      if (mounted) _toast(context, 'Could not save: $e');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isAdmin()) return const SizedBox.shrink();
+    final t = Theme.of(context).textTheme;
+    var total = 0.0;
+    for (final c in _c.values) {
+      total += double.tryParse(c.text.trim()) ?? 0;
+    }
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Price by service (£ a month)', style: t.titleMedium),
+          const SizedBox(height: 4),
+          const Text('Set a price for each service. Each client then pays for the services they chose, '
+              'instead of a plan. Other countries pay the same converted to their money, plus their card and '
+              'currency fees. Leave all empty to use the plan prices.'),
+          const SizedBox(height: 8),
+          if (!_loaded)
+            const LinearProgressIndicator()
+          else
+            for (final s in serviceCatalog)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(children: [
+                  Icon(s.icon, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(s.name)),
+                  SizedBox(
+                    width: 90,
+                    child: TextField(
+                      controller: _c[s.id],
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(prefixText: '£', isDense: true, hintText: '0'),
+                    ),
+                  ),
+                ]),
+              ),
+          const SizedBox(height: 8),
+          Text('All services together: £${total.toStringAsFixed(total == total.roundToDouble() ? 0 : 2)} a month', style: t.bodySmall),
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            onPressed: _saving || !_loaded ? null : _save,
+            icon: const Icon(Icons.save),
+            label: const Text('Save service prices'),
+          ),
+        ]),
+      ),
     );
   }
 }
