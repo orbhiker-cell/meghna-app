@@ -20,6 +20,13 @@
   <title>Meghna Marketing</title>
   <link rel="manifest" href="manifest.json">
   <script src="applock.js"></script>
+  <script>
+    // Agent referral links (?ref=CODE): remember the code so the app can save it after sign-up.
+    try {
+      var r = new URLSearchParams(location.search).get('ref');
+      if (r && /^[A-Za-z0-9]{4,12}$/.test(r)) localStorage.setItem('flutter.mm_ref', JSON.stringify(r.toUpperCase()));
+    } catch (e) {}
+  </script>
 </head>
 <body>
   <script src="flutter_bootstrap.js" async></script>

@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loading…</title>
+<style>
+  :root{--c:#7A2E0E}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",Arial,sans-serif;color:#1d1a17;background:#faf7f3;line-height:1.5}
+  .hero{background:var(--c);color:#fff;padding:36px 20px 28px;text-align:center}
+  .hero img{width:100%;max-width:720px;max-height:300px;object-fit:cover;border-radius:16px;margin:0 auto 18px;display:block}
+  h1{margin:0 0 6px;font-size:32px;line-height:1.15}
+  .kind{opacity:.9}
+  .stars{margin-top:8px;font-weight:700}
+  .wrap{max-width:720px;margin:0 auto;padding:20px}
+  .btns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:-22px auto 8px;max-width:720px;padding:0 20px}
+  .btn{display:flex;align-items:center;justify-content:center;gap:8px;padding:14px;border-radius:14px;font-weight:700;text-decoration:none;color:#fff;background:#25D366;box-shadow:0 6px 16px rgba(0,0,0,.12)}
+  .btn.call{background:#1d1a17}
+  .btn.map{background:#fff;color:#1d1a17;grid-column:1/-1}
+  .card{background:#fff;border-radius:16px;padding:18px;margin:12px 0;border:1px solid #eee}
+  .card h2{margin:0 0 6px;font-size:18px}
+  .offer{background:#fff4e5;border:2px dashed var(--c);text-align:center;font-weight:700;font-size:18px}
+  .muted{color:#6b625a}
+  footer{text-align:center;color:#8a8079;font-size:13px;padding:24px}
+  footer a{color:inherit}
+  .err{text-align:center;padding:80px 20px}
+</style>
+</head>
+<body>
+<div id="app"><p class="err">Loading…</p></div>
+<script>
+(function () {
+  var s = new URLSearchParams(location.search).get('s') || '';
+  var app = document.getElementById('app');
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function card(title, body) { var c = el('div', 'card'); c.appendChild(el('h2', '', title)); c.appendChild(el('div', '', body)); return c; }
+  fetch('https://europe-west2-meghna-marketing.cloudfunctions.net/publicSite?s=' + encodeURIComponent(s))
+    .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(function (d) {
+      document.title = d.name + (d.kind ? ' | ' + d.kind : '');
+      document.documentElement.lang = d.lang || 'en';
+      if (/^[0-9a-fA-F]{6}$/.test(d.color || '')) document.documentElement.style.setProperty('--c', '#' + d.color);
+      var m = document.createElement('meta'); m.name = 'description'; m.content = (d.about || d.name + ' in ' + d.address).slice(0, 160); document.head.appendChild(m);
+      app.innerHTML = '';
+      var hero = el('div', 'hero');
+      if (d.photo) { var img = document.createElement('img'); img.src = d.photo; img.alt = d.name; hero.appendChild(img); }
+      hero.appendChild(el('h1', '', d.name));
+      if (d.kind) hero.appendChild(el('div', 'kind', d.kind));
+      if (d.rating) hero.appendChild(el('div', 'stars', '★ ' + d.rating + (d.reviews ? ' · ' + d.reviews + ' Google reviews' : '')));
+      app.appendChild(hero);
+      var btns = el('div', 'btns');
+      if (d.whatsapp) { var w = el('a', 'btn', 'WhatsApp us'); w.href = 'https://wa.me/' + d.whatsapp; btns.appendChild(w); }
+      if (d.phone) { var c = el('a', 'btn call', 'Call'); c.href = 'tel:' + d.phone.replace(/[^0-9+]/g, ''); btns.appendChild(c); }
+      var mp = el('a', 'btn map', 'Directions on Google Maps'); mp.href = d.mapsUrl; mp.target = '_blank'; mp.rel = 'noopener'; btns.appendChild(mp);
+      app.appendChild(btns);
+      var wrap = el('div', 'wrap');
+      if (d.offer) wrap.appendChild(el('div', 'card offer', d.offer));
+      if (d.about) wrap.appendChild(card('About us', d.about));
+      if (d.hours) wrap.appendChild(card('Opening hours', d.hours));
+      if (d.address) wrap.appendChild(card('Find us', d.address + (d.phone ? '\n' + d.phone : '')));
+      if (d.website) { var ws = el('a', '', 'Visit our other website'); ws.href = d.website; ws.rel = 'noopener'; ws.target = '_blank'; var cc = el('div', 'card'); cc.appendChild(ws); wrap.appendChild(cc); }
+      app.appendChild(wrap);
+      var f = el('footer'); f.appendChild(document.createTextNode('Free website by ')); var a = el('a', '', 'Meghna Marketing'); a.href = 'home.html'; f.appendChild(a);
+      app.appendChild(f);
+      // Business details for Google.
+      var ld = document.createElement('script'); ld.type = 'application/ld+json';
+      ld.textContent = JSON.stringify({ '@context': 'https://schema.org', '@type': 'LocalBusiness', name: d.name, address: d.address, telephone: d.phone || undefined,
+        image: d.photo || undefined, url: location.href, aggregateRating: d.rating ? { '@type': 'AggregateRating', ratingValue: d.rating, reviewCount: d.reviews || 1 } : undefined });
+      document.head.appendChild(ld);
+    })
+    .catch(function () { app.innerHTML = ''; app.appendChild(el('p', 'err', 'This page is not available.')); document.title = 'Not found'; });
+})();
+</script>
+</body>
+</html>
