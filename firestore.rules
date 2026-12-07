@@ -96,6 +96,26 @@ service cloud.firestore {
         && (!('seoKeywordsAuto' in d) || d.seoKeywordsAuto is bool);
     }
 
+    // A free-website address may only be taken through the /slugs registry,
+    // so nobody can copy another business's address and receive its orders.
+    function slugOk(uid, before, after) {
+      return !('miniSite' in after) || after.miniSite.get('slug', '') == ''
+        || before.get('miniSite', {}).get('slug', '') == after.miniSite.get('slug', '')
+        || (existsAfter(/databases/$(database)/documents/slugs/$(after.miniSite.slug))
+            && getAfter(/databases/$(database)/documents/slugs/$(after.miniSite.slug)).data.uid == uid);
+    }
+
+    match /slugs/{slug} {
+      allow read: if false;
+      allow create: if signedIn() && slug.matches('^[a-z0-9-]{3,60}$')
+        && request.resource.data.keys().hasOnly(['uid', 'at'])
+        && request.resource.data.uid is string
+        && (isOwner(request.resource.data.uid) || canWork(request.resource.data.uid));
+      allow update: if signedIn() && request.resource.data.keys().hasOnly(['uid', 'at'])
+        && request.resource.data.uid == resource.data.uid
+        && (isOwner(resource.data.uid) || canWork(resource.data.uid));
+    }
+
     match /users/{uid} {
       // Read: yourself, the owner, managers, or staff assigned to this client.
       allow read: if isOwner(uid) || isAdmin() || isManager()
@@ -103,12 +123,17 @@ service cloud.firestore {
 
       // A person creates and edits their own record, but can't assign themselves.
       allow create: if isOwner(uid) && verified() && validUser(request.resource.data)
-        && !request.resource.data.keys().hasAny(['assignedTo', 'seoLastRun', 'seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'plan', 'paused', 'pausedReason', 'group',
+        && slugOk(uid, {}, request.resource.data)
+        && request.resource.data.get('email', myEmail()).lower() == myEmail()
+        && !request.resource.data.keys().hasAny(['managed', 'assignedTo', 'seoLastRun', 'seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'plan', 'paused', 'pausedReason', 'group',
              'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'metaPage', 'prData', 'siteAudit', 'listingsScan', 'stripeCustomer', 'stripeSub', 'aiOwn']);
       allow update: if isOwner(uid) && verified() && validUser(request.resource.data)
+        && slugOk(uid, resource.data, request.resource.data)
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['email'])
+            || request.resource.data.email.lower() == myEmail())
         && (resource.data.get('referredBy', '') == '' || request.resource.data.get('referredBy', '') == resource.data.get('referredBy', ''))
         && !request.resource.data.diff(resource.data).affectedKeys()
-             .hasAny(['assignedTo', 'seoLastRun', 'seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'plan', 'paused', 'pausedReason', 'group',
+             .hasAny(['managed', 'assignedTo', 'seoLastRun', 'seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'plan', 'paused', 'pausedReason', 'group',
                       'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'metaPage', 'prData', 'siteAudit', 'listingsScan', 'stripeCustomer', 'stripeSub', 'aiOwn']);
 
       // The team can send a client their Local SEO report (only these fields).
@@ -128,6 +153,7 @@ service cloud.firestore {
 
       // The team can set a client's language, WhatsApp alerts, lite mode and free website.
       allow update: if canWork(uid) && validUser(request.resource.data)
+        && slugOk(uid, resource.data, request.resource.data)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contentLang', 'whatsappAlerts', 'liteMode', 'miniSite', 'brandKit', 'autoBlog']);
 
       // The team can switch the automatic monthly report on or off.
@@ -154,10 +180,12 @@ service cloud.firestore {
       // The owner can add and edit client profiles that have no login yet
       // (marked managed), e.g. your own restaurant.
       allow create: if isAdmin() && validUser(request.resource.data)
+        && slugOk(uid, {}, request.resource.data)
         && request.resource.data.managed == true
         && !request.resource.data.keys().hasAny(['seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'seoLastRun']);
       allow update: if isAdmin() && resource.data.get('managed', false) == true
         && validUser(request.resource.data)
+        && slugOk(uid, resource.data, request.resource.data)
         && request.resource.data.managed == true
         && !request.resource.data.diff(resource.data).affectedKeys()
              .hasAny(['seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'seoLastRun']);
