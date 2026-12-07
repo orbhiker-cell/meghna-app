@@ -972,6 +972,7 @@ class CompetitorWatchScreen extends StatelessWidget {
                 'updated every Monday.'),
             const SizedBox(height: 12),
             if (alerts.isNotEmpty) SeoAlertsCard(alerts: alerts),
+            CompetitorAdsCard(names: [for (final c in comps) if (c['you'] != true) '${c['name']}'], iso: '${u['seoCountry'] ?? 'GB'}'),
             if (comps.isEmpty)
               const Text('No data yet. It appears after the first Local SEO check.')
             else
