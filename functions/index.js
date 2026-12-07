@@ -3224,7 +3224,7 @@ functions.http('siteLead', async (req, res) => {
       stage: 'new', at: admin.firestore.FieldValue.serverTimestamp(), updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
     const label = { order: 'order', booking: 'table booking', voucher: 'gift voucher request', contact: 'enquiry' }[kind];
-    await addAlerts(d.ref, [`New ${label} from your website${b.name ? ` (${String(b.name).slice(0, 40)})` : ''}. Open Leads.`], 'info');
+    await addAlerts(d.ref, [`New ${label} from your website${b.name ? ` (${String(b.name).slice(0, 40)})` : ''}. Open Enquiries.`], 'info');
     return res.json({ ok: true });
   } catch (e) {
     console.error('siteLead', e.message);
