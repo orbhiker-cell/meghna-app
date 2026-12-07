@@ -228,7 +228,7 @@ final List<AppSection> sections = [
   AppSection('Competitors', Icons.leaderboard_outlined,
       (_) => const PlanGate(feature: 'competitors', child: CompetitorWatchScreen())),
   AppSection('Ask AI', Icons.auto_awesome, (_) => const AssistantScreen()),
-  AppSection('Leads', Icons.inbox_outlined, (_) => const LeadsScreen()),
+  AppSection('Enquiries', Icons.inbox_outlined, (_) => const EnquiriesScreen()),
   AppSection('Articles', Icons.article_outlined, (_) => const ArticlesScreen()),
   AppSection('Posters', Icons.photo_filter_outlined, (_) => const PosterMakerScreen()),
   AppSection('Plans', Icons.workspace_premium_outlined, (_) => const PlansScreen()),
@@ -289,7 +289,7 @@ const clientSections = {
   'Plans',
   'Ask AI',
   'Posters',
-  'Leads',
+  'Enquiries',
   'Articles',
 };
 
