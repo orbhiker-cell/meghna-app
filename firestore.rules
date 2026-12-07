@@ -54,7 +54,7 @@ service cloud.firestore {
                'seoBusiness', 'seoArea', 'seoKeywords', 'seoStatus',
                'seoRequested', 'seoReport', 'seoReportAt', 'assignedTo',
                'seoLastRun', 'seoData', 'seoAlerts', 'plan', 'paused', 'managed', 'businessType', 'postEvery', 'seoCountry', 'group',
-               'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'onboardSeen', 'orderApps', 'metaPage', 'seoKeywordList', 'seoKeywordsAuto', 'prData', 'autoReport'])
+               'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'onboardSeen', 'orderApps', 'metaPage', 'seoKeywordList', 'seoKeywordsAuto', 'prData', 'autoReport', 'siteAudit', 'listingsScan', 'stripeCustomer', 'stripeSub'])
         && okString(d, 'name', 100)
         && okString(d, 'email', 200)
         && okString(d, 'phone', 30)
@@ -91,11 +91,11 @@ service cloud.firestore {
       // A person creates and edits their own record, but can't assign themselves.
       allow create: if isOwner(uid) && verified() && validUser(request.resource.data)
         && !request.resource.data.keys().hasAny(['assignedTo', 'seoLastRun', 'seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'plan', 'paused', 'group',
-             'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'metaPage', 'prData']);
+             'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'metaPage', 'prData', 'siteAudit', 'listingsScan', 'stripeCustomer', 'stripeSub']);
       allow update: if isOwner(uid) && verified() && validUser(request.resource.data)
         && !request.resource.data.diff(resource.data).affectedKeys()
              .hasAny(['assignedTo', 'seoLastRun', 'seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'plan', 'paused', 'group',
-                      'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'metaPage', 'prData']);
+                      'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'metaPage', 'prData', 'siteAudit', 'listingsScan', 'stripeCustomer', 'stripeSub']);
 
       // The team can send a client their Local SEO report (only these fields).
       allow update: if canWork(uid)
@@ -301,6 +301,14 @@ service cloud.firestore {
       }
 
       // Work done outside the app (photos added, website edits...), for Proof of work.
+      // Alerts (the bell): written by the server; the reader can mark them read.
+      match /alerts/{id} {
+        allow read: if isOwner(uid) || canWork(uid);
+        allow update: if (isOwner(uid) || canWork(uid))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
+          && request.resource.data.read is bool;
+      }
+
       match /reports/{id} {
         allow read: if isOwner(uid) || canWork(uid);
         allow create: if canWork(uid)
