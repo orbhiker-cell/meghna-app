@@ -272,6 +272,7 @@ async function suggestKeywords(u, have = []) {
 }
 
 functions.http('aiKeywords', async (req, res) => {
+  aiUid = null;
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const x = await clientFor(req, res);
@@ -339,6 +340,7 @@ async function roleOf(email) {
 }
 
 functions.http('localSeo', async (req, res) => {
+  aiUid = null;
   const origin = req.get('Origin') || '';
   if (ALLOWED_ORIGINS.includes(origin)) {
     res.set('Access-Control-Allow-Origin', origin);
@@ -398,6 +400,7 @@ functions.http('localSeo', async (req, res) => {
 // ---------------------------------------------------------------------------
 // Shared helpers for the new endpoints.
 function cors(req, res, methods = 'POST, OPTIONS', anyOrigin = false) {
+  aiUid = null; // a new request: forget the last client's AI choice
   const origin = req.get('Origin') || '';
   if (anyOrigin || ALLOWED_ORIGINS.includes(origin)) {
     res.set('Access-Control-Allow-Origin', anyOrigin ? '*' : origin);
@@ -432,6 +435,7 @@ async function underLimit(key, max) {
 // POST { business, area }             -> profile score and tips
 // POST { lead: { business, area, name, phone, email, score } } -> saves a lead
 functions.http('healthCheck', async (req, res) => {
+  aiUid = null;
   if (cors(req, res, 'POST, OPTIONS', true)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const ip = (req.get('x-forwarded-for') || req.ip || 'x').split(',')[0].trim();
@@ -475,6 +479,7 @@ functions.http('healthCheck', async (req, res) => {
 // POST { uid, topic, tone }  Authorization: Bearer <Firebase ID token>
 const AI_MODEL = process.env.AI_MODEL || 'gemini-3-flash-preview';
 functions.http('aiCaption', async (req, res) => {
+  aiUid = null;
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   let c;
@@ -558,6 +563,7 @@ TEAM AND OWNER
 Keep answers under 120 words unless the person asks for more detail.`;
 
 functions.http('aiHelp', async (req, res) => {
+  aiUid = null;
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const ip = (req.get('x-forwarded-for') || req.ip || 'x').split(',')[0].trim();
@@ -621,6 +627,7 @@ async function secret(name) {
 
 // POST (signed in) -> { url } to open Google's consent screen.
 functions.http('googleConnectStart', async (req, res) => {
+  aiUid = null;
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   // The client connects their own account, or the owner/team connects for a client (body.uid).
@@ -643,6 +650,7 @@ functions.http('googleConnectStart', async (req, res) => {
 
 // Google sends the person back here after they allow (or deny) access.
 functions.http('googleConnect', async (req, res) => {
+  aiUid = null;
   const back = (status) => res.redirect(302, `${APP_URL}?google=${status}`);
   const { code, state, error } = req.query || {};
   if (error) return back('cancelled');
@@ -714,6 +722,7 @@ async function graph(path, token, params = {}, method = 'GET') {
 }
 
 functions.http('metaConnectStart', async (req, res) => {
+  aiUid = null;
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const x = await clientFor(req, res);
@@ -725,6 +734,7 @@ functions.http('metaConnectStart', async (req, res) => {
 });
 
 functions.http('metaConnect', async (req, res) => {
+  aiUid = null;
   const back = (status) => res.redirect(302, `${APP_URL}?meta=${status}`);
   const { code, state, error } = req.query || {};
   if (error) return back('cancelled');
@@ -777,6 +787,7 @@ functions.http('metaConnect', async (req, res) => {
 
 // Meta calls this when someone removes the app or asks for their data to be deleted.
 functions.http('metaDeauth', async (req, res) => {
+  aiUid = null;
   try {
     const sr = String((req.body && req.body.signed_request) || '');
     const [sig, payload] = sr.split('.');
@@ -891,6 +902,7 @@ async function publishMeta(today, isDue) {
 // AI posting agent: plans posts every 2 or 3 days for the next 30 days.
 // POST { uid, every: 2|3, days: 30, notes }   (signed in)
 functions.http('aiPlan', async (req, res) => {
+  aiUid = null;
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   let c;
@@ -1019,6 +1031,7 @@ async function findLocation(at, sec, u) {
 }
 
 functions.http('publishPosts', async (req, res) => {
+  aiUid = null;
   // Runs every hour. A post goes out on its date once its time (UK time) has passed.
   const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
   const nowHm = new Date().toLocaleTimeString('en-GB', { timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit', hour12: false });
@@ -1090,10 +1103,125 @@ async function clientFor(req, res) {
   const role = await roleOf(c.email);
   const ok = target === c.uid || role === 'owner' || role === 'manager' || (role === 'staff' && (u.assignedTo || '') === c.email);
   if (!ok) { res.status(403).json({ error: 'Not allowed.' }); return null; }
+  aiUid = target;
   return { c, ref, u, role, b };
 }
 
-async function gemini(prompt, { search = false, temperature = 0.7, maxTokens = 2048, json = false } = {}) {
+// ===================== AI engine choice =====================
+// Each request handles one client (functions run one request at a time), so the
+// client being served is remembered here and their own AI key is used if they
+// connected one. Otherwise the app's chosen engine (owner setting) is used.
+let aiUid = null;
+const aiKeyCache = {};
+const AI_PROVIDERS = { openai: 'ChatGPT (OpenAI)', anthropic: 'Claude (Anthropic)', google: 'Gemini (Google)' };
+
+async function pickModel(provider, key) {
+  const ck = `${provider}:${key.slice(-6)}`;
+  if (aiKeyCache[ck] && aiKeyCache[ck].exp > Date.now()) return aiKeyCache[ck].model;
+  let ids = [];
+  if (provider === 'openai') {
+    const j = await (await fetch('https://api.openai.com/v1/models', { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10000) })).json();
+    if (j.error) throw new Error(j.error.message || 'bad key');
+    ids = (j.data || []).map((m) => m.id).filter((id) => /^gpt-/.test(id) && !/(audio|realtime|transcribe|tts|image|search|codex|cyber|instruct|chat-latest)/.test(id));
+    const pref = [/luna/, /mini/, /nano/, /./];
+    for (const re of pref) { const hit = ids.filter((i) => re.test(i)).sort().reverse()[0]; if (hit) { ids = [hit]; break; } }
+  } else if (provider === 'anthropic') {
+    const j = await (await fetch('https://api.anthropic.com/v1/models?limit=100', { headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' }, signal: AbortSignal.timeout(10000) })).json();
+    if (j.error) throw new Error(j.error.message || 'bad key');
+    const all = (j.data || []).map((m) => m.id);
+    ids = [all.find((i) => /haiku/.test(i)) || all.find((i) => /sonnet/.test(i)) || all[0]].filter(Boolean);
+  } else {
+    const j = await (await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(10000) })).json();
+    if (j.error) throw new Error(j.error.message || 'bad key');
+    const all = (j.models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent')).map((m) => String(m.name).replace('models/', ''));
+    ids = [all.filter((i) => /flash/.test(i) && !/(image|tts|live|lite)/.test(i)).sort().reverse()[0] || all[0]].filter(Boolean);
+  }
+  if (!ids[0]) throw new Error('No usable model on this account.');
+  aiKeyCache[ck] = { model: ids[0], exp: Date.now() + 6 * 3600 * 1000 };
+  return ids[0];
+}
+
+async function callProvider(provider, key, prompt, { temperature = 0.7, maxTokens = 2048, json = false } = {}) {
+  const model = await pickModel(provider, key);
+  const ask = json ? `${prompt}\n\nReply with valid JSON only, no other text.` : prompt;
+  let text = '';
+  if (provider === 'openai') {
+    const r = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST', signal: AbortSignal.timeout(90000),
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, messages: [{ role: 'user', content: ask }], max_completion_tokens: Math.max(maxTokens, 1024) * 2,
+        ...(json ? { response_format: { type: 'json_object' } } : {}) }),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(`openai ${r.status}: ${((j.error || {}).message || '').slice(0, 200)}`);
+    text = String((((j.choices || [])[0] || {}).message || {}).content || '');
+  } else if (provider === 'anthropic') {
+    const r = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST', signal: AbortSignal.timeout(90000),
+      headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, max_tokens: maxTokens, temperature: Math.min(1, temperature), messages: [{ role: 'user', content: ask }] }),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(`anthropic ${r.status}: ${((j.error || {}).message || '').slice(0, 200)}`);
+    text = (j.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('');
+  } else {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`, {
+      method: 'POST', signal: AbortSignal.timeout(90000), headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: ask }] }],
+        generationConfig: { temperature, maxOutputTokens: maxTokens, ...(json ? { responseMimeType: 'application/json' } : {}) } }),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(`gemini-key ${r.status}: ${((j.error || {}).message || '').slice(0, 200)}`);
+    text = ((((j.candidates || [])[0] || {}).content || {}).parts || []).map((x) => x.text || '').join('');
+  }
+  text = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim().replace(/—/g, ',');
+  if (!text) throw new Error('empty AI reply');
+  return { text, sources: [], engine: provider, model };
+}
+
+let aiSettingsCache = null;
+async function aiEngineFor(uid) {
+  // 1. The client's own key.
+  if (uid) {
+    const c = aiKeyCache[`u:${uid}`];
+    let mine = c && c.exp > Date.now() ? c.v : undefined;
+    if (mine === undefined) {
+      const sd = (await db.collection('secure').doc(uid).get()).data() || {};
+      mine = sd.aiKey && sd.aiProvider ? { provider: sd.aiProvider, key: sd.aiKey, own: true } : null;
+      aiKeyCache[`u:${uid}`] = { v: mine, exp: Date.now() + 5 * 60 * 1000 };
+    }
+    if (mine) return mine;
+  }
+  // 2. The app's engine chosen by the owner (keys in Secret Manager).
+  if (!aiSettingsCache || aiSettingsCache.exp < Date.now()) {
+    const d = (await db.collection('pricing').doc('ai').get()).data() || {};
+    aiSettingsCache = { v: d, exp: Date.now() + 5 * 60 * 1000 };
+  }
+  const prov = aiSettingsCache.v.provider;
+  if (prov === 'openai' || prov === 'anthropic') {
+    try { return { provider: prov, key: await secret(prov === 'openai' ? 'openai-key' : 'anthropic-key'), own: false }; } catch (_) { /* not set up: use Gemini */ }
+  }
+  return null;
+}
+
+async function gemini(prompt, opts = {}) {
+  // Web-search answers need Google's search grounding, so they always use Gemini.
+  if (!opts.search) {
+    let eng = null;
+    try { eng = await aiEngineFor(aiUid); } catch (e) { console.error('ai engine', e.message); }
+    if (eng) {
+      try { return await callProvider(eng.provider, eng.key, prompt, opts); } catch (e) {
+        console.error(`ai ${eng.provider}${eng.own ? ' (client key)' : ''} failed, using Gemini`, e.message);
+        if (eng.own && aiUid) {
+          await db.collection('users').doc(aiUid).set({ aiOwn: { error: String(e.message).slice(0, 160), at: admin.firestore.FieldValue.serverTimestamp() } }, { merge: true }).catch(() => {});
+        }
+      }
+    }
+  }
+  return geminiCore(prompt, opts);
+}
+
+async function geminiCore(prompt, { search = false, temperature = 0.7, maxTokens = 2048, json = false } = {}) {
   await token();
   const url = `https://aiplatform.googleapis.com/v1/projects/${cachedProject}/locations/global/publishers/google/models/${AI_MODEL}:generateContent`;
   const body = { contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { temperature, maxOutputTokens: maxTokens } };
@@ -1125,6 +1253,7 @@ const bizInfo = (u) => ({
 // AI writer for review replies, customer offers and review requests.
 // POST { uid, mode: 'reviewReply'|'offer'|'reviewAsk', rating, author, text, idea }
 functions.http('aiWrite', async (req, res) => {
+  aiUid = null;
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const x = await clientFor(req, res);
@@ -1238,6 +1367,7 @@ async function prMonitorFor(ref, u) {
 }
 
 functions.http('prFind', async (req, res) => {
+  aiUid = null;
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const x = await clientFor(req, res);
@@ -1254,6 +1384,7 @@ functions.http('prFind', async (req, res) => {
 });
 
 functions.http('prPitch', async (req, res) => {
+  aiUid = null;
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const x = await clientFor(req, res);
@@ -1317,6 +1448,7 @@ async function runAiVisibility(ref, u, by = 'system') {
 }
 
 functions.http('aiVisibility', async (req, res) => {
+  aiUid = null;
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const x = await clientFor(req, res);
@@ -1337,6 +1469,7 @@ functions.http('aiVisibility', async (req, res) => {
 // GET  ?c=<uid>                         -> { name }
 // POST { c, name, phone, email, birthday, consent, ref } -> { code }
 functions.http('joinList', async (req, res) => {
+  aiUid = null;
   if (cors(req, res, 'GET, POST, OPTIONS', true)) return res.status(204).send('');
   const ip = (req.get('x-forwarded-for') || req.ip || 'x').split(',')[0].trim();
   const cid = String((req.method === 'GET' ? req.query.c : (req.body || {}).c) || '');
@@ -1427,6 +1560,7 @@ async function runAiProfile(ref, u, locked = [], by = 'system') {
 }
 
 functions.http('aiProfile', async (req, res) => {
+  aiUid = null;
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const x = await clientFor(req, res);
@@ -1566,6 +1700,7 @@ async function makeActionPlan(ref, u) {
 }
 
 functions.http('actionPlanNow', async (req, res) => {
+  aiUid = null;
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const x = await clientFor(req, res);
@@ -1618,6 +1753,7 @@ async function monthSummary(ref, u, month) {
 // ---------------------------------------------------------------------------
 // Website review widget: public, read-only summary of Google reviews (4-5 stars).
 functions.http('reviewsWidget', async (req, res) => {
+  aiUid = null;
   if (cors(req, res, 'GET, OPTIONS', true)) return res.status(204).send('');
   const cid = String(req.query.c || '');
   if (!/^[A-Za-z0-9]{10,40}$/.test(cid)) return res.status(400).json({ error: 'bad id' });
@@ -1641,6 +1777,7 @@ functions.http('reviewsWidget', async (req, res) => {
 // Customer feedback survey (NPS). Everyone is offered the Google review link;
 // low scores also alert the business privately so they can put it right.
 functions.http('survey', async (req, res) => {
+  aiUid = null;
   if (cors(req, res, 'GET, POST, OPTIONS', true)) return res.status(204).send('');
   const ip = (req.get('x-forwarded-for') || req.ip || 'x').split(',')[0].trim();
   const cid = String((req.method === 'GET' ? req.query.c : (req.body || {}).c) || '');
@@ -1676,6 +1813,7 @@ functions.http('survey', async (req, res) => {
 // Proposals with e-sign. The team creates /proposals/{id} in the app; the
 // business opens a public link to read and accept it.
 functions.http('proposal', async (req, res) => {
+  aiUid = null;
   if (cors(req, res, 'GET, POST, OPTIONS', true)) return res.status(204).send('');
   const pid = String((req.method === 'GET' ? req.query.p : (req.body || {}).p) || '');
   if (!/^[A-Za-z0-9]{10,40}$/.test(pid)) return res.status(400).json({ error: 'This link is not valid.' });
@@ -1790,6 +1928,7 @@ async function gscFor(ref, u) {
 
 // AI advice for each search win: what to change on the page / profile / posts.
 functions.http('searchWinsAi', async (req, res) => {
+  aiUid = null;
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const x = await clientFor(req, res);
@@ -1884,6 +2023,7 @@ async function ga4For(ref, u) {
 }
 
 functions.http('ga4Now', async (req, res) => {
+  aiUid = null;
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const x = await clientFor(req, res);
@@ -1904,6 +2044,7 @@ functions.http('ga4Now', async (req, res) => {
 });
 
 functions.http('searchConsoleNow', async (req, res) => {
+  aiUid = null;
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const x = await clientFor(req, res);
@@ -1955,6 +2096,7 @@ async function verifyGithubOidc(token) {
 }
 
 functions.http('syncGithubSchedule', async (req, res) => {
+  aiUid = null;
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   let claims;
   try { claims = await verifyGithubOidc(String(req.get('authorization') || '').replace(/^Bearer\s+/i, '')); } catch (e) {
@@ -2203,6 +2345,7 @@ async function onboardWork(ref) {
 
 // The client chose services: start the first round of work.
 functions.http('startWork', async (req, res) => {
+  aiUid = null;
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const x = await clientFor(req, res);
@@ -2222,6 +2365,7 @@ functions.http('startWork', async (req, res) => {
 });
 
 async function runClientJob(job, ref, payload = {}) {
+  aiUid = ref.id;
   const snap = await ref.get();
   if (!snap.exists) return 'gone';
   const u = snap.data();
@@ -2303,6 +2447,7 @@ async function runClientJob(job, ref, payload = {}) {
 
 // Worker: one client, one job. Called only by Cloud Tasks (private function).
 functions.http('clientTask', async (req, res) => {
+  aiUid = null;
   const b = req.body || {};
   const uid = String(b.uid || '');
   if (!/^[A-Za-z0-9]{10,40}$/.test(uid) || !['seo', 'digest', 'plan', 'monthly', 'onboard', 'onboardWork'].includes(b.job)) {
@@ -2322,6 +2467,7 @@ functions.http('weeklyLocalSeo', async (req, res) => res.json(await enqueueAll('
 functions.http('dailyDigest', async (req, res) => res.json(await enqueueAll('digest')));
 functions.http('weeklyActionPlan', async (req, res) => res.json(await enqueueAll('plan')));
 functions.http('monthlyReport', async (req, res) => {
+  aiUid = null;
   const now = new Date();
   const prev = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
   return res.json(await enqueueAll('monthly', { month: prev.toISOString().slice(0, 7) }));
@@ -2375,7 +2521,7 @@ async function listingsScanFor(ref, u) {
     'Only include a listing if you are confident it is this business at this address (an old address of the same business counts). ' +
     'If you cannot find it, set found to false. Never invent details.\n' +
     'Reply with a JSON array only: [{"id":"apple","found":true,"url":"...","name":"...","address":"...","phone":"..."}]';
-  const text = await gemini(prompt, { search: true, temperature: 0.1, maxTokens: 4096 });
+  const { text } = await gemini(prompt, { search: true, temperature: 0.1, maxTokens: 4096 });
   const rows = Object.fromEntries(jsonList(text).filter((r) => r && r.id).map((r) => [String(r.id), r]));
   const myPc = postcodeOf(address), myPhone = digitsTail(phone), myName = squash(name);
   const existing = Object.fromEntries((await ref.collection('listings').get()).docs.map((x) => [x.id, x.data()]));
@@ -2416,6 +2562,7 @@ async function listingsScanFor(ref, u) {
 }
 
 functions.http('listingsScan', async (req, res) => {
+  aiUid = null;
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const x = await clientFor(req, res);
@@ -2509,6 +2656,7 @@ async function siteAuditFor(ref, u) {
 }
 
 functions.http('siteAudit', async (req, res) => {
+  aiUid = null;
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const x = await clientFor(req, res);
@@ -2586,6 +2734,7 @@ async function planQuote(u, planIn) {
 }
 
 functions.http('payQuote', async (req, res) => {
+  aiUid = null;
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const x = await clientFor(req, res);
@@ -2597,6 +2746,7 @@ functions.http('payQuote', async (req, res) => {
 });
 
 functions.http('payStart', async (req, res) => {
+  aiUid = null;
   if (cors(req, res)) return res.status(204).send('');
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const x = await clientFor(req, res);
@@ -2631,6 +2781,7 @@ functions.http('payStart', async (req, res) => {
 });
 
 functions.http('stripeHook', async (req, res) => {
+  aiUid = null;
   let whsec;
   try { whsec = await secret('stripe-webhook-secret'); } catch (_) { return res.status(503).send('not set up'); }
   const sig = String(req.get('stripe-signature') || '');
@@ -2670,4 +2821,60 @@ functions.http('stripeHook', async (req, res) => {
     console.error('stripeHook', e.message);
     return res.status(500).send('error');
   }
+});
+
+// ===================== Clients connect their own AI account =====================
+functions.http('aiKeySave', async (req, res) => {
+  aiUid = null;
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  const provider = String(x.b.provider || '');
+  if (x.b.remove === true) {
+    await db.collection('secure').doc(x.ref.id).set({ aiKey: admin.firestore.FieldValue.delete(), aiProvider: admin.firestore.FieldValue.delete() }, { merge: true });
+    await x.ref.set({ aiOwn: admin.firestore.FieldValue.delete() }, { merge: true });
+    delete aiKeyCache[`u:${x.ref.id}`];
+    await logActivity(x.ref, 'Own AI account disconnected. Back to the app\'s AI.', x.c.email);
+    return res.json({ ok: true });
+  }
+  const key = String(x.b.key || '').trim();
+  if (!AI_PROVIDERS[provider] || key.length < 20 || key.length > 300 || /\s/.test(key)) {
+    return res.status(400).json({ error: 'Choose ChatGPT, Claude or Gemini and paste the full API key.' });
+  }
+  if (!(await underLimit(`aikey_${x.ref.id}`, 10))) return res.status(429).json({ error: 'Too many tries today. Please try tomorrow.' });
+  try {
+    const t = await callProvider(provider, key, 'Reply with the single word: ready', { maxTokens: 50, temperature: 0 });
+    await db.collection('secure').doc(x.ref.id).set({ aiKey: key, aiProvider: provider }, { merge: true });
+    await x.ref.set({ aiOwn: { provider, name: AI_PROVIDERS[provider], model: t.model, last4: key.slice(-4), at: admin.firestore.FieldValue.serverTimestamp() } }, { merge: true });
+    delete aiKeyCache[`u:${x.ref.id}`];
+    await logActivity(x.ref, `Own AI account connected: ${AI_PROVIDERS[provider]} (${t.model}).`, x.c.email);
+    return res.json({ ok: true, model: t.model, name: AI_PROVIDERS[provider] });
+  } catch (e) {
+    console.error('aiKeySave', provider, e.message);
+    return res.status(400).json({ error: `That key did not work: ${String(e.message).replace(/^(openai|anthropic|gemini-key) \d+: /, '').slice(0, 160)}. Check it has API credit and try again.` });
+  }
+});
+
+// Owner: which AI the app uses for everyone without their own key.
+functions.http('aiEngineSet', async (req, res) => {
+  aiUid = null;
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  let c;
+  try { c = await caller(req); } catch (_) { return res.status(401).json({ error: 'Please sign in again.' }); }
+  if ((await roleOf(c.email)) !== 'owner') return res.status(403).json({ error: 'Only the owner can change this.' });
+  const provider = ['gemini', 'openai', 'anthropic'].includes(String((req.body || {}).provider)) ? req.body.provider : 'gemini';
+  let model = '';
+  if (provider !== 'gemini') {
+    try {
+      const key = await secret(provider === 'openai' ? 'openai-key' : 'anthropic-key');
+      model = (await callProvider(provider, key, 'Reply with the single word: ready', { maxTokens: 50, temperature: 0 })).model;
+    } catch (e) {
+      return res.status(400).json({ error: `Add the ${provider === 'openai' ? 'OpenAI' : 'Anthropic'} key first (Cloud Shell: bash setup-ai-keys.sh). ${String(e.message).slice(0, 120)}` });
+    }
+  }
+  await db.collection('pricing').doc('ai').set({ provider, model, by: c.email, at: admin.firestore.FieldValue.serverTimestamp() });
+  aiSettingsCache = null;
+  return res.json({ ok: true, provider, model });
 });
