@@ -13,7 +13,7 @@ gcloud functions add-invoker-policy-binding clientTask --region=europe-west2 \
 F="$F --update-env-vars=WORKER_URL=$WORKER_URL,TASK_SA=$SA"
 
 # 2. Public endpoints used by the app and web pages.
-for f in localSeo healthCheck aiPlan aiWrite aiVisibility aiProfile joinList actionPlanNow reviewsWidget survey proposal searchConsoleNow googleConnectStart googleConnect searchWinsAi ga4Now syncGithubSchedule startWork metaConnectStart metaConnect metaDeauth aiKeywords prFind prPitch listingsScan siteAudit payStart payQuote stripeHook aiKeySave aiEngineSet publicPlans publicSite agentStats; do
+for f in localSeo healthCheck aiPlan aiWrite aiVisibility aiProfile joinList actionPlanNow reviewsWidget survey proposal searchConsoleNow googleConnectStart googleConnect searchWinsAi ga4Now syncGithubSchedule startWork metaConnectStart metaConnect metaDeauth aiKeywords prFind prPitch listingsScan siteAudit payStart payQuote stripeHook aiKeySave aiEngineSet publicPlans publicSite agentStats assistant menuRead posterText; do
   (gcloud functions deploy $f $F --entry-point=$f --allow-unauthenticated --timeout=300s >/tmp/$f.log 2>&1 && echo "$f OK" || echo "$f FAIL") &
 done
 

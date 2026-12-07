@@ -61,7 +61,8 @@ service cloud.firestore {
         && okString(d, 'whatsappAlerts', 16)
         && okString(d, 'referredBy', 12)
         && (!('liteMode' in d) || d.liteMode is bool)
-        && (!('miniSite' in d) || (d.miniSite is map && d.miniSite.keys().hasOnly(['on', 'slug', 'about', 'hours', 'whatsapp', 'offer', 'photo', 'color'])
+        && (!('miniSite' in d) || (d.miniSite is map && d.miniSite.keys().hasOnly(['on', 'slug', 'about', 'hours', 'whatsapp', 'offer', 'photo', 'color', 'menu', 'orders', 'booking', 'currency'])
+             && (!('menu' in d.miniSite) || (d.miniSite.menu is list && d.miniSite.menu.size() <= 200))
              && d.miniSite.get('about', '').size() <= 800 && d.miniSite.get('hours', '').size() <= 400
              && d.miniSite.get('offer', '').size() <= 200 && d.miniSite.get('photo', '').size() <= 500
              && d.miniSite.get('slug', '').matches('^[a-z0-9-]{3,60}$')))
