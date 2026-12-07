@@ -46,8 +46,10 @@
       app.innerHTML = '';
       var hero = el('div', 'hero');
       if (d.photo) { var img = document.createElement('img'); img.src = d.photo; img.alt = d.name; hero.appendChild(img); }
+      if (d.logo) { var lg = document.createElement('img'); lg.src = d.logo; lg.alt = d.name + ' logo'; lg.style.cssText = 'width:84px;height:84px;object-fit:contain;background:#fff;border-radius:16px;padding:6px;margin:0 auto 12px;display:block'; hero.appendChild(lg); }
       hero.appendChild(el('h1', '', d.name));
       if (d.kind) hero.appendChild(el('div', 'kind', d.kind));
+      if (d.tagline) hero.appendChild(el('div', 'kind', d.tagline)).style.fontStyle = 'italic';
       if (d.rating) hero.appendChild(el('div', 'stars', '★ ' + d.rating + (d.reviews ? ' · ' + d.reviews + ' Google reviews' : '')));
       app.appendChild(hero);
       var btns = el('div', 'btns');
@@ -56,6 +58,33 @@
       var mp = el('a', 'btn map', 'Directions on Google Maps'); mp.href = d.mapsUrl; mp.target = '_blank'; mp.rel = 'noopener'; btns.appendChild(mp);
       app.appendChild(btns);
       var wrap = el('div', 'wrap');
+      if (d.article) {
+        // One article page: simple Markdown (headings, lists, bold, paragraphs).
+        document.title = d.article.title + ' | ' + d.name;
+        if (d.article.meta) { var mm = document.createElement('meta'); mm.name = 'description'; mm.content = d.article.meta; document.head.appendChild(mm); }
+        var art = el('div', 'card'); art.style.whiteSpace = 'normal';
+        var lines = d.article.body.split('\n'), list = null;
+        function inline(node, text) {
+          text.split(/(\*\*[^*]+\*\*)/).forEach(function (part) {
+            if (/^\*\*[^*]+\*\*$/.test(part)) node.appendChild(el('strong', '', part.slice(2, -2)));
+            else node.appendChild(document.createTextNode(part));
+          });
+        }
+        lines.forEach(function (ln) {
+          var tl = ln.trim();
+          if (!tl) { list = null; return; }
+          var hm = tl.match(/^(#{1,3})\s+(.*)$/);
+          if (hm) { list = null; var h = el(hm[1].length === 1 ? 'h1' : 'h2'); h.style.fontSize = hm[1].length === 1 ? '26px' : '19px'; inline(h, hm[2]); art.appendChild(h); return; }
+          var lm = tl.match(/^[-*]\s+(.*)$/);
+          if (lm) { if (!list) { list = el('ul'); art.appendChild(list); } var li = el('li'); inline(li, lm[1]); list.appendChild(li); return; }
+          list = null; var pp = el('p'); inline(pp, tl); art.appendChild(pp);
+        });
+        wrap.appendChild(art);
+        var back = el('a', '', '← ' + d.name); back.href = 'site.html?s=' + encodeURIComponent(s); back.style.color = 'var(--c)';
+        wrap.appendChild(back);
+        app.appendChild(wrap);
+        return;
+      }
       if (d.offer) wrap.appendChild(el('div', 'card offer', d.offer));
       if (d.about) wrap.appendChild(card('About us', d.about));
       if (d.hours) wrap.appendChild(card('Opening hours', d.hours));
@@ -66,6 +95,15 @@
       function waSend(text) {
         var to = d.whatsapp || '';
         location.href = 'https://wa.me/' + to + '?text=' + encodeURIComponent(text);
+      }
+      // Save it in the business's Leads inbox too.
+      function lead(kind, name, note, value) {
+        try {
+          fetch('https://europe-west2-meghna-marketing.cloudfunctions.net/siteLead', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
+            body: JSON.stringify({ s: s, kind: kind, name: name || '', note: note || '', value: value == null ? null : value })
+          }).catch(function () {});
+        } catch (e) {}
       }
       if (d.menu && d.menu.length) {
         var mc = el('div', 'card'); mc.id = 'menu';
@@ -107,6 +145,7 @@
         if (name === null) return;
         var how = prompt('Pickup or delivery? (for delivery, add your address)', 'Pickup');
         if (how === null) return;
+        lead('order', name, x.lines.join('\n') + '\n' + how, x.t || null);
         waSend('Hello ' + d.name + ', I would like to order:\n' + x.lines.join('\n') + (x.t ? '\nTotal: ' + money(x.t) : '') + '\nName: ' + name + '\n' + how);
       };
       if (d.booking && d.whatsapp) {
@@ -121,10 +160,40 @@
         bb.onclick = function (e) {
           e.preventDefault();
           if (!bd.value || !bt.value || !bp.value || !bn.value) { alert('Please fill in the date, time, people and your name.'); return; }
+          lead('booking', bn.value, bd.value + ' ' + bt.value + ', ' + bp.value + ' people', null);
           waSend('Hello ' + d.name + ', I would like to book a table.\nDate: ' + bd.value + '\nTime: ' + bt.value + '\nPeople: ' + bp.value + '\nName: ' + bn.value);
         };
         bc.appendChild(bb);
         wrap.appendChild(bc);
+      }
+      if (d.vouchers && d.vouchers.length && d.whatsapp) {
+        var vc = el('div', 'card'); vc.id = 'vouchers';
+        vc.appendChild(el('h2', '', 'Gift vouchers'));
+        vc.appendChild(el('div', 'muted', 'A perfect present. Choose an amount and we will send it to you.'));
+        var vr = el('div'); vr.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin-top:10px';
+        d.vouchers.forEach(function (v) {
+          var vb = el('button', '', money(v)); vb.style.cssText = 'border:2px solid var(--c);background:#fff;color:var(--c);padding:12px 20px;border-radius:12px;font-weight:800;font-size:16px;cursor:pointer';
+          vb.onclick = function () {
+            var who = prompt('Your name');
+            if (who === null) return;
+            var forWho = prompt('Who is it for? (name, optional)', '') || '';
+            lead('voucher', who, 'Gift voucher ' + money(v) + (forWho ? ' for ' + forWho : ''), v);
+            waSend('Hello ' + d.name + ', I would like a ' + money(v) + ' gift voucher' + (forWho ? ' for ' + forWho : '') + '.\nName: ' + who);
+          };
+          vr.appendChild(vb);
+        });
+        vc.appendChild(vr);
+        wrap.appendChild(vc);
+      }
+      if (d.articles && d.articles.length) {
+        var ac = el('div', 'card'); ac.id = 'articles';
+        ac.appendChild(el('h2', '', 'News and guides'));
+        d.articles.forEach(function (a) {
+          var al = el('a', '', a.title); al.href = 'site.html?s=' + encodeURIComponent(s) + '&a=' + encodeURIComponent(a.id);
+          al.style.cssText = 'display:block;padding:8px 0;color:var(--c);font-weight:600';
+          ac.appendChild(al);
+        });
+        wrap.appendChild(ac);
       }
       if (d.address) wrap.appendChild(card('Find us', d.address + (d.phone ? '\n' + d.phone : '')));
       if (d.website) { var ws = el('a', '', 'Visit our other website'); ws.href = d.website; ws.rel = 'noopener'; ws.target = '_blank'; var cc = el('div', 'card'); cc.appendChild(ws); wrap.appendChild(cc); }
