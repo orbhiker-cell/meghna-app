@@ -267,7 +267,7 @@ service cloud.firestore {
       // the business or its team add by hand.
       match /leads/{id} {
         function validLead(d) {
-          return d.keys().hasOnly(['name', 'phone', 'source', 'kind', 'note', 'value', 'stage', 'at', 'updatedAt'])
+          return d.keys().hasOnly(['name', 'phone', 'source', 'kind', 'note', 'value', 'stage', 'at', 'updatedAt', 'email', 'web', 'address', 'why'])
             && okString(d, 'name', 80) && okString(d, 'phone', 30) && okString(d, 'note', 1000)
             && (!('value' in d) || d.value == null || d.value is number)
             && d.stage in ['new', 'contacted', 'booked', 'won', 'lost'];
