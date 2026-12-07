@@ -2703,7 +2703,37 @@ async function gbpRates() {
   fxCache = { rates: j.rates, exp: Date.now() + 6 * 3600 * 1000 };
   return j.rates;
 }
-async function planQuote(u, planIn) {
+const YEARLY_DISCOUNT = 0.15; // 15% off when paying for a year
+const PLAN_FEATURES = {
+  basic: { tag: 'For one local business getting started', items: [
+    'Google Business Profile looked after, with weekly posts',
+    'AI replies to every Google review',
+    'Review QR card and one-tap review links',
+    'Weekly Local SEO check with 10 keywords',
+    'Listings check for your country',
+    'Monthly PDF report and alerts',
+  ] },
+  growth: { tag: 'For busy businesses that want more customers', items: [
+    'Everything in Basic',
+    'Facebook and Instagram posts made and published for you',
+    'Google Maps reach map with competitors (30 keywords)',
+    'Website check with a simple fix list',
+    'AI search visibility (ChatGPT, Gemini, Google AI)',
+    'Customer list, offers and loyalty by WhatsApp',
+    'Sales report from in-store and delivery apps',
+  ] },
+  pro: { tag: 'For multi-site businesses and fast growth', items: [
+    'Everything in Growth',
+    'AI PR: media list and ready-to-send pitches',
+    'Competitor watch and instant alerts',
+    'Search Console and Google Analytics reports',
+    'Your own report templates and branding',
+    'Use your own AI account (ChatGPT, Claude or Gemini)',
+    'Priority WhatsApp support',
+  ] },
+};
+
+async function planQuote(u, planIn, billing = 'month', forcePlan = false) {
   const plan = PLAN_NAMES[planIn] ? planIn : (PLAN_NAMES[u.plan] ? u.plan : 'basic');
   const iso = String(u.seoCountry || 'GB').toUpperCase();
   const book = (await db.collection('pricing').doc('plans').get()).data() || {};
@@ -2711,8 +2741,8 @@ async function planQuote(u, planIn) {
   // Price by service: if the owner set service prices, the client pays for the services they chose.
   const sp = book.services || {};
   const chosen = [...new Set(Array.isArray(u.services) ? u.services.map(String) : [])].filter((id) => typeof sp[id] === 'number' && sp[id] > 0);
-  const items = chosen.length ? chosen.map((id) => ({ id, gbp: sp[id] })) : null;
-  if (items) baseGbp = items.reduce((a, x) => a + x.gbp, 0);
+  const items = chosen.length && !forcePlan ? chosen.map((id) => ({ id, gbp: sp[id] })) : null;
+  if (items && !forcePlan) baseGbp = items.reduce((a, x) => a + x.gbp, 0);
   let currency = CURRENCY[iso] || (EURO.includes(iso) ? 'eur' : 'gbp');
   let rate = 1;
   if (currency !== 'gbp') {
@@ -2723,14 +2753,21 @@ async function planQuote(u, planIn) {
   const base = !items && typeof own === 'number' && currency !== 'gbp' ? own : baseGbp * rate;
   const f = feesFor(iso, currency);
   const pct = (f.card + f.fx) / 100;
+  const year = billing === 'year';
   let total = (base + f.fixed * rate) / (1 - pct); // so the fees are covered in full
+  if (year) total = total * 12 * (1 - YEARLY_DISCOUNT);
   total = WHOLE.includes(currency) ? Math.ceil(total) : Math.ceil(total * 100) / 100;
-  const baseShown = WHOLE.includes(currency) ? Math.round(base) : Math.round(base * 100) / 100;
+  const baseRaw = year ? base * 12 * (1 - YEARLY_DISCOUNT) : base;
+  const baseShown = WHOLE.includes(currency) ? Math.round(baseRaw) : Math.round(baseRaw * 100) / 100;
+  const monthlyTotal = (base + f.fixed * rate) / (1 - pct);
+  const perMonth = year ? (WHOLE.includes(currency) ? Math.ceil(total / 12) : Math.ceil((total / 12) * 100) / 100) : total;
+  const saving = year ? (WHOLE.includes(currency) ? Math.round(monthlyTotal * 12 - total) : Math.round((monthlyTotal * 12 - total) * 100) / 100) : 0;
   return {
     plan, planName: items ? `${items.length} service${items.length > 1 ? 's' : ''}` : `${PLAN_NAMES[plan]} plan`, currency,
     items: items ? items.map((x) => ({ id: x.id, price: WHOLE.includes(currency) ? Math.round(x.gbp * rate) : Math.round(x.gbp * rate * 100) / 100 })) : null, symbol: SYMBOL[currency] || `${currency.toUpperCase()} `,
     base: baseShown, fees: Math.round((total - baseShown) * 100) / 100, total, baseGbp,
-    cardPct: f.card, fxPct: f.fx,
+    cardPct: f.card, fxPct: f.fx, billing: year ? 'year' : 'month', perMonth, saving,
+    features: (PLAN_FEATURES[plan] || {}).items || [], tag: (PLAN_FEATURES[plan] || {}).tag || '',
   };
 }
 
@@ -2740,7 +2777,7 @@ functions.http('payQuote', async (req, res) => {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
   const x = await clientFor(req, res);
   if (!x) return;
-  try { return res.json(await planQuote(x.u, x.b.plan)); } catch (e) {
+  try { return res.json(await planQuote(x.u, x.b.plan, x.b.billing, x.b.forcePlan === true)); } catch (e) {
     console.error('payQuote', e.message);
     return res.status(500).json({ error: 'Could not work out the price.' });
   }
@@ -2758,15 +2795,15 @@ functions.http('payStart', async (req, res) => {
     return res.status(503).json({ error: 'Card payment is not switched on yet. Please tap "Ask on WhatsApp".' });
   }
   try {
-    const q = await planQuote(x.u, x.b.plan);
+    const q = await planQuote(x.u, x.b.plan, x.b.billing, x.b.forcePlan === true);
     const unit = WHOLE.includes(q.currency) ? q.total * 100 : Math.round(q.total * 100);
     const s = await stripeApi('checkout/sessions', {
       mode: 'subscription',
       'line_items[0][quantity]': '1',
       'line_items[0][price_data][currency]': q.currency,
       'line_items[0][price_data][unit_amount]': String(unit),
-      'line_items[0][price_data][recurring][interval]': 'month',
-      'line_items[0][price_data][product_data][name]': `Meghna Marketing: ${q.planName}`,
+      'line_items[0][price_data][recurring][interval]': q.billing,
+      'line_items[0][price_data][product_data][name]': `Meghna Marketing: ${q.planName}${q.billing === 'year' ? ' (yearly, 15% off)' : ''}`,
       'line_items[0][price_data][product_data][description]': `${q.symbol}${q.base} + ${q.symbol}${q.fees} card and currency fees`,
       client_reference_id: x.ref.id,
       'metadata[uid]': x.ref.id, 'metadata[plan]': q.plan,
@@ -2878,4 +2915,24 @@ functions.http('aiEngineSet', async (req, res) => {
   await db.collection('pricing').doc('ai').set({ provider, model, by: c.email, at: admin.firestore.FieldValue.serverTimestamp() });
   aiSettingsCache = null;
   return res.json({ ok: true, provider, model });
+});
+
+// Public plan list for the website (no sign-in): prices in pounds, features, yearly discount.
+functions.http('publicPlans', async (req, res) => {
+  aiUid = null;
+  res.set('Access-Control-Allow-Origin', '*');
+  res.set('Cache-Control', 'public, max-age=600');
+  if (req.method === 'OPTIONS') return res.status(204).send('');
+  try {
+    const book = (await db.collection('pricing').doc('plans').get()).data() || {};
+    const plans = ['basic', 'growth', 'pro'].map((p) => {
+      const gbp = typeof (book.base || {})[p] === 'number' ? book.base[p] : BASE_GBP[p];
+      return { id: p, name: PLAN_NAMES[p], tag: PLAN_FEATURES[p].tag, features: PLAN_FEATURES[p].items,
+        month: gbp, yearPerMonth: Math.round(gbp * (1 - YEARLY_DISCOUNT) * 100) / 100, year: Math.round(gbp * 12 * (1 - YEARLY_DISCOUNT) * 100) / 100 };
+    });
+    return res.json({ currency: 'GBP', symbol: '£', trialDays: TRIAL_DAYS, yearlyDiscount: YEARLY_DISCOUNT, plans });
+  } catch (e) {
+    console.error('publicPlans', e.message);
+    return res.status(500).json({ error: 'unavailable' });
+  }
 });
