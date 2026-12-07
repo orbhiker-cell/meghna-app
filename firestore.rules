@@ -55,13 +55,16 @@ service cloud.firestore {
                'seoRequested', 'seoReport', 'seoReportAt', 'assignedTo',
                'seoLastRun', 'seoData', 'seoAlerts', 'plan', 'paused', 'managed', 'businessType', 'postEvery', 'seoCountry', 'group',
                'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'onboardSeen', 'orderApps', 'metaPage', 'seoKeywordList', 'seoKeywordsAuto', 'prData', 'autoReport', 'siteAudit', 'listingsScan', 'stripeCustomer', 'stripeSub', 'pausedReason', 'aiOwn',
-               'contentLang', 'whatsappAlerts', 'liteMode', 'miniSite', 'referredBy'])
+               'contentLang', 'whatsappAlerts', 'liteMode', 'miniSite', 'referredBy', 'brandKit', 'autoBlog'])
+        && (!('brandKit' in d) || (d.brandKit is map && d.brandKit.keys().hasOnly(['logoUrl', 'color', 'tagline'])
+             && d.brandKit.get('logoUrl', '').size() <= 600 && d.brandKit.get('tagline', '').size() <= 120))
+        && (!('autoBlog' in d) || d.autoBlog is bool)
         && okString(d, 'name', 100)
         && okString(d, 'contentLang', 5)
         && okString(d, 'whatsappAlerts', 16)
         && okString(d, 'referredBy', 12)
         && (!('liteMode' in d) || d.liteMode is bool)
-        && (!('miniSite' in d) || (d.miniSite is map && d.miniSite.keys().hasOnly(['on', 'slug', 'about', 'hours', 'whatsapp', 'offer', 'photo', 'color', 'menu', 'orders', 'booking', 'currency'])
+        && (!('miniSite' in d) || (d.miniSite is map && d.miniSite.keys().hasOnly(['on', 'slug', 'about', 'hours', 'whatsapp', 'offer', 'photo', 'color', 'menu', 'orders', 'booking', 'currency', 'vouchers'])
              && (!('menu' in d.miniSite) || (d.miniSite.menu is list && d.miniSite.menu.size() <= 200))
              && d.miniSite.get('about', '').size() <= 800 && d.miniSite.get('hours', '').size() <= 400
              && d.miniSite.get('offer', '').size() <= 200 && d.miniSite.get('photo', '').size() <= 500
@@ -125,7 +128,7 @@ service cloud.firestore {
 
       // The team can set a client's language, WhatsApp alerts, lite mode and free website.
       allow update: if canWork(uid) && validUser(request.resource.data)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contentLang', 'whatsappAlerts', 'liteMode', 'miniSite']);
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contentLang', 'whatsappAlerts', 'liteMode', 'miniSite', 'brandKit', 'autoBlog']);
 
       // The team can switch the automatic monthly report on or off.
       allow update: if canWork(uid)
@@ -258,6 +261,28 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['optedOut', 'name', 'phone', 'email', 'birthday', 'stamps'])
           && (!('stamps' in request.resource.data) || (request.resource.data.stamps is int && request.resource.data.stamps >= 0));
         allow delete: if isOwner(uid) || canWork(uid);
+      }
+
+      // Leads inbox: website orders/bookings (added by the server) and enquiries
+      // the business or its team add by hand.
+      match /leads/{id} {
+        function validLead(d) {
+          return d.keys().hasOnly(['name', 'phone', 'source', 'kind', 'note', 'value', 'stage', 'at', 'updatedAt'])
+            && okString(d, 'name', 80) && okString(d, 'phone', 30) && okString(d, 'note', 1000)
+            && (!('value' in d) || d.value == null || d.value is number)
+            && d.stage in ['new', 'contacted', 'booked', 'won', 'lost'];
+        }
+        allow read, delete: if isOwner(uid) || canWork(uid);
+        allow create, update: if (isOwner(uid) || canWork(uid)) && validLead(request.resource.data);
+      }
+
+      // Website articles: written by the server, edited and published by the business.
+      match /articles/{id} {
+        allow read, delete: if isOwner(uid) || canWork(uid);
+        allow update: if (isOwner(uid) || canWork(uid))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'body', 'status'])
+          && request.resource.data.status in ['draft', 'published']
+          && okString(request.resource.data, 'title', 140) && okString(request.resource.data, 'body', 20000);
       }
 
       // Monthly results the team enters for each service.
