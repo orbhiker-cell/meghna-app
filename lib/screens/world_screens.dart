@@ -230,6 +230,7 @@ class _MiniSiteCardState extends State<MiniSiteCard> {
       final old = (d['miniSite'] as Map?) ?? const {};
       await _user(widget.uid).update({
         'miniSite': {
+          ...Map<String, dynamic>.from(old),
           'on': on,
           'slug': '${old['slug'] ?? ''}'.isNotEmpty ? old['slug'] : _slugFor(d),
           'about': _about.text.trim(),
@@ -298,6 +299,11 @@ class _MiniSiteCardState extends State<MiniSiteCard> {
                   onPressed: _busy ? null : () => _save(d, true),
                   icon: const Icon(Icons.publish),
                   label: Text(on ? 'Update website' : 'Publish website'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => openPage(context, 'Menu, orders and bookings', MenuEditorScreen(uid: widget.uid)),
+                  icon: const Icon(Icons.restaurant_menu),
+                  label: const Text('Menu, orders and bookings'),
                 ),
                 if (on) ...[
                   OutlinedButton.icon(
