@@ -3037,6 +3037,23 @@ functions.http('publicPlans', async (req, res) => {
   }
 });
 
+// Which business owns a free-website address. The /slugs registry decides;
+// older sites without a registry entry are claimed by their only owner.
+async function siteOwner(slug) {
+  const reg = await db.collection('slugs').doc(slug).get();
+  if (reg.exists) {
+    const d = await db.collection('users').doc(String(reg.get('uid') || '')).get();
+    return d.exists && (d.get('miniSite') || {}).slug === slug ? d : null;
+  }
+  const q = await db.collection('users').where('miniSite.slug', '==', slug).limit(2).get();
+  if (q.size !== 1) {
+    if (q.size > 1) console.error('slug used by more than one account', slug);
+    return null;
+  }
+  await db.collection('slugs').doc(slug).create({ uid: q.docs[0].id, at: admin.firestore.FieldValue.serverTimestamp() }).catch(() => {});
+  return q.docs[0];
+}
+
 // ===================== Free one-page website =====================
 // Public data for meghna-marketing.web.app/site.html?s=<slug> (only what is on Google anyway).
 functions.http('publicSite', async (req, res) => {
@@ -3047,8 +3064,7 @@ functions.http('publicSite', async (req, res) => {
   const slug = String(req.query.s || '').toLowerCase();
   if (!/^[a-z0-9-]{3,60}$/.test(slug)) return res.status(400).json({ error: 'bad' });
   try {
-    const q = await db.collection('users').where('miniSite.slug', '==', slug).limit(1).get();
-    const d = q.docs[0];
+    const d = await siteOwner(slug);
     const u = d ? d.data() : null;
     if (!u || !u.miniSite || u.miniSite.on !== true || u.paused === true) return res.status(404).json({ error: 'not found' });
     const sd = u.seoData || {};
@@ -3227,8 +3243,7 @@ functions.http('siteLead', async (req, res) => {
   const ip = String(req.get('x-forwarded-for') || req.ip || '').split(',')[0].trim();
   if (!(await underLimit(`lead_${ip}`, 20))) return res.status(429).json({ error: 'busy' });
   try {
-    const q = await db.collection('users').where('miniSite.slug', '==', slug).limit(1).get();
-    const d = q.docs[0];
+    const d = await siteOwner(slug);
     if (!d || !(d.get('miniSite') || {}).on) return res.status(404).json({ error: 'not found' });
     if (!(await underLimit(`leads_${d.id}`, 300))) return res.status(429).json({ error: 'busy' });
     const value = typeof b.value === 'number' && b.value >= 0 && b.value < 1e7 ? Math.round(b.value * 100) / 100 : null;
