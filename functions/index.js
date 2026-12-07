@@ -3042,6 +3042,11 @@ functions.http('publicSite', async (req, res) => {
       whatsapp: String(ms.whatsapp || '').replace(/[^0-9]/g, ''), color: String(ms.color || '7A2E0E').replace(/[^0-9A-Fa-f]/g, '').slice(0, 6),
       photo: /^https:\/\//.test(String(ms.photo || '')) ? String(ms.photo) : '',
       offer: String(ms.offer || '').slice(0, 200), lang: String(u.contentLang || 'en'),
+      menu: (Array.isArray(ms.menu) ? ms.menu : []).slice(0, 200).map((m) => ({
+        name: String(m.name || '').slice(0, 80), price: typeof m.price === 'number' ? m.price : null,
+        desc: String(m.desc || '').slice(0, 160), cat: String(m.cat || '').slice(0, 40),
+      })).filter((m) => m.name),
+      orders: ms.orders === true, booking: ms.booking === true, currency: String(ms.currency || '').slice(0, 6),
     });
   } catch (e) {
     console.error('publicSite', e.message);
@@ -3066,5 +3071,112 @@ functions.http('agentStats', async (req, res) => {
   } catch (e) {
     console.error('agentStats', e.message);
     return res.status(500).json({ error: 'unavailable' });
+  }
+});
+
+// ===================== AI assistant in the app =====================
+// The client asks in their own words; the answer uses their real results.
+async function assistantContext(ref, u) {
+  const d = u.seoData || {};
+  const seo = {};
+  for (const k of ['name', 'kind', 'address', 'rating', 'reviews', 'mapScore', 'profileScore', 'website', 'keywordRanks', 'alerts', 'tips', 'competitors']) {
+    if (d[k] !== undefined) seo[k] = d[k];
+  }
+  if (Array.isArray(seo.competitors)) seo.competitors = seo.competitors.slice(0, 6).map((c) => ({ name: c.name, rating: c.rating, reviews: c.reviews, top3Spots: c.spots, you: c.you }));
+  const month = new Date().toISOString().slice(0, 7);
+  const [sum, alerts, posts] = await Promise.all([
+    monthSummary(ref, u, month).catch(() => null),
+    ref.collection('alerts').orderBy('at', 'desc').limit(6).get().then((q) => q.docs.map((x) => x.get('text'))).catch(() => []),
+    ref.collection('posts').where('date', '>=', new Date().toISOString().slice(0, 10)).limit(8).get()
+      .then((q) => q.docs.map((x) => ({ date: x.get('date'), topic: x.get('topic'), status: x.get('status') }))).catch(() => []),
+  ]);
+  const ctx = {
+    business: u.seoBusiness || u.name, area: u.seoArea, type: u.businessType, country: u.seoCountry,
+    services: u.services, keywords: u.seoKeywordList, localSeo: seo, thisMonth: sum,
+    websiteCheck: u.siteAudit ? { score: u.siteAudit.score, toFix: (u.siteAudit.checks || []).filter((c) => !c.ok).map((c) => c.name) } : null,
+    listings: u.listingsScan || null, aiPr: u.prData ? { mentions: (u.prData.mentions || []).length } : null,
+    recentAlerts: alerts, upcomingPosts: posts,
+  };
+  return JSON.stringify(ctx).slice(0, 9000);
+}
+
+functions.http('assistant', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  if (!(await underLimit(`asst_${x.ref.id}`, 60))) return res.status(429).json({ error: 'That is a lot of questions today. Please ask again tomorrow.' });
+  const msgs = (Array.isArray(x.b.messages) ? x.b.messages : []).slice(-12)
+    .map((m) => ({ role: m.role === 'ai' ? 'Assistant' : 'Owner', text: String(m.text || '').slice(0, 1500) }))
+    .filter((m) => m.text);
+  if (!msgs.length || msgs[msgs.length - 1].role !== 'Owner') return res.status(400).json({ error: 'Ask a question.' });
+  try {
+    const ctx = await assistantContext(x.ref, x.u);
+    const prompt = 'You are the friendly marketing assistant inside the Meghna Marketing app, helping a local business owner. ' +
+      'Answer in the same language the owner writes in. Be short, clear and practical: plain words, no jargon, ' +
+      'small steps they can do today. Use only the facts in the data below; if something is not there, say so and suggest how to find out. ' +
+      'You can write posts, captions, review replies, offers, WhatsApp messages and ideas when asked. Never invent numbers.\n\n' +
+      `Business data (JSON):\n${ctx}\n\nConversation:\n${msgs.map((m) => `${m.role}: ${m.text}`).join('\n')}\nAssistant:`;
+    const { text } = await gemini(prompt, { temperature: 0.6, maxTokens: 1500 });
+    return res.json({ reply: text.replace(/^Assistant:\s*/i, '') });
+  } catch (e) {
+    console.error('assistant', e.message);
+    return res.status(500).json({ error: 'The assistant could not answer right now. Please try again.' });
+  }
+});
+
+// ===================== Read a menu from a photo =====================
+functions.http('menuRead', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  const img = String(x.b.image || '');
+  const mime = /^image\/(jpeg|png|webp)$/.test(String(x.b.mime || '')) ? x.b.mime : 'image/jpeg';
+  if (img.length < 1000 || img.length > 6000000 || !/^[A-Za-z0-9+/=]+$/.test(img.slice(0, 200))) return res.status(400).json({ error: 'Please choose a clear photo of the menu.' });
+  if (!(await underLimit(`menu_${x.ref.id}`, 15))) return res.status(429).json({ error: 'Please try again tomorrow.' });
+  try {
+    const url = `https://aiplatform.googleapis.com/v1/projects/${cachedProject || (await token(), cachedProject)}/locations/global/publishers/google/models/${AI_MODEL}:generateContent`;
+    const prompt = 'Read this menu or price list photo. List every item with its price. ' +
+      'Reply with a JSON array only: [{"name":"...","price":12.5,"desc":"short description or empty","cat":"section name or empty"}]. ' +
+      'price is a number without currency symbols, or null if not shown. Keep names exactly as written.';
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ inlineData: { mimeType: mime, data: img } }, { text: prompt }] }],
+        generationConfig: { temperature: 0.1, maxOutputTokens: 8192, responseMimeType: 'application/json' } }),
+    });
+    if (!r.ok) throw new Error(`AI ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    const j = await r.json();
+    const text = ((((j.candidates || [])[0] || {}).content || {}).parts || []).map((q) => q.text || '').join('');
+    const items = jsonList(text).filter((m) => m && m.name).slice(0, 200).map((m) => ({
+      name: String(m.name).slice(0, 80), price: typeof m.price === 'number' ? m.price : (parseFloat(m.price) || null),
+      desc: String(m.desc || '').slice(0, 160), cat: String(m.cat || '').slice(0, 40),
+    }));
+    return res.json({ items });
+  } catch (e) {
+    console.error('menuRead', e.message);
+    return res.status(500).json({ error: 'Could not read that photo. Try a brighter, straight-on photo.' });
+  }
+});
+
+// ===================== Poster words =====================
+functions.http('posterText', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  if (!(await underLimit(`poster_${x.ref.id}`, 40))) return res.status(429).json({ error: 'Please try again tomorrow.' });
+  const about = String(x.b.about || '').slice(0, 300);
+  try {
+    const { text } = await gemini(`Write words for a social media poster for ${x.u.seoBusiness || 'a local business'} (${x.u.businessType || 'local business'}). ` +
+      `It is about: ${about || 'a special offer this week'}. ` +
+      'Reply with JSON only: {"headline":"max 5 words, punchy","sub":"max 12 words","cta":"max 4 words, e.g. Order now"}.', { temperature: 0.9, maxTokens: 300, json: true });
+    const m = text.match(/\{[\s\S]*\}/);
+    const o = m ? JSON.parse(m[0]) : {};
+    return res.json({ headline: String(o.headline || '').slice(0, 60), sub: String(o.sub || '').slice(0, 120), cta: String(o.cta || '').slice(0, 40) });
+  } catch (e) {
+    console.error('posterText', e.message);
+    return res.status(500).json({ error: 'Could not write poster words right now.' });
   }
 });
