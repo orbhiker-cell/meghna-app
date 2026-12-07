@@ -2712,6 +2712,20 @@ async function siteAuditFor(ref, u) {
     const statuses = await Promise.all(links.map(head));
     const broken = links.filter((_, i) => statuses[i] >= 400);
     add('No broken links', !broken.length, `Broken link${broken.length > 1 ? 's' : ''}: ${broken.slice(0, 3).map((h) => h.replace(origin, '') || '/').join(', ')}. Fix or remove them.`, 1);
+    // Text a visitor actually sees (scripts, styles and noscript removed).
+    const seen = html.replace(/<(script|style|noscript|svg|template)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ')
+      .replace(/<[^>]+>/g, ' ').replace(/&nbsp;|&#160;/g, ' ').replace(/\s+/g, ' ');
+    const rawLinks = [...new Set((seen.match(/https?:\/\/[^\s"'<>]{12,}/g) || []))];
+    add('No web addresses showing as text', !rawLinks.length,
+      `Visitors can see raw web address${rawLinks.length > 1 ? 'es' : ''} on the page (e.g. ${rawLinks[0] ? rawLinks[0].slice(0, 60) : ''}). Hide ${rawLinks.length > 1 ? 'them' : 'it'} or turn ${rawLinks.length > 1 ? 'them' : 'it'} into proper buttons.`, 1);
+    const offers = [...new Set((seen.match(/\b\d{1,2}\s?%\s?off\b/gi) || []).map((o) => o.replace(/\s/g, '').toLowerCase()))];
+    add('One clear offer', offers.length <= 1,
+      `The page shows different offers (${offers.join(', ')}). Pick one and add short terms so customers aren't confused.`, 1);
+    const anchors = [...html.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/gi)].map((m) => m[1].replace(/<[^>]+>/g, ' ')).join(' | ');
+    add('Book, order or call button', /\b(book|reserve|order|call|enquire|get a quote|buy)\b/i.test(anchors) || /href=["']tel:/i.test(html),
+      'Add a clear button near the top: Book a table, Order online or Call us. Most visitors decide in seconds.', 1);
+    add('Opening hours on the page', /opening hours|open(ing)? times|\b(mon|tue|wed|thu|fri|sat|sun)[a-z]*\b[^.]{0,30}\d{1,2}(:\d{2})?\s*(am|pm)/i.test(seen),
+      'Show your opening hours on the home page, the same as on Google.', 1);
     void robots; void low;
   }
   let speed = null, lcp = '';
@@ -3229,6 +3243,73 @@ functions.http('siteLead', async (req, res) => {
   } catch (e) {
     console.error('siteLead', e.message);
     return res.status(500).json({ error: 'unavailable' });
+  }
+});
+
+// ===================== Company lead finder =====================
+// Finds nearby organisations that could book team dinners, parties or catering,
+// with only the contact details shown on public pages, and saves them as enquiries.
+const FINDER_TYPES = {
+  offices: 'offices and companies (law firms, accountants, agencies, tech and media companies)',
+  schools: 'schools, colleges and universities (staff, parents’ associations)',
+  medical: 'hospitals, clinics, dental and GP practices',
+  property: 'estate agents and property companies',
+  venues: 'theatres, studios, gyms, hotels and event venues',
+  community: 'temples, churches, mosques, community and cultural groups, charities',
+};
+const ROLE_MAIL = /^(info|office|hello|enquiries|enquiry|contact|admin|reception|events|bookings|booking|mail|team|general|studio|sales|lettings|accounts|hr|catering|frontdesk|marketing|pca|[a-z]{0,12}(office|events|enquiries|info|admin))@/i;
+functions.http('findLeads', async (req, res) => {
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  if (planBlock(res, x, 'customers')) return;
+  if (!(await underLimit(`finder_${x.ref.id}`, 6))) return res.status(429).json({ error: 'You can search 6 times a day. Please try tomorrow.' });
+  const kind = FINDER_TYPES[x.b.kind] ? x.b.kind : 'offices';
+  const d = x.u.seoData || {};
+  const near = String(x.b.area || d.address || x.u.seoArea || '').trim().slice(0, 160);
+  if (!near) return res.status(400).json({ error: 'Add your address in Local SEO first, or type an area.' });
+  const miles = Math.max(0.5, Math.min(5, Number(x.b.miles) || 1.5));
+  const biz = String(x.u.seoBusiness || d.name || 'our business').slice(0, 80);
+  const prompt = `Search the web and list up to 20 real ${FINDER_TYPES[kind]} within about ${miles} miles of ${near}. ` +
+    `They are possible customers for team meals, parties and catering from ${biz} (${x.u.businessType || 'a local business'}). ` +
+    'For each, give ONLY details you saw on a public web page (their own site, a register, a directory). ' +
+    'Never guess or build an email address; leave it empty if you did not see it written. Prefer general addresses like info@ or office@. ' +
+    'Reply with a JSON array only, no other text: ' +
+    '[{"name":"","type":"","address":"","phone":"","email":"","website":"","why":"one short reason they could book, e.g. 200 staff, 5 minutes walk"}]';
+  try {
+    const { text } = await geminiCore(prompt, { search: true, temperature: 0.2, maxTokens: 6000 });
+    const m = text.match(/\[[\s\S]*\]/);
+    let rows = [];
+    try { rows = m ? JSON.parse(m[0]) : []; } catch (_) { rows = []; }
+    if (!Array.isArray(rows) || !rows.length) return res.json({ ok: true, added: 0, found: 0 });
+    const have = new Set((await x.ref.collection('leads').limit(1000).get()).docs.map((l) => String(l.get('name') || '').trim().toLowerCase()));
+    const s = (v, n) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, n);
+    let added = 0, withEmail = 0;
+    const batch = db.batch();
+    for (const r of rows.slice(0, 25)) {
+      const name = s(r.name, 80);
+      if (!name || have.has(name.toLowerCase())) continue;
+      have.add(name.toLowerCase());
+      let email = s(r.email, 120).toLowerCase();
+      // Only general role addresses; never a named person's mailbox.
+      if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(email) || !ROLE_MAIL.test(email)) email = '';
+      let web = s(r.website, 200);
+      if (web && !/^https?:\/\//i.test(web)) web = `https://${web}`;
+      if (email) withEmail++;
+      batch.set(x.ref.collection('leads').doc(), {
+        name, phone: s(r.phone, 30), email, web, address: s(r.address, 160), why: s(r.why, 200),
+        source: 'finder', kind: kind, note: s(r.type, 100), value: null, stage: 'new',
+        at: admin.firestore.FieldValue.serverTimestamp(), updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      added++;
+    }
+    if (added) await batch.commit();
+    await logActivity(x.ref, `Lead finder: ${added} new ${kind} near ${near.split(',')[0]} (${withEmail} with email).`);
+    return res.json({ ok: true, added, found: rows.length, withEmail });
+  } catch (e) {
+    console.error('findLeads', e.message);
+    return res.status(500).json({ error: 'Could not search right now. Please try again later.' });
   }
 });
 
