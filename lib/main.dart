@@ -228,6 +228,8 @@ final List<AppSection> sections = [
   AppSection('Competitors', Icons.leaderboard_outlined,
       (_) => const PlanGate(feature: 'competitors', child: CompetitorWatchScreen())),
   AppSection('Ask AI', Icons.auto_awesome, (_) => const AssistantScreen()),
+  AppSection('Leads', Icons.inbox_outlined, (_) => const LeadsScreen()),
+  AppSection('Articles', Icons.article_outlined, (_) => const ArticlesScreen()),
   AppSection('Posters', Icons.photo_filter_outlined, (_) => const PosterMakerScreen()),
   AppSection('Plans', Icons.workspace_premium_outlined, (_) => const PlansScreen()),
   AppSection('Agents', Icons.groups_2_outlined, (_) => const AgentsScreen()),
@@ -287,6 +289,8 @@ const clientSections = {
   'Plans',
   'Ask AI',
   'Posters',
+  'Leads',
+  'Articles',
 };
 
 /// Team members (managers and staff) work on clients from Customers.
