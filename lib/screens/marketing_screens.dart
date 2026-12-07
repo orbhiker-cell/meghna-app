@@ -5404,6 +5404,7 @@ class KeywordsEditor extends StatefulWidget {
 
 class _KeywordsEditorState extends State<KeywordsEditor> {
   List<String>? _list; // local copy being edited
+  int _max = maxKeywords; // 10 on the Basic plan, 30 otherwise
   bool _dirty = false, _busy = false, _asking = false;
   final _add = TextEditingController();
   List<String> _ideas = [];
@@ -5419,7 +5420,7 @@ class _KeywordsEditorState extends State<KeywordsEditor> {
     final parts = _add.text.split(',').map((s) => s.trim().toLowerCase()).where((s) => s.length > 1);
     setState(() {
       for (final p in parts) {
-        if (_list!.length >= maxKeywords) break;
+        if (_list!.length >= _max) break;
         if (!_list!.any((x) => x.toLowerCase() == p)) _list!.add(p.length > 60 ? p.substring(0, 60) : p);
       }
       _add.clear();
@@ -5456,7 +5457,7 @@ class _KeywordsEditorState extends State<KeywordsEditor> {
     try {
       final main = l.take(4).join(', ');
       await _user(widget.uid).set({
-        'seoKeywordList': l.take(maxKeywords).toList(),
+        'seoKeywordList': l.take(_max).toList(),
         'seoKeywords': main.length > 200 ? main.substring(0, 200) : main,
         'seoKeywordsAuto': false,
       }, SetOptions(merge: true));
@@ -5478,6 +5479,7 @@ class _KeywordsEditorState extends State<KeywordsEditor> {
       stream: _user(widget.uid).snapshots(),
       builder: (context, snap) {
         final d = snap.data?.data() ?? const <String, dynamic>{};
+        _max = planAllows(d, 'reachMap') ? maxKeywords : minKeywords;
         if (snap.hasData && (_list == null || !_dirty)) _list = keywordsOf(d);
         final list = _list ?? const <String>[];
         final ranks = {
@@ -5493,7 +5495,7 @@ class _KeywordsEditorState extends State<KeywordsEditor> {
                 const Icon(Icons.key),
                 const SizedBox(width: 8),
                 Expanded(child: Text('Search keywords', style: t.titleMedium)),
-                Text('${list.length} / $maxKeywords', style: t.labelMedium?.copyWith(color: short ? cs.error : null)),
+                Text('${list.length} / $_max', style: t.labelMedium?.copyWith(color: short ? cs.error : null)),
               ]),
               const SizedBox(height: 4),
               Text(
@@ -5540,7 +5542,7 @@ class _KeywordsEditorState extends State<KeywordsEditor> {
                 Expanded(
                   child: TextField(
                     controller: _add,
-                    enabled: list.length < maxKeywords,
+                    enabled: list.length < _max,
                     decoration: const InputDecoration(
                         labelText: 'Add keywords', hintText: 'e.g. indian restaurant near me, best biryani',
                         border: OutlineInputBorder(), isDense: true),
@@ -5553,7 +5555,7 @@ class _KeywordsEditorState extends State<KeywordsEditor> {
               const SizedBox(height: 8),
               Wrap(spacing: 8, runSpacing: 8, children: [
                 OutlinedButton.icon(
-                  onPressed: _asking || list.length >= maxKeywords ? null : _suggest,
+                  onPressed: _asking || list.length >= _max ? null : _suggest,
                   icon: const Icon(Icons.auto_awesome),
                   label: Text(_asking ? 'Thinking…' : 'Suggest with AI'),
                 ),
@@ -5581,7 +5583,7 @@ class _KeywordsEditorState extends State<KeywordsEditor> {
                       ? null
                       : () => setState(() {
                             for (final k in _picked) {
-                              if (_list!.length < maxKeywords && !_list!.any((x) => x.toLowerCase() == k.toLowerCase())) {
+                              if (_list!.length < _max && !_list!.any((x) => x.toLowerCase() == k.toLowerCase())) {
                                 _list!.add(k);
                               }
                             }
@@ -6651,6 +6653,69 @@ class _PlansScreenState extends State<PlansScreen> {
             ),
           ),
         ]);
+      },
+    );
+  }
+}
+
+
+// ===================== What each plan includes =====================
+// During the free trial everything is on. On a paid plan, features above the
+// plan show an upgrade card instead. The team always sees everything.
+const _planRank = {'basic': 1, 'growth': 2, 'pro': 3};
+const featurePlan = {
+  'social': 'growth', 'reachMap': 'growth', 'website': 'growth', 'aiSearch': 'growth',
+  'customers': 'growth', 'sales': 'growth',
+  'aiPr': 'pro', 'competitors': 'pro', 'searchConsole': 'pro', 'ownAi': 'pro',
+};
+const _featureNames = {
+  'social': 'Social media posting', 'reachMap': 'Google Maps reach map', 'website': 'Website check and tools',
+  'aiSearch': 'AI search visibility', 'customers': 'Customer list, offers and campaigns', 'sales': 'Sales report and online orders',
+  'aiPr': 'AI PR', 'competitors': 'Competitor watch', 'searchConsole': 'Search Console and Analytics reports',
+  'ownAi': 'Your own AI account',
+};
+
+bool planAllows(Map<String, dynamic>? u, String feature) {
+  if (u == null || u['paid'] != true) return true;
+  return (_planRank['${u['plan']}'] ?? 1) >= (_planRank[featurePlan[feature]] ?? 1);
+}
+
+/// Shows [child] when the client's plan includes [feature], otherwise an upgrade card.
+class PlanGate extends StatelessWidget {
+  const PlanGate({super.key, required this.feature, required this.child, this.compact = false});
+  final String feature;
+  final Widget child;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isStaffSide || _me().isEmpty) return child;
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(_me()).snapshots(),
+      builder: (context, snap) {
+        if (!snap.hasData) return compact ? const SizedBox.shrink() : const Center(child: CircularProgressIndicator());
+        if (planAllows(snap.data!.data(), feature)) return child;
+        final need = featurePlan[feature] == 'pro' ? 'Pro' : 'Growth';
+        final card = Card(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.lock_outline, size: compact ? 28 : 44, color: Theme.of(context).colorScheme.primary),
+              const SizedBox(height: 8),
+              Text(_featureNames[feature] ?? 'This feature',
+                  style: Theme.of(context).textTheme.titleMedium, textAlign: TextAlign.center),
+              const SizedBox(height: 4),
+              Text('Included in the $need plan. Upgrade to switch it on straight away.', textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: () => openPage(context, 'Plans', const PlansScreen()),
+                icon: const Icon(Icons.workspace_premium_outlined),
+                label: Text('Upgrade to $need'),
+              ),
+            ]),
+          ),
+        );
+        return compact ? card : Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 460), child: Padding(padding: const EdgeInsets.all(16), child: card)));
       },
     );
   }

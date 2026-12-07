@@ -8,7 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
 import 'services_screen.dart' show adminEmail;
-import 'growth_screens.dart' show OrderAppsCard, OwnAiCard;
+import 'growth_screens.dart' show OrderAppsCard, OwnAiCard, PlanGate;
 
 /// One account a client connects so Meghna Marketing can run their marketing.
 class ConnectPlatform {
@@ -349,7 +349,7 @@ class _ConnectAccountsScreenState extends State<ConnectAccountsScreen> {
           const SizedBox(height: 8),
           OrderAppsCard(uid: FirebaseAuth.instance.currentUser!.uid),
           const SizedBox(height: 8),
-          OwnAiCard(uid: FirebaseAuth.instance.currentUser!.uid),
+          PlanGate(feature: 'ownAi', compact: true, child: OwnAiCard(uid: FirebaseAuth.instance.currentUser!.uid)),
         ],
         const SizedBox(height: 4),
         Text('Or connect each account by hand:', style: t.bodySmall),
