@@ -9,7 +9,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:http/http.dart' as http;
 import 'connected_screens.dart' show MarkdownView;
 import 'countries.dart';
-import 'growth_screens.dart' show KeywordsEditor, PlanGate;
+import 'growth_screens.dart' show KeywordsEditor, PlanGate, LiteGate;
 
 const backendUrl =
     'https://europe-west2-meghna-marketing.cloudfunctions.net/localSeo';
@@ -307,7 +307,7 @@ class _SeoHeatmapState extends State<SeoHeatmap> {
             ]),
             const Divider(height: 28),
             if (widget.data['center'] is Map)
-              PlanGate(feature: 'reachMap', compact: true, child: SeoReachMap(data: widget.data, keyword: k))
+              PlanGate(feature: 'reachMap', compact: true, child: LiteGate(child: SeoReachMap(data: widget.data, keyword: k)))
             else
               Text('The reach map with competitors appears after the next check.', style: t.bodySmall),
           ],

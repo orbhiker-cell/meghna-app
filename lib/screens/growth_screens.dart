@@ -13,6 +13,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/language.dart';
 import '../services/team.dart';
@@ -22,6 +23,7 @@ import 'countries.dart' show countryByIso, guessCountryIso, showCountryPicker;
 import 'package:file_picker/file_picker.dart';
 
 part 'marketing_screens.dart';
+part 'world_screens.dart';
 
 const _api = 'https://europe-west2-meghna-marketing.cloudfunctions.net';
 
@@ -818,7 +820,9 @@ class _PostEditorState extends State<_PostEditor> {
   Future<void> _pickPhoto() async {
     try {
       final f = await ImagePicker().pickImage(
-          source: ImageSource.gallery, maxWidth: 1600, imageQuality: 85);
+          source: ImageSource.gallery,
+          maxWidth: liteMode.value ? 1080 : 1600,
+          imageQuality: liteMode.value ? 60 : 85);
       if (f == null) return;
       setState(() => _busy = true);
       final bytes = await f.readAsBytes();
@@ -2391,15 +2395,15 @@ const _globalDirs = <(String, String, String, bool, String)>[
 const _countryDirs = <String, List<(String, String, String, bool, String)>>{
   'GB': [('yelp', 'Yelp', 'yelp.co.uk', false, 'https://biz.yelp.co.uk/'), ('yell', 'Yell', 'yell.com', false, 'https://www.yell.com/free-listing/'), ('thomson', 'Thomson Local', 'thomsonlocal.com', false, 'https://www.thomsonlocal.com/'), ('nextdoor', 'Nextdoor', 'nextdoor.co.uk', false, 'https://business.nextdoor.com/'), ('cylex', 'Cylex UK', 'cylex-uk.co.uk', false, 'https://www.cylex-uk.co.uk/'), ('hotfrog', 'Hotfrog', 'hotfrog.co.uk', false, 'https://www.hotfrog.co.uk/'), ('freeindex', 'FreeIndex', 'freeindex.co.uk', false, 'https://www.freeindex.co.uk/'), ('scoot', 'Scoot', 'scoot.co.uk', false, 'https://www.scoot.co.uk/'), ('192', '192.com', '192.com', false, 'https://www.192.com/'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/gb/en/'), ('deliveroo', 'Deliveroo', 'deliveroo.co.uk', true, 'https://restaurants.deliveroo.com/en-gb/'), ('justeat', 'Just Eat', 'just-eat.co.uk', true, 'https://restaurants.just-eat.co.uk/')],
   'IE': [('yelp', 'Yelp', 'yelp.ie', false, 'https://biz.yelp.ie/'), ('goldenpages', 'Golden Pages', 'goldenpages.ie', false, 'https://www.goldenpages.ie/'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/ie/en/'), ('deliveroo', 'Deliveroo', 'deliveroo.ie', true, 'https://restaurants.deliveroo.com/en-ie/'), ('justeat', 'Just Eat', 'just-eat.ie', true, 'https://restaurants.just-eat.ie/')],
-  'IN': [('justdial', 'Justdial', 'justdial.com', false, 'https://www.justdial.com/Free-Listing'), ('sulekha', 'Sulekha', 'sulekha.com', false, 'https://www.sulekha.com/'), ('indiamart', 'IndiaMART', 'indiamart.com', false, 'https://seller.indiamart.com/'), ('magicpin', 'magicpin', 'magicpin.in', false, 'https://www.magicpin.in/'), ('zomato', 'Zomato', 'zomato.com', true, 'https://www.zomato.com/partner-with-us'), ('swiggy', 'Swiggy', 'swiggy.com', true, 'https://partner.swiggy.com/')],
+  'IN': [('justdial', 'Justdial', 'justdial.com', false, 'https://www.justdial.com/Free-Listing'), ('sulekha', 'Sulekha', 'sulekha.com', false, 'https://www.sulekha.com/'), ('indiamart', 'IndiaMART', 'indiamart.com', false, 'https://seller.indiamart.com/'), ('magicpin', 'magicpin', 'magicpin.in', false, 'https://www.magicpin.in/'), ('zomato', 'Zomato', 'zomato.com', true, 'https://www.zomato.com/partner-with-us'), ('swiggy', 'Swiggy', 'swiggy.com', true, 'https://partner.swiggy.com/'), ('ondc', 'ONDC (Paytm, Magicpin and more)', 'ondc.org', false, 'https://ondc.org/'), ('amazonin', 'Amazon India', 'amazon.in', false, 'https://sell.amazon.in/'), ('flipkart', 'Flipkart', 'flipkart.com', false, 'https://seller.flipkart.com/')],
   'US': [('yelp', 'Yelp', 'yelp.com', false, 'https://biz.yelp.com/'), ('bbb', 'Better Business Bureau', 'bbb.org', false, 'https://www.bbb.org/get-accredited'), ('yellowpages', 'Yellow Pages', 'yellowpages.com', false, 'https://www.yellowpages.com/'), ('nextdoor', 'Nextdoor', 'nextdoor.com', false, 'https://business.nextdoor.com/'), ('opentable', 'OpenTable', 'opentable.com', true, 'https://restaurant.opentable.com/'), ('doordash', 'DoorDash', 'doordash.com', true, 'https://get.doordash.com/'), ('grubhub', 'Grubhub', 'grubhub.com', true, 'https://get.grubhub.com/'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/us/en/')],
   'CA': [('yelp', 'Yelp', 'yelp.ca', false, 'https://biz.yelp.ca/'), ('yellowpages', 'Yellow Pages Canada', 'yellowpages.ca', false, 'https://www.yellowpages.ca/'), ('bbb', 'Better Business Bureau', 'bbb.org', false, 'https://www.bbb.org/get-accredited'), ('doordash', 'DoorDash', 'doordash.com', true, 'https://get.doordash.com/en-ca'), ('skip', 'SkipTheDishes', 'skipthedishes.com', true, 'https://www.skipthedishes.com/'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/ca/en/')],
   'AU': [('yelp', 'Yelp', 'yelp.com.au', false, 'https://biz.yelp.com.au/'), ('yellowpages', 'Yellow (Australia)', 'yellowpages.com.au', false, 'https://www.yellow.com.au/'), ('truelocal', 'True Local', 'truelocal.com.au', false, 'https://www.truelocal.com.au/'), ('menulog', 'Menulog', 'menulog.com.au', true, 'https://www.menulog.com.au/'), ('doordash', 'DoorDash', 'doordash.com', true, 'https://get.doordash.com/en-au'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/au/en/')],
   'NZ': [('yellownz', 'Yellow NZ', 'yellow.co.nz', false, 'https://yellow.co.nz/'), ('finda', 'Finda', 'finda.co.nz', false, 'https://www.finda.co.nz/'), ('doordash', 'DoorDash', 'doordash.com', true, 'https://get.doordash.com/en-nz'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/nz/en/')],
   'AE': [('yellowpagesae', 'Yellow Pages UAE', 'yellowpages-uae.com', false, 'https://www.yellowpages-uae.com/'), ('talabat', 'talabat', 'talabat.com', true, 'https://www.talabat.com/'), ('deliveroo', 'Deliveroo', 'deliveroo.ae', true, 'https://restaurants.deliveroo.com/en-ae/')],
-  'SG': [('grabfood', 'GrabFood', 'food.grab.com', true, 'https://www.grab.com/sg/merchant/'), ('foodpanda', 'foodpanda', 'foodpanda.sg', true, 'https://www.foodpanda.sg/')],
-  'MY': [('grabfood', 'GrabFood', 'food.grab.com', true, 'https://www.grab.com/my/merchant/'), ('foodpanda', 'foodpanda', 'foodpanda.my', true, 'https://www.foodpanda.my/')],
-  'LK': [('pickme', 'PickMe Food', 'pickme.lk', true, 'https://pickme.lk/')],
+  'SG': [('grabfood', 'GrabFood', 'food.grab.com', true, 'https://www.grab.com/sg/merchant/'), ('foodpanda', 'foodpanda', 'foodpanda.sg', true, 'https://www.foodpanda.sg/'), ('shopee', 'Shopee', 'shopee.sg', false, 'https://seller.shopee.com/')],
+  'MY': [('grabfood', 'GrabFood', 'food.grab.com', true, 'https://www.grab.com/my/merchant/'), ('foodpanda', 'foodpanda', 'foodpanda.my', true, 'https://www.foodpanda.my/'), ('shopee', 'Shopee', 'shopee.com.my', false, 'https://seller.shopee.com/'), ('lazada', 'Lazada', 'lazada.com.my', false, 'https://sellercenter.lazada.com.my/')],
+  'LK': [('pickme', 'PickMe Food', 'pickme.lk', true, 'https://pickme.lk/'), ('daraz', 'Daraz', 'daraz.lk', false, 'https://sellercenter.daraz.com/')],
   'ZA': [('mrd', 'Mr D', 'mrdfood.com', true, 'https://www.mrdfood.com/'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/za/en/')],
   'DE': [('yelp', 'Yelp', 'yelp.de', false, 'https://biz.yelp.de/'), ('lieferando', 'Lieferando', 'lieferando.de', true, 'https://www.lieferando.de/'), ('wolt', 'Wolt', 'wolt.com', true, 'https://wolt.com/merchant'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/de/en/')],
   'AT': [('lieferando', 'Lieferando', 'lieferando.at', true, 'https://www.lieferando.at/'), ('wolt', 'Wolt', 'wolt.com', true, 'https://wolt.com/merchant')],
@@ -2410,6 +2414,19 @@ const _countryDirs = <String, List<(String, String, String, bool, String)>>{
   'PT': [('glovo', 'Glovo', 'glovoapp.com', true, 'https://glovoapp.com/'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/pt/en/')],
   'BE': [('deliveroo', 'Deliveroo', 'deliveroo.be', true, 'https://restaurants.deliveroo.com/'), ('takeaway', 'Takeaway.com', 'takeaway.com', true, 'https://www.takeaway.com/'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/be/en/')],
   '_': [('yelp', 'Yelp', 'yelp.com', false, 'https://biz.yelp.com/')],
+  'PK': [('daraz', 'Daraz', 'daraz.pk', false, 'https://sellercenter.daraz.com/'), ('foodpanda', 'foodpanda', 'foodpanda.pk', true, 'https://www.foodpanda.com/'), ('olx', 'OLX', 'olx.com.pk', false, 'https://www.olx.com.pk/')],
+  'BD': [('daraz', 'Daraz', 'daraz.com.bd', false, 'https://sellercenter.daraz.com/'), ('foodpanda', 'foodpanda', 'foodpanda.com.bd', true, 'https://www.foodpanda.com/'), ('pathao', 'Pathao Food', 'pathao.com', true, 'https://pathao.com/')],
+  'NP': [('daraz', 'Daraz', 'daraz.com.np', false, 'https://sellercenter.daraz.com/'), ('foodmandu', 'Foodmandu', 'foodmandu.com', true, 'https://foodmandu.com/')],
+  'KE': [('jumia', 'Jumia', 'jumia.co.ke', false, 'https://vendor.jumia.com/'), ('glovo', 'Glovo', 'glovoapp.com', true, 'https://glovoapp.com/'), ('boltfood', 'Bolt Food', 'food.bolt.eu', true, 'https://bolt.eu/en/food/partners/'), ('ubereats', 'Uber Eats', 'ubereats.com', true, 'https://merchants.ubereats.com/ke/en/'), ('yellowke', 'Yellow Pages Kenya', 'yellowpageskenya.com', false, 'https://www.yellowpageskenya.com/')],
+  'NG': [('jumia', 'Jumia', 'jumia.com.ng', false, 'https://vendor.jumia.com/'), ('glovo', 'Glovo', 'glovoapp.com', true, 'https://glovoapp.com/'), ('boltfood', 'Bolt Food', 'food.bolt.eu', true, 'https://bolt.eu/en/food/partners/'), ('chowdeck', 'Chowdeck', 'chowdeck.com', true, 'https://chowdeck.com/'), ('vconnect', 'VConnect', 'vconnect.com', false, 'https://www.vconnect.com/')],
+  'GH': [('jumia', 'Jumia', 'jumia.com.gh', false, 'https://vendor.jumia.com/'), ('glovo', 'Glovo', 'glovoapp.com', true, 'https://glovoapp.com/'), ('boltfood', 'Bolt Food', 'food.bolt.eu', true, 'https://bolt.eu/en/food/partners/')],
+  'UG': [('jumia', 'Jumia', 'jumia.ug', false, 'https://vendor.jumia.com/'), ('glovo', 'Glovo', 'glovoapp.com', true, 'https://glovoapp.com/')],
+  'EG': [('jumia', 'Jumia', 'jumia.com.eg', false, 'https://vendor.jumia.com/'), ('talabat', 'talabat', 'talabat.com', true, 'https://www.talabat.com/'), ('elmenus', 'elmenus', 'elmenus.com', true, 'https://www.elmenus.com/')],
+  'MA': [('jumia', 'Jumia', 'jumia.ma', false, 'https://vendor.jumia.com/'), ('glovo', 'Glovo', 'glovoapp.com', true, 'https://glovoapp.com/')],
+  'PH': [('shopee', 'Shopee', 'shopee.ph', false, 'https://seller.shopee.com/'), ('grabfood', 'GrabFood', 'food.grab.com', true, 'https://www.grab.com/ph/merchant/'), ('foodpanda', 'foodpanda', 'foodpanda.ph', true, 'https://www.foodpanda.com/'), ('lazada', 'Lazada', 'lazada.com.ph', false, 'https://sellercenter.lazada.com.ph/')],
+  'ID': [('shopee', 'Shopee', 'shopee.co.id', false, 'https://seller.shopee.com/'), ('grabfood', 'GrabFood', 'food.grab.com', true, 'https://www.grab.com/id/merchant/'), ('tokopedia', 'Tokopedia', 'tokopedia.com', false, 'https://seller.tokopedia.com/'), ('gofood', 'GoFood', 'gojek.com', true, 'https://www.gojek.com/gobiz/')],
+  'VN': [('shopee', 'Shopee', 'shopee.vn', false, 'https://seller.shopee.com/'), ('grabfood', 'GrabFood', 'food.grab.com', true, 'https://www.grab.com/vn/merchant/'), ('lazada', 'Lazada', 'lazada.vn', false, 'https://sellercenter.lazada.vn/')],
+  'TH': [('shopee', 'Shopee', 'shopee.co.th', false, 'https://seller.shopee.com/'), ('grabfood', 'GrabFood', 'food.grab.com', true, 'https://www.grab.com/th/merchant/'), ('lineman', 'LINE MAN', 'lineman.line.me', true, 'https://lineman.line.me/')],
 };
 
 List<(String, String, String, bool, String)> _directoriesFor(String iso) =>
