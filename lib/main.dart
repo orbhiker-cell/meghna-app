@@ -228,6 +228,7 @@ final List<AppSection> sections = [
   AppSection('Competitors', Icons.leaderboard_outlined,
       (_) => const PlanGate(feature: 'competitors', child: CompetitorWatchScreen())),
   AppSection('Plans', Icons.workspace_premium_outlined, (_) => const PlansScreen()),
+  AppSection('Agents', Icons.groups_2_outlined, (_) => const AgentsScreen()),
   AppSection('Connect Accounts', Icons.link,
       (_) => const ConnectAccountsScreen()),
   // Everyone.
@@ -257,6 +258,7 @@ const ownerSections = {
   'Proposals',
   'Pricing',
   'Reports',
+  'Agents',
   'Meghna Grill',
 };
 
