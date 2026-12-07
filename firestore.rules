@@ -54,8 +54,17 @@ service cloud.firestore {
                'seoBusiness', 'seoArea', 'seoKeywords', 'seoStatus',
                'seoRequested', 'seoReport', 'seoReportAt', 'assignedTo',
                'seoLastRun', 'seoData', 'seoAlerts', 'plan', 'paused', 'managed', 'businessType', 'postEvery', 'seoCountry', 'group',
-               'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'onboardSeen', 'orderApps', 'metaPage', 'seoKeywordList', 'seoKeywordsAuto', 'prData', 'autoReport', 'siteAudit', 'listingsScan', 'stripeCustomer', 'stripeSub', 'pausedReason', 'aiOwn'])
+               'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'onboardSeen', 'orderApps', 'metaPage', 'seoKeywordList', 'seoKeywordsAuto', 'prData', 'autoReport', 'siteAudit', 'listingsScan', 'stripeCustomer', 'stripeSub', 'pausedReason', 'aiOwn',
+               'contentLang', 'whatsappAlerts', 'liteMode', 'miniSite', 'referredBy'])
         && okString(d, 'name', 100)
+        && okString(d, 'contentLang', 5)
+        && okString(d, 'whatsappAlerts', 16)
+        && okString(d, 'referredBy', 12)
+        && (!('liteMode' in d) || d.liteMode is bool)
+        && (!('miniSite' in d) || (d.miniSite is map && d.miniSite.keys().hasOnly(['on', 'slug', 'about', 'hours', 'whatsapp', 'offer', 'photo', 'color'])
+             && d.miniSite.get('about', '').size() <= 800 && d.miniSite.get('hours', '').size() <= 400
+             && d.miniSite.get('offer', '').size() <= 200 && d.miniSite.get('photo', '').size() <= 500
+             && d.miniSite.get('slug', '').matches('^[a-z0-9-]{3,60}$')))
         && okString(d, 'email', 200)
         && okString(d, 'phone', 30)
         && okString(d, 'servicesNote', 2000)
@@ -93,6 +102,7 @@ service cloud.firestore {
         && !request.resource.data.keys().hasAny(['assignedTo', 'seoLastRun', 'seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'plan', 'paused', 'pausedReason', 'group',
              'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'metaPage', 'prData', 'siteAudit', 'listingsScan', 'stripeCustomer', 'stripeSub', 'aiOwn']);
       allow update: if isOwner(uid) && verified() && validUser(request.resource.data)
+        && (resource.data.get('referredBy', '') == '' || request.resource.data.get('referredBy', '') == resource.data.get('referredBy', ''))
         && !request.resource.data.diff(resource.data).affectedKeys()
              .hasAny(['assignedTo', 'seoLastRun', 'seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'plan', 'paused', 'pausedReason', 'group',
                       'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'metaPage', 'prData', 'siteAudit', 'listingsScan', 'stripeCustomer', 'stripeSub', 'aiOwn']);
@@ -111,6 +121,10 @@ service cloud.firestore {
         && request.resource.data.seoKeywordList is list
         && request.resource.data.seoKeywordList.size() <= 30
         && okString(request.resource.data, 'seoKeywords', 200);
+
+      // The team can set a client's language, WhatsApp alerts, lite mode and free website.
+      allow update: if canWork(uid) && validUser(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contentLang', 'whatsappAlerts', 'liteMode', 'miniSite']);
 
       // The team can switch the automatic monthly report on or off.
       allow update: if canWork(uid)
@@ -433,6 +447,11 @@ service cloud.firestore {
     // Proposals with e-sign: the owner and managers create them; the
     // business accepts through the server (proposal page).
     // Plan prices per country (Pricing page). Owner edits; signed-in users read.
+    // Local agents (owner only). Their public numbers come from the server.
+    match /agents/{code} {
+      allow read, write: if isAdmin();
+    }
+
     match /reportTemplates/{id} {
       allow read: if isAdmin() || isTeam();
       allow write: if isAdmin();
