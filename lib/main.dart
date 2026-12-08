@@ -186,6 +186,8 @@ final List<AppSection> sections = [
       onOpen: (t) => open(sections.indexWhere((s) => s.title == t)))),
   AppSection('Customers', Icons.groups_outlined,
       (_) => const CustomersScreen()),
+  AppSection('Client Health', Icons.monitor_heart_outlined, (open) => ClientHealthScreen(
+      onOpenCustomers: () => open(sections.indexWhere((s) => s.title == 'Customers')))),
   AppSection('Leads', Icons.person_search_outlined,
       (_) => const LeadsScreen()),
   AppSection('My Tasks', Icons.task_alt, (_) => const MyTasksScreen()),
@@ -260,6 +262,7 @@ const commonSections = {'My Profile', 'Theme', 'App Lock', 'Language & Clock'};
 const ownerSections = {
   'Dashboard',
   'Customers',
+  'Client Health',
   'Leads',
   'My Tasks',
   'Team',
