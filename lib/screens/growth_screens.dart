@@ -19,7 +19,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/language.dart';
 import '../services/team.dart';
-import 'services_screen.dart' show isAdmin, serviceCatalog;
+import 'services_screen.dart' show adminEmail, isAdmin, serviceCatalog;
 import 'local_seo_screen.dart' show SeoHeatmap;
 import 'countries.dart' show countryByIso, guessCountryIso, showCountryPicker;
 import 'package:file_picker/file_picker.dart';

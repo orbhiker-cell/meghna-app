@@ -735,3 +735,193 @@ class CaseStudyRow extends StatelessWidget {
     );
   }
 }
+
+// ===================== Client health (owner) =====================
+
+class _HealthItem {
+  const _HealthItem(this.level, this.text, this.task);
+  final int level; // 2 = red, 1 = amber
+  final String text;
+  final String task; // task title when made into a task
+}
+
+class _ClientHealth {
+  _ClientHealth(this.id, this.data, this.items);
+  final String id;
+  final Map<String, dynamic> data;
+  final List<_HealthItem> items;
+  int get level => items.isEmpty ? 0 : items.map((i) => i.level).reduce((a, b) => a > b ? a : b);
+  String get name => '${(data['seoData'] as Map?)?['name'] ?? data['seoBusiness'] ?? data['name'] ?? data['email'] ?? 'Client'}';
+}
+
+DateTime? _ts(dynamic v) => v is Timestamp ? v.toDate() : null;
+
+/// Owner view: every client with a green/amber/red score and the work to do.
+class ClientHealthScreen extends StatefulWidget {
+  const ClientHealthScreen({super.key, this.onOpenCustomers});
+  final VoidCallback? onOpenCustomers;
+
+  @override
+  State<ClientHealthScreen> createState() => _ClientHealthScreenState();
+}
+
+class _ClientHealthScreenState extends State<ClientHealthScreen> {
+  late Future<List<_ClientHealth>> _f = _load();
+  int _show = -1; // -1 all, else level
+
+  Future<List<_ClientHealth>> _load() async {
+    final db = FirebaseFirestore.instance;
+    Set<String> team = {};
+    try {
+      team = {for (final d in (await db.collection('team').get()).docs) d.id.toLowerCase()};
+    } catch (_) {}
+    final users = await db.collection('users').get();
+    final clients = users.docs.where((d) {
+      final e = '${d.data()['email'] ?? ''}'.toLowerCase();
+      return e != adminEmail && !team.contains(e);
+    }).toList();
+    final now = DateTime.now();
+    String day(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+    final since = day(now.subtract(const Duration(days: 14)));
+    final out = await Future.wait(clients.map((c) async {
+      final d = c.data();
+      final items = <_HealthItem>[];
+      if (d['paused'] == true) {
+        items.add(_HealthItem(2, 'Account frozen${'${d['pausedReason'] ?? ''}'.isEmpty ? '' : ': ${d['pausedReason']}'}', 'Sort out frozen account'));
+      }
+      final tr = trialOf(d);
+      if (tr.ended) {
+        items.add(const _HealthItem(2, 'Trial ended: app is locked for them', 'Call client about their plan'));
+      } else if (tr.onTrial && tr.daysLeft <= 3) {
+        items.add(_HealthItem(1, 'Trial ends in ${tr.daysLeft} day${tr.daysLeft == 1 ? '' : 's'}', 'Call client about choosing a plan'));
+      }
+      final conn = (d['connections'] as Map?) ?? const {};
+      if (conn['google'] != true) items.add(const _HealthItem(2, 'Google profile not connected', 'Connect their Google Business Profile'));
+      if (conn['facebook'] != true) items.add(const _HealthItem(1, 'Facebook / Instagram not connected', 'Connect their Facebook and Instagram'));
+      if ('${d['seoBusiness'] ?? ''}'.isEmpty || '${d['seoArea'] ?? ''}'.length < 2) {
+        items.add(const _HealthItem(2, 'Local SEO not set up (business and area)', 'Set up Local SEO: business name and area'));
+      } else {
+        final last = _ts(d['seoLastRun']);
+        if (last == null || now.difference(last).inDays > 10) {
+          items.add(_HealthItem(1, last == null ? 'No Maps check yet' : 'Last Maps check ${now.difference(last).inDays} days ago', 'Run a Local SEO check'));
+        }
+      }
+      final alerts = (d['seoAlerts'] as List?) ?? const [];
+      if (alerts.isNotEmpty) items.add(_HealthItem(1, '${alerts.first}', 'Act on Maps alert: ${alerts.first}'));
+      final sa = (d['siteAudit'] as Map?);
+      if (sa == null) {
+        items.add(const _HealthItem(1, 'Website not checked yet', 'Run the website check'));
+      } else if ((sa['score'] as num? ?? 100) < 60) {
+        items.add(_HealthItem(1, 'Website score ${sa['score']}/100', 'Fix website problems from the check'));
+      }
+      final ls = (d['listingsScan'] as Map?);
+      if (ls == null) {
+        items.add(const _HealthItem(1, 'Listings not checked yet', 'Run the listings check'));
+      } else {
+        final fix = (ls['fix'] as num? ?? 0).toInt(), miss = (ls['missing'] as num? ?? 0).toInt();
+        if (fix > 0) items.add(_HealthItem(1, '$fix listing${fix == 1 ? '' : 's'} with wrong details', 'Fix $fix listings with wrong details'));
+        if (miss > 3) items.add(_HealthItem(1, 'Missing from $miss directories', 'Add business to missing directories'));
+      }
+      try {
+        final p = await c.reference.collection('posts').where('date', isGreaterThanOrEqualTo: since).limit(1).get();
+        if (p.docs.isEmpty) items.add(const _HealthItem(1, 'No posts in the last 14 days', 'Write and schedule posts for this week'));
+      } catch (_) {}
+      try {
+        final l = await c.reference.collection('leads').where('stage', isEqualTo: 'new').limit(20).get();
+        final old = l.docs.where((x) {
+          final at = _ts(x.data()['at']);
+          return at != null && now.difference(at).inHours >= 48 && x.data()['source'] != 'finder';
+        }).length;
+        if (old > 0) items.add(_HealthItem(2, '$old enquir${old == 1 ? 'y' : 'ies'} waiting over 2 days', 'Reply to $old waiting enquiries'));
+      } catch (_) {}
+      return _ClientHealth(c.id, d, items);
+    }));
+    out.sort((a, b) => b.level != a.level ? b.level.compareTo(a.level) : b.items.length.compareTo(a.items.length));
+    return out;
+  }
+
+  Future<void> _makeTask(_ClientHealth c, _HealthItem i) async {
+    final me = TeamService.myEmail;
+    try {
+      await _user(c.id).collection('tasks').add({
+        'title': i.task.length > 200 ? i.task.substring(0, 200) : i.task,
+        'details': i.text.length > 2000 ? i.text.substring(0, 2000) : i.text,
+        'assignedTo': me,
+        'clientName': c.name.length > 100 ? c.name.substring(0, 100) : c.name,
+        'status': 'open',
+        'createdBy': me,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      await logActivity(c.id, 'Task "${i.task}" created from Client health.');
+      if (mounted) _toast(context, 'Task added to My Tasks. You can give it to a team member there.');
+    } catch (e) {
+      if (mounted) _toast(context, 'Could not add the task: $e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    const colors = [Colors.green, Colors.orange, Colors.red];
+    const labels = ['All good', 'Needs work', 'Urgent'];
+    return FutureBuilder<List<_ClientHealth>>(
+      future: _f,
+      builder: (context, snap) {
+        if (snap.hasError) return Center(child: Text('Could not load: ${snap.error}'));
+        if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+        final all = snap.data!;
+        final n = [for (var l = 0; l < 3; l++) all.where((c) => c.level == l).length];
+        final list = _show < 0 ? all : all.where((c) => c.level == _show).toList();
+        return RefreshIndicator(
+          onRefresh: () async => setState(() => _f = _load()),
+          child: ListView(padding: const EdgeInsets.all(16), children: [
+            Row(children: [
+              Expanded(child: Text('Client health', style: t.headlineSmall)),
+              IconButton(tooltip: 'Refresh', onPressed: () => setState(() => _f = _load()), icon: const Icon(Icons.refresh)),
+            ]),
+            const Text('Every client checked for missing connections, overdue checks, posts, website, listings and waiting enquiries.'),
+            const SizedBox(height: 10),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              ChoiceChip(label: Text('All (${all.length})'), selected: _show < 0, onSelected: (_) => setState(() => _show = -1)),
+              for (var l = 2; l >= 0; l--)
+                ChoiceChip(
+                  avatar: CircleAvatar(backgroundColor: colors[l], radius: 6),
+                  label: Text('${labels[l]} (${n[l]})'),
+                  selected: _show == l,
+                  onSelected: (_) => setState(() => _show = l),
+                ),
+            ]),
+            const SizedBox(height: 10),
+            if (list.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Center(child: Text('No clients here.'))),
+            for (final c in list)
+              Card(
+                child: ExpansionTile(
+                  leading: CircleAvatar(backgroundColor: colors[c.level], radius: 8),
+                  title: Text(c.name),
+                  subtitle: Text(c.items.isEmpty ? 'All good' : '${c.items.length} thing${c.items.length == 1 ? '' : 's'} to do'),
+                  initiallyExpanded: c.level == 2 && list.length <= 5,
+                  children: [
+                    for (final i in c.items)
+                      ListTile(
+                        dense: true,
+                        leading: Icon(i.level == 2 ? Icons.error_outline : Icons.warning_amber_outlined, color: colors[i.level]),
+                        title: Text(i.text),
+                        trailing: TextButton(onPressed: () => _makeTask(c, i), child: const Text('Make task')),
+                      ),
+                    if (widget.onOpenCustomers != null)
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(0, 0, 12, 8),
+                          child: TextButton.icon(onPressed: widget.onOpenCustomers, icon: const Icon(Icons.open_in_new, size: 18), label: const Text('Open in Customers')),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+          ]),
+        );
+      },
+    );
+  }
+}
