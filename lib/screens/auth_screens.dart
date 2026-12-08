@@ -1,5 +1,6 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/session_guard.dart';
@@ -156,6 +157,34 @@ class _LoginScreenState extends State<LoginScreen> {
   /// Google sign-in opens its window straight from the tap (no waiting first),
   /// so browsers don't treat it as an unwanted pop-up.
   Future<void> _google() async {
+    final why = AuthService.instance.googleBlockedReason();
+    if (why.isNotEmpty) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Open in Safari or Chrome'),
+          content: Text(why == 'in-app'
+              ? 'Google does not allow sign-in inside apps like WhatsApp, Facebook or Instagram. '
+                  'Copy the link, open Safari or Chrome, paste it and sign in with Google there. '
+                  'Or sign in with your email and password below.'
+              : 'Google sign-in does not work from the home-screen icon on iPhone. '
+                  'Open meghna-marketing.web.app in Safari and sign in there once, '
+                  'or sign in with your email and password below.'),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Clipboard.setData(const ClipboardData(text: 'https://meghna-marketing.web.app'));
+                Navigator.pop(ctx);
+                _toast(context, 'Link copied. Paste it in Safari or Chrome.');
+              },
+              child: const Text('Copy link'),
+            ),
+            FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
+          ],
+        ),
+      );
+      return;
+    }
     setState(() => _busy = true);
     try {
       // Open the Google window first, in the same tap, then do the rest.

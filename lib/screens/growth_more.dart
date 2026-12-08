@@ -678,3 +678,60 @@ class CompetitorAdsCard extends StatelessWidget {
     );
   }
 }
+
+/// Owner only: show this client's before/after numbers on the public website.
+class CaseStudyRow extends StatelessWidget {
+  const CaseStudyRow({super.key, required this.uid, required this.data});
+  final String uid;
+  final Map<String, dynamic> data;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = (data['caseStudy'] as Map?) ?? const {};
+    final on = cs['on'] == true;
+    return SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      secondary: const Icon(Icons.emoji_events_outlined),
+      title: const Text('Show results on our website'),
+      subtitle: Text(on
+          ? 'Their before/after Maps and review numbers show in "Real results".${'${cs['quote'] ?? ''}'.isEmpty ? '' : ' Quote added.'} Tap to edit.'
+          : 'Only switch on with the client\'s written OK.'),
+      value: on,
+      onChanged: (v) async {
+        var quote = '${cs['quote'] ?? ''}';
+        if (v) {
+          final c = TextEditingController(text: quote);
+          final ok = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('Show as a case study?'),
+              content: Column(mainAxisSize: MainAxisSize.min, children: [
+                const Text('Their business name, area and real Maps ranking and review numbers '
+                    '(first check vs latest) appear on the Meghna Marketing website. '
+                    'Make sure the client has agreed in writing.'),
+                TextField(
+                  controller: c,
+                  maxLength: 300,
+                  maxLines: 3,
+                  decoration: const InputDecoration(labelText: 'Client quote (optional, their own words)'),
+                ),
+              ]),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+                FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Client agreed, show it')),
+              ],
+            ),
+          );
+          if (ok != true) return;
+          quote = c.text.trim();
+        }
+        try {
+          await _user(uid).update({'caseStudy': {'on': v, 'quote': quote}});
+          await logActivity(uid, v ? 'Shown as a case study on the website.' : 'Removed from website case studies.');
+        } catch (e) {
+          if (context.mounted) _toast(context, 'Could not save: $e');
+        }
+      },
+    );
+  }
+}

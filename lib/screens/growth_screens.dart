@@ -343,6 +343,7 @@ class ClientToolsRow extends StatelessWidget {
           ],
         ]),
         TrialAdminRow(uid: uid, data: data),
+        if (isAdmin()) CaseStudyRow(uid: uid, data: data),
         if (alerts.isNotEmpty) SeoAlertsCard(alerts: alerts),
         const SizedBox(height: 8),
         Wrap(spacing: 8, runSpacing: 8, children: [
