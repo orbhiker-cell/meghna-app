@@ -1,6 +1,7 @@
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
@@ -33,8 +34,14 @@ Future<void> main() async {
 
   String? setupProblem;
   try {
-    await Firebase.initializeApp(
-        options: DefaultFirebaseOptions.currentPlatform);
+    // On our own Firebase web address, Google sign-in runs on the same
+    // address as the app. Phones block the cross-site way, which sent people
+    // straight back to the login screen.
+    var opts = DefaultFirebaseOptions.currentPlatform;
+    if (kIsWeb && const {'meghna-marketing.web.app', 'meghna-marketing.firebaseapp.com'}.contains(Uri.base.host)) {
+      opts = opts.copyWith(authDomain: Uri.base.host);
+    }
+    await Firebase.initializeApp(options: opts);
     // App Check: proves requests come from this real app, not bots or copies.
     // (The site key is public by design.)
     try {
