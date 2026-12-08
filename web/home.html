@@ -232,6 +232,14 @@
     </div>
   </section>
 
+  <section id="results" style="display:none">
+    <div class="wrap">
+      <h2>Real results</h2>
+      <p class="lead">Live numbers from our weekly checks: the first check when a business joined, and the latest one. Nothing typed in by hand.</p>
+      <div class="sol" id="cases"></div>
+    </div>
+  </section>
+
   <section id="pricing" style="background:#fff">
     <div class="wrap" style="text-align:center">
       <h2>Simple prices</h2>
@@ -299,6 +307,44 @@
     s.style.background = r <= 3 ? '#1E8E3E' : r <= 10 ? '#F9AB00' : '#E8710A';
     g.appendChild(s);
   });
+
+  // Real results: live before/after numbers for businesses that agreed to be shown.
+  fetch('https://europe-west2-meghna-marketing.cloudfunctions.net/publicCases').then(function (r) { return r.json(); }).then(function (j) {
+    var list = (j && j.cases) || [];
+    if (!list.length) return;
+    var box = document.getElementById('cases');
+    function el(t, txt, css) { var e = document.createElement(t); if (txt != null) e.textContent = txt; if (css) e.style.cssText = css; return e; }
+    function fmtDate(s) { var d = new Date(s + 'T00:00:00Z'); return d.toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' }); }
+    list.forEach(function (c) {
+      var card = el('div', null); card.className = 'card';
+      card.appendChild(el('h3', c.name));
+      card.appendChild(el('p', [c.kind, c.area].filter(Boolean).join(' · '), 'margin:0 0 10px;color:#6b6b6b'));
+      var rows = [
+        ['Google Maps score', c.before.mapScore, c.now.mapScore, '/100'],
+        ['Spots in the top 3 on Maps', c.before.top3, c.now.top3, c.now.total ? ' of ' + c.now.total : ''],
+        ['Spots in the top 10', c.before.top10, c.now.top10, c.now.total ? ' of ' + c.now.total : ''],
+        ['Google profile score', c.before.profileScore, c.now.profileScore, '/100'],
+        ['Google reviews', c.before.reviews, c.now.reviews, ''],
+        ['Rating', c.before.rating, c.now.rating, '★']
+      ];
+      var tb = el('table', null, 'width:100%;border-collapse:collapse;font-size:14px');
+      var hd = el('tr'); ['', fmtDate(c.since), 'Now'].forEach(function (x) { hd.appendChild(el('th', x, 'text-align:left;padding:4px 6px;color:#6b6b6b;font-weight:600')); }); tb.appendChild(hd);
+      rows.forEach(function (r) {
+        if (r[1] == null && r[2] == null) return;
+        var tr = el('tr', null, 'border-top:1px solid #eee');
+        tr.appendChild(el('td', r[0], 'padding:6px'));
+        tr.appendChild(el('td', r[1] == null ? '–' : r[1] + r[3], 'padding:6px'));
+        var better = r[1] != null && r[2] != null && r[2] > r[1];
+        tr.appendChild(el('td', r[2] == null ? '–' : r[2] + r[3], 'padding:6px;font-weight:700' + (better ? ';color:#1e7d32' : '')));
+        tb.appendChild(tr);
+      });
+      card.appendChild(tb);
+      if (c.quote) card.appendChild(el('p', '“' + c.quote + '”', 'margin:12px 0 0;font-style:italic'));
+      card.appendChild(el('p', 'Weekly checks over ' + Math.round(c.days / 7) + ' weeks, latest ' + fmtDate(c.latest) + '.', 'margin:8px 0 0;font-size:12px;color:#8a8a8a'));
+      box.appendChild(card);
+    });
+    document.getElementById('results').style.display = '';
+  }).catch(function () {});
 
   // Plans from the app's server (same prices as inside the app).
   var data = {
