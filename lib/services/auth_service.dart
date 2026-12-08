@@ -2,6 +2,7 @@ import 'dart:js_interop';
 import 'dart:js_interop_unsafe';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 
 /// A signed-in person's profile, stored in Firestore at users/{uid}.
@@ -74,9 +75,25 @@ class AuthService {
     return '';
   }
 
+  bool _isPhone() {
+    try {
+      final nav = globalContext.getProperty<JSObject>('navigator'.toJS);
+      final ua = nav.getProperty<JSString?>('userAgent'.toJS)?.toDart ?? '';
+      return RegExp(r'iPhone|iPad|iPod|Android').hasMatch(ua);
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> signInWithGoogle() async {
     final provider = GoogleAuthProvider()..addScope('email');
     if (kIsWeb) {
+      // Phones: sign in on a full page (more reliable than a pop-up), but only
+      // where sign-in runs on the app's own address so the login is kept.
+      if (_isPhone() && Firebase.app().options.authDomain == Uri.base.host) {
+        await _auth.signInWithRedirect(provider);
+        return;
+      }
       try {
         await _auth.signInWithPopup(provider);
       } on FirebaseAuthException catch (e) {
