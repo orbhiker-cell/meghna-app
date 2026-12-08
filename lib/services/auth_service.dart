@@ -1,3 +1,5 @@
+import 'dart:js_interop';
+import 'dart:js_interop_unsafe';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -50,6 +52,26 @@ class AuthService {
   bool needsEmailConfirmation(User u) {
     final usesPassword = u.providerData.any((p) => p.providerId == 'password');
     return usesPassword && !u.emailVerified;
+  }
+
+  /// Google blocks its sign-in inside app browsers (WhatsApp, Facebook,
+  /// Instagram links) and in iPhone home-screen apps: tapping does nothing.
+  /// Returns a reason to show, or '' when Google sign-in should work here.
+  String googleBlockedReason() {
+    if (!kIsWeb) return '';
+    try {
+      final nav = globalContext.getProperty<JSObject>('navigator'.toJS);
+      final ua = (nav.getProperty<JSString?>('userAgent'.toJS)?.toDart ?? '');
+      if (RegExp(r'FBAN|FBAV|FB_IAB|Instagram|WhatsApp|Line/|LinkedInApp|Snapchat|TikTok|; wv\)|GSA/').hasMatch(ua)) {
+        return 'in-app';
+      }
+      final standalone = nav.getProperty<JSBoolean?>('standalone'.toJS)?.toDart ?? false;
+      final mm = globalContext.callMethod<JSObject>('matchMedia'.toJS, '(display-mode: standalone)'.toJS);
+      final pwa = mm.getProperty<JSBoolean?>('matches'.toJS)?.toDart ?? false;
+      final ios = RegExp(r'iPhone|iPad|iPod').hasMatch(ua);
+      if (ios && (standalone || pwa)) return 'home-screen';
+    } catch (_) {}
+    return '';
   }
 
   Future<void> signInWithGoogle() async {
@@ -148,6 +170,10 @@ String friendlyAuthError(Object e) {
       case 'popup-closed-by-user':
       case 'canceled':
         return 'Sign-in was cancelled.';
+      case 'popup-blocked':
+        return 'Your browser blocked the Google window. Allow pop-ups for this site and try again.';
+      case 'unauthorized-domain':
+        return 'Google sign-in is not set up for this web address yet. Please use email and password.';
       case 'account-exists-with-different-credential':
         return 'This email is already used with a different sign-in method.';
       default:
