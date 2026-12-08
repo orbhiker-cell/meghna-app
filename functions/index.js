@@ -3261,6 +3261,52 @@ functions.http('siteLead', async (req, res) => {
   }
 });
 
+// ===================== Real results (case studies) =====================
+// Public before/after numbers for clients the owner marked as a case study
+// (only with the client's OK). Numbers come straight from the weekly checks.
+functions.http('publicCases', async (req, res) => {
+  aiUid = null;
+  res.set('Access-Control-Allow-Origin', '*');
+  res.set('Cache-Control', 'public, max-age=1800');
+  if (req.method === 'OPTIONS') return res.status(204).send('');
+  try {
+    const q = await db.collection('users').where('caseStudy.on', '==', true).limit(6).get();
+    const out = [];
+    for (const d of q.docs) {
+      const u = d.data();
+      if (u.paused === true) continue;
+      const [a, b] = await Promise.all([
+        d.ref.collection('seoHistory').orderBy('at').limit(1).get(),
+        d.ref.collection('seoHistory').orderBy('at', 'desc').limit(1).get(),
+      ]);
+      const first = a.docs[0] && a.docs[0].data(), last = b.docs[0] && b.docs[0].data();
+      if (!first || !last || !first.at || !last.at) continue;
+      const days = Math.round((last.at.toDate() - first.at.toDate()) / 86400000);
+      if (days < 14) continue;
+      const pick = (h) => ({
+        mapScore: h.mapScore ?? null, profileScore: h.profileScore ?? null,
+        top3: h.top3 ?? null, top10: h.top10 ?? null, total: h.total ?? null,
+        rating: h.rating ?? null, reviews: h.reviews ?? null,
+      });
+      const sd = u.seoData || {};
+      out.push({
+        name: String(sd.name || u.seoBusiness || '').slice(0, 80),
+        kind: String(sd.kind || u.businessType || '').slice(0, 60),
+        area: String(u.seoArea || '').split(',')[0].slice(0, 60),
+        since: first.at.toDate().toISOString().slice(0, 10),
+        latest: last.at.toDate().toISOString().slice(0, 10),
+        days, before: pick(first), now: pick(last),
+        site: u.siteAudit && typeof u.siteAudit.score === 'number' ? u.siteAudit.score : null,
+        quote: String((u.caseStudy || {}).quote || '').slice(0, 300),
+      });
+    }
+    return res.json({ cases: out });
+  } catch (e) {
+    console.error('publicCases', e.message);
+    return res.json({ cases: [] });
+  }
+});
+
 // ===================== Company lead finder =====================
 // Finds nearby organisations that could book team dinners, parties or catering,
 // with only the contact details shown on public pages, and saves them as enquiries.
