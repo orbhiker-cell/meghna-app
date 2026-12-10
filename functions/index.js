@@ -1122,7 +1122,14 @@ async function clientFor(req, res) {
 // connected one. Otherwise the app's chosen engine (owner setting) is used.
 let aiUid = null;
 const aiKeyCache = {};
-const AI_PROVIDERS = { openai: 'ChatGPT (OpenAI)', anthropic: 'Claude (Anthropic)', google: 'Gemini (Google)' };
+const AI_PROVIDERS = { openai: 'ChatGPT (OpenAI)', anthropic: 'Claude (Anthropic)', google: 'Gemini (Google)', groq: 'Groq (free tier)', mistral: 'Mistral (free tier)' };
+// OpenAI-style providers with free tiers: chat address, model list address, models to prefer.
+const OPENAI_STYLE = {
+  groq: { chat: 'https://api.groq.com/openai/v1/chat/completions', models: 'https://api.groq.com/openai/v1/models',
+    pref: [/llama-3\.3-70b/, /gpt-oss-120b/, /llama/, /./], skip: /(whisper|tts|guard|vision|embed|compound|playai)/ },
+  mistral: { chat: 'https://api.mistral.ai/v1/chat/completions', models: 'https://api.mistral.ai/v1/models',
+    pref: [/^mistral-small-latest$/, /^mistral-medium-latest$/, /^mistral-small/, /./], skip: /(embed|moderation|ocr|codestral|pixtral|voxtral)/ },
+};
 
 async function pickModel(provider, key) {
   const ck = `${provider}:${key.slice(-6)}`;
@@ -1134,6 +1141,12 @@ async function pickModel(provider, key) {
     ids = (j.data || []).map((m) => m.id).filter((id) => /^gpt-/.test(id) && !/(audio|realtime|transcribe|tts|image|search|codex|cyber|instruct|chat-latest)/.test(id));
     const pref = [/luna/, /mini/, /nano/, /./];
     for (const re of pref) { const hit = ids.filter((i) => re.test(i)).sort().reverse()[0]; if (hit) { ids = [hit]; break; } }
+  } else if (OPENAI_STYLE[provider]) {
+    const o = OPENAI_STYLE[provider];
+    const j = await (await fetch(o.models, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10000) })).json();
+    if (j.error || j.message === 'Unauthorized') throw new Error((j.error && (j.error.message || j.error)) || 'bad key');
+    ids = (j.data || []).map((m) => String(m.id)).filter((id) => !o.skip.test(id));
+    for (const re of o.pref) { const hit = ids.filter((i) => re.test(i)).sort().reverse()[0]; if (hit) { ids = [hit]; break; } }
   } else if (provider === 'anthropic') {
     const j = await (await fetch('https://api.anthropic.com/v1/models?limit=100', { headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' }, signal: AbortSignal.timeout(10000) })).json();
     if (j.error) throw new Error(j.error.message || 'bad key');
@@ -1163,6 +1176,16 @@ async function callProvider(provider, key, prompt, { temperature = 0.7, maxToken
     });
     const j = await r.json();
     if (!r.ok) throw new Error(`openai ${r.status}: ${((j.error || {}).message || '').slice(0, 200)}`);
+    text = String((((j.choices || [])[0] || {}).message || {}).content || '');
+  } else if (OPENAI_STYLE[provider]) {
+    const r = await fetch(OPENAI_STYLE[provider].chat, {
+      method: 'POST', signal: AbortSignal.timeout(90000),
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, messages: [{ role: 'user', content: ask }], max_tokens: maxTokens, temperature: Math.min(1, temperature),
+        ...(json ? { response_format: { type: 'json_object' } } : {}) }),
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(`${provider} ${r.status}: ${String((j.error && (j.error.message || j.error)) || j.message || '').slice(0, 200)}`);
     text = String((((j.choices || [])[0] || {}).message || {}).content || '');
   } else if (provider === 'anthropic') {
     const r = await fetch('https://api.anthropic.com/v1/messages', {
@@ -1208,8 +1231,8 @@ async function aiEngineFor(uid) {
     aiSettingsCache = { v: d, exp: Date.now() + 5 * 60 * 1000 };
   }
   const prov = aiSettingsCache.v.provider;
-  if (prov === 'openai' || prov === 'anthropic') {
-    try { return { provider: prov, key: await secret(prov === 'openai' ? 'openai-key' : 'anthropic-key'), own: false }; } catch (_) { /* not set up: use Gemini */ }
+  if (['openai', 'anthropic', 'groq', 'mistral'].includes(prov)) {
+    try { return { provider: prov, key: await secret(`${prov}-key`), own: false }; } catch (_) { /* not set up: use Gemini */ }
   }
   return null;
 }
@@ -1253,7 +1276,18 @@ async function gemini(prompt, opts = {}) {
       }
     }
   }
-  return geminiCore(prompt, opts);
+  try {
+    return await geminiCore(prompt, opts);
+  } catch (e) {
+    // Writing jobs (not Google searches) fall back to a free-tier AI if one is set up.
+    if (opts.search) throw e;
+    for (const p of ['groq', 'mistral']) {
+      let key;
+      try { key = await secret(`${p}-key`); } catch (_) { continue; }
+      try { return await callProvider(p, key, prompt, opts); } catch (e2) { console.error(`backup ${p} failed`, e2.message); }
+    }
+    throw e;
+  }
 }
 
 async function geminiCore(prompt, { search = false, temperature = 0.7, maxTokens = 2048, json = false } = {}) {
@@ -2997,7 +3031,7 @@ functions.http('aiKeySave', async (req, res) => {
   if (planBlock(res, x, 'ownAi')) return;
   const key = String(x.b.key || '').trim();
   if (!AI_PROVIDERS[provider] || key.length < 20 || key.length > 300 || /\s/.test(key)) {
-    return res.status(400).json({ error: 'Choose ChatGPT, Claude or Gemini and paste the full API key.' });
+    return res.status(400).json({ error: 'Choose an AI and paste the full API key.' });
   }
   if (!(await underLimit(`aikey_${x.ref.id}`, 10))) return res.status(429).json({ error: 'Too many tries today. Please try tomorrow.' });
   try {
@@ -3009,7 +3043,7 @@ functions.http('aiKeySave', async (req, res) => {
     return res.json({ ok: true, model: t.model, name: AI_PROVIDERS[provider] });
   } catch (e) {
     console.error('aiKeySave', provider, e.message);
-    return res.status(400).json({ error: `That key did not work: ${String(e.message).replace(/^(openai|anthropic|gemini-key) \d+: /, '').slice(0, 160)}. Check it has API credit and try again.` });
+    return res.status(400).json({ error: `That key did not work: ${String(e.message).replace(/^(openai|anthropic|gemini-key|groq|mistral) \d+: /, '').slice(0, 160)}. Check it has API credit and try again.` });
   }
 });
 
@@ -3021,14 +3055,14 @@ functions.http('aiEngineSet', async (req, res) => {
   let c;
   try { c = await caller(req); } catch (_) { return res.status(401).json({ error: 'Please sign in again.' }); }
   if ((await roleOf(c.email)) !== 'owner') return res.status(403).json({ error: 'Only the owner can change this.' });
-  const provider = ['gemini', 'openai', 'anthropic'].includes(String((req.body || {}).provider)) ? req.body.provider : 'gemini';
+  const provider = ['gemini', 'openai', 'anthropic', 'groq', 'mistral'].includes(String((req.body || {}).provider)) ? req.body.provider : 'gemini';
   let model = '';
   if (provider !== 'gemini') {
     try {
-      const key = await secret(provider === 'openai' ? 'openai-key' : 'anthropic-key');
+      const key = await secret(`${provider}-key`);
       model = (await callProvider(provider, key, 'Reply with the single word: ready', { maxTokens: 50, temperature: 0 })).model;
     } catch (e) {
-      return res.status(400).json({ error: `Add the ${provider === 'openai' ? 'OpenAI' : 'Anthropic'} key first (Cloud Shell: bash setup-ai-keys.sh). ${String(e.message).slice(0, 120)}` });
+      return res.status(400).json({ error: `Add the ${AI_PROVIDERS[provider]} key first (Cloud Shell: bash setup-ai-keys.sh). ${String(e.message).slice(0, 120)}` });
     }
   }
   await db.collection('pricing').doc('ai').set({ provider, model, by: c.email, at: admin.firestore.FieldValue.serverTimestamp() });
