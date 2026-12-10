@@ -6278,6 +6278,8 @@ class _OwnAiCardState extends State<OwnAiCard> {
     'openai': ('ChatGPT (OpenAI)', 'https://platform.openai.com/api-keys'),
     'anthropic': ('Claude (Anthropic)', 'https://console.anthropic.com/settings/keys'),
     'google': ('Gemini (Google)', 'https://aistudio.google.com/app/apikey'),
+    'groq': ('Groq (free tier)', 'https://console.groq.com/keys'),
+    'mistral': ('Mistral (free tier)', 'https://console.mistral.ai/api-keys'),
   };
   String _p = 'openai';
   final _key = TextEditingController();
@@ -6394,7 +6396,7 @@ class AiEngineCard extends StatefulWidget {
 
 class _AiEngineCardState extends State<AiEngineCard> {
   bool _busy = false;
-  static const _names = {'gemini': 'Gemini (default)', 'openai': 'ChatGPT', 'anthropic': 'Claude'};
+  static const _names = {'gemini': 'Gemini (default)', 'openai': 'ChatGPT', 'anthropic': 'Claude', 'groq': 'Groq (free)', 'mistral': 'Mistral (free)'};
 
   @override
   Widget build(BuildContext context) {
@@ -6412,7 +6414,8 @@ class _AiEngineCardState extends State<AiEngineCard> {
               const SizedBox(height: 4),
               Text('Used for every client who has not connected their own AI. Now: ${_names[cur] ?? cur}'
                   '${'${d['model'] ?? ''}'.isNotEmpty ? ' (${d['model']})' : ''}. '
-                  'Google searches always use Gemini. For ChatGPT or Claude, first add your key in Cloud Shell: bash setup-ai-keys.sh'),
+                  'Google searches always use Gemini. For the others, first add the key in Cloud Shell: bash setup-ai-keys.sh. '
+                  'A Groq or Mistral key also works as a free backup if Gemini fails.'),
               const SizedBox(height: 8),
               Wrap(spacing: 8, children: [
                 for (final e in _names.entries)
