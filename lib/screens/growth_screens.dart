@@ -2458,7 +2458,7 @@ String _autofillCode(Map<String, dynamic> u) {
     'street': street,
     'town': town,
     'postcode': pc.toUpperCase(),
-    'phone': '${data['phone'] ?? u['phone'] ?? ''}',
+    'phone': '${u['bizPhone'] ?? data['phone'] ?? u['phone'] ?? ''}',
     'website': '${data['website'] ?? ''}',
     'email': '${u['email'] ?? ''}',
     'category': '${u['businessType'] ?? data['kind'] ?? ''}',
@@ -2499,6 +2499,7 @@ class ListingsScreen extends StatelessWidget {
           final u = uSnap.data?.data() ?? {};
           final name = '${u['seoBusiness'] ?? u['name'] ?? ''}';
           final area = '${u['seoArea'] ?? ''}';
+          final bizPhone = '${u['bizPhone'] ?? (u['seoData'] as Map?)?['phone'] ?? u['phone'] ?? ''}';
           final type = '${u['businessType'] ?? (u['seoData'] as Map?)?['kind'] ?? ''}'.toLowerCase();
           final food = type.contains('restaurant') || type.contains('takeaway') ||
               type.contains('cafe') || type.contains('food');
@@ -2535,17 +2536,48 @@ class ListingsScreen extends StatelessWidget {
                           style: t.titleSmall),
                       const SizedBox(height: 6),
                       SelectableText(
-                          '$name\n${(u['seoData'] as Map?)?['address'] ?? area}\n${u['phone'] ?? ''}'),
+                          '$name\n${(u['seoData'] as Map?)?['address'] ?? area}\n$bizPhone'),
                       const SizedBox(height: 6),
                       Wrap(spacing: 8, runSpacing: 4, children: [
                         TextButton.icon(
                           onPressed: () {
                             Clipboard.setData(ClipboardData(
-                                text: '$name\n${(u['seoData'] as Map?)?['address'] ?? area}\n${u['phone'] ?? ''}'));
+                                text: '$name\n${(u['seoData'] as Map?)?['address'] ?? area}\n$bizPhone'));
                             _toast(context, 'Copied. Paste it on each sign-up page.');
                           },
                           icon: const Icon(Icons.copy, size: 18),
                           label: const Text('Copy details'),
+                        ),
+                        TextButton.icon(
+                          onPressed: () async {
+                            final c = TextEditingController(text: bizPhone);
+                            final v = await showDialog<String>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: const Text('Business phone for listings'),
+                                content: TextField(
+                                  controller: c,
+                                  keyboardType: TextInputType.phone,
+                                  decoration: const InputDecoration(
+                                      helperText: 'The number customers call. Used on every listing check.'),
+                                ),
+                                actions: [
+                                  TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+                                  FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('Save')),
+                                ],
+                              ),
+                            );
+                            if (v == null || v.isEmpty) return;
+                            try {
+                              await _user(id).update({'bizPhone': v.length > 30 ? v.substring(0, 30) : v});
+                              await logActivity(id, 'Business phone for listings set to $v.');
+                              if (context.mounted) _toast(context, 'Saved. Run the listings check again to compare.');
+                            } catch (e) {
+                              if (context.mounted) _toast(context, _err(e));
+                            }
+                          },
+                          icon: const Icon(Icons.phone_outlined, size: 18),
+                          label: const Text('Change phone'),
                         ),
                         if (_isStaffSide)
                           TextButton.icon(
