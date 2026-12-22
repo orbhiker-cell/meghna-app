@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Join for offers</title>
+<meta name="robots" content="noindex">
+<style>
+  :root { --brand:#7A2E0E; --gold:#C9A14A; --ink:#1d1b19; --muted:#6b645d; --bg:#faf7f2; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:linear-gradient(135deg,var(--brand),#4a1a07); color:#fff; padding:36px 20px 56px; text-align:center; }
+  header h1 { margin:8px 0 6px; font-size:clamp(24px,6vw,34px); }
+  header p { margin:0 auto; max-width:480px; opacity:.9; }
+  main { max-width:520px; margin:-32px auto 40px; padding:0 16px; }
+  .card { background:#fff; border-radius:18px; padding:22px; box-shadow:0 6px 24px rgba(0,0,0,.08); margin-bottom:18px; }
+  label { display:block; font-weight:600; margin:12px 0 6px; }
+  input, select { width:100%; padding:13px 14px; border:1px solid #d9d2c8; border-radius:12px; font-size:16px; background:#fff; }
+  .row { display:flex; gap:10px; } .row > * { flex:1; }
+  .check { display:flex; gap:10px; align-items:flex-start; margin-top:16px; font-size:14px; }
+  .check input { width:auto; margin-top:3px; }
+  button { width:100%; margin-top:18px; padding:14px; border:0; border-radius:999px; background:var(--brand); color:#fff; font-size:16px; font-weight:600; cursor:pointer; }
+  button.wa { background:#25D366; }
+  button:disabled { opacity:.6; }
+  .code { font-size:34px; font-weight:800; letter-spacing:4px; text-align:center; color:var(--brand); margin:10px 0; }
+  .err { color:#b3261e; margin-top:10px; }
+  .muted { color:var(--muted); font-size:13px; }
+  .hidden { display:none; }
+  a { color:var(--brand); }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Join for offers</h1>
+  <p>Get special offers and treats by WhatsApp, text or email. Takes 20 seconds.</p>
+</header>
+<main>
+  <div class="card" id="formCard">
+    <div id="friend" class="hidden" style="background:#fff6e0;padding:10px 12px;border-radius:12px;margin-bottom:6px">A friend invited you. Welcome!</div>
+    <label for="name">Your name</label>
+    <input id="name" autocomplete="name" maxlength="80">
+    <label for="phone">Mobile number</label>
+    <input id="phone" type="tel" autocomplete="tel" maxlength="30" placeholder="07...">
+    <label for="email">Email (optional)</label>
+    <input id="email" type="email" autocomplete="email" maxlength="200">
+    <label>Birthday (optional, for a birthday treat)</label>
+    <div class="row">
+      <select id="bday"><option value="">Day</option></select>
+      <select id="bmon"><option value="">Month</option></select>
+    </div>
+    <label class="check"><input type="checkbox" id="consent">
+      <span>I agree to receive offers from <b class="biz">this business</b> by WhatsApp, text or email. I can stop any time by replying STOP.</span></label>
+    <button id="go">Join now</button>
+    <div class="err" id="err"></div>
+    <p class="muted">Your details are only used by <span class="biz">this business</span> to send you offers. <a href="privacy.html">Privacy</a></p>
+  </div>
+  <div class="card hidden" id="doneCard">
+    <h2 style="margin-top:0">You're in! 🎉</h2>
+    <p id="doneMsg">Thanks for joining. Look out for your first offer soon.</p>
+    <p>Your personal friend code:</p>
+    <div class="code" id="code"></div>
+    <p>Share it with friends. When they join with your link, you both get a treat.</p>
+    <button class="wa" id="share">Share with a friend on WhatsApp</button>
+    <button id="copy" style="background:#555">Copy my friend link</button>
+  </div>
+</main>
+<script>
+const API = 'https://europe-west2-meghna-marketing.cloudfunctions.net/joinList';
+const q = new URLSearchParams(location.search);
+const c = q.get('c') || '', ref = q.get('ref') || '';
+const $ = (id) => document.getElementById(id);
+let biz = 'this business';
+for (let d = 1; d <= 31; d++) $('bday').add(new Option(d, String(d).padStart(2, '0')));
+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'].forEach((m, i) => $('bmon').add(new Option(m, String(i + 1).padStart(2, '0'))));
+if (ref) $('friend').classList.remove('hidden');
+function setBiz(n) { biz = n; document.querySelectorAll('.biz').forEach(e => e.textContent = n); $('title').textContent = 'Join ' + n; document.title = 'Join ' + n + ' for offers'; }
+if (!c) { $('err').textContent = 'This link is not complete. Please scan the QR code again.'; $('go').disabled = true; }
+else fetch(API + '?c=' + encodeURIComponent(c)).then(r => r.json()).then(j => { if (j.name) setBiz(j.name); else { $('err').textContent = j.error || 'This link is not active.'; $('go').disabled = true; } }).catch(() => {});
+$('go').onclick = async () => {
+  $('err').textContent = '';
+  const bd = $('bday').value && $('bmon').value ? $('bday').value + '-' + $('bmon').value : '';
+  const body = { c, ref, name: $('name').value, phone: $('phone').value, email: $('email').value, birthday: bd, consent: $('consent').checked };
+  $('go').disabled = true;
+  try {
+    const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'Something went wrong.');
+    const link = location.origin + location.pathname + '?c=' + encodeURIComponent(c) + '&ref=' + j.code;
+    $('code').textContent = j.code;
+    if (j.again) $('doneMsg').textContent = 'You are already on the list. Here is your friend code again.';
+    $('share').onclick = () => location.href = 'https://wa.me/?text=' + encodeURIComponent('Join ' + biz + ' for offers with my link and we both get a treat: ' + link);
+    $('copy').onclick = () => { navigator.clipboard.writeText(link); $('copy').textContent = 'Copied!'; };
+    $('formCard').classList.add('hidden'); $('doneCard').classList.remove('hidden');
+  } catch (e) { $('err').textContent = e.message; $('go').disabled = false; }
+};
+</script>
+</body>
+</html>

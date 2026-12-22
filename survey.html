@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How did we do?</title><meta name="robots" content="noindex">
+<style>
+:root{--brand:#7A2E0E;--bg:#faf7f2}*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:#1d1b19}
+header{background:linear-gradient(135deg,var(--brand),#4a1a07);color:#fff;padding:34px 20px 54px;text-align:center}header h1{margin:6px 0;font-size:clamp(22px,6vw,32px)}
+main{max-width:520px;margin:-30px auto 40px;padding:0 16px}.card{background:#fff;border-radius:18px;padding:22px;box-shadow:0 6px 24px rgba(0,0,0,.08)}
+.scale{display:grid;grid-template-columns:repeat(11,1fr);gap:4px;margin:14px 0 4px}.scale button{padding:10px 0;border:1px solid #d9d2c8;border-radius:10px;background:#fff;font-size:15px;cursor:pointer}
+.scale button.on{background:var(--brand);color:#fff;border-color:var(--brand)}.ends{display:flex;justify-content:space-between;font-size:12px;color:#6b645d}
+textarea,input{width:100%;padding:12px;border:1px solid #d9d2c8;border-radius:12px;font-size:16px;margin-top:8px;font-family:inherit}
+.go{width:100%;margin-top:16px;padding:14px;border:0;border-radius:999px;background:var(--brand);color:#fff;font-size:16px;font-weight:600;cursor:pointer}
+.go.g{background:#1a73e8}.err{color:#b3261e;margin-top:8px}.hidden{display:none}label{font-weight:600;display:block;margin-top:14px}
+</style></head><body>
+<header><h1 id="t">How did we do?</h1><p>It takes 20 seconds and helps us get better.</p></header>
+<main><div class="card" id="f">
+<label>How likely are you to recommend us to a friend?</label>
+<div class="scale" id="sc"></div><div class="ends"><span>0 Not likely</span><span>10 Very likely</span></div>
+<label for="c">Anything we should know? (optional)</label><textarea id="c" rows="3" maxlength="1000"></textarea>
+<label for="n">Your name and phone or email (optional, if you'd like us to get back to you)</label>
+<input id="n" maxlength="80" placeholder="Name"><input id="ct" maxlength="120" placeholder="Phone or email">
+<button class="go" id="go">Send</button><div class="err" id="err"></div></div>
+<div class="card hidden" id="d"><h2 style="margin-top:0">Thank you! 🙏</h2><p id="dm">We really appreciate it.</p>
+<div id="rv" class="hidden"><p>Would you also share your experience on Google? It helps other people find us.</p>
+<button class="go g" id="rb">Leave a Google review</button></div></div></main>
+<script>
+const API='https://europe-west2-meghna-marketing.cloudfunctions.net/survey';const c=new URLSearchParams(location.search).get('c')||'';const $=i=>document.getElementById(i);let score=null;
+for(let i=0;i<=10;i++){const b=document.createElement('button');b.textContent=i;b.onclick=()=>{score=i;[...$('sc').children].forEach(x=>x.classList.remove('on'));b.classList.add('on')};$('sc').appendChild(b)}
+if(!c){$('err').textContent='This link is not complete.';$('go').disabled=true}else fetch(API+'?c='+encodeURIComponent(c)).then(r=>r.json()).then(j=>{if(j.name){$('t').textContent='How did we do at '+j.name+'?';document.title=j.name+' feedback'}}).catch(()=>{});
+$('go').onclick=async()=>{$('err').textContent='';if(score===null){$('err').textContent='Pick a score from 0 to 10.';return}$('go').disabled=true;
+try{const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({c,score,comment:$('c').value,name:$('n').value,contact:$('ct').value})});const j=await r.json();if(!r.ok)throw new Error(j.error||'Something went wrong.');
+$('f').classList.add('hidden');$('d').classList.remove('hidden');if(score<=6)$('dm').textContent="Thank you for being honest. We're sorry it wasn't great, and we'll use this to do better.";
+if(j.link){$('rv').classList.remove('hidden');$('rb').onclick=()=>location.href=j.link}}catch(e){$('err').textContent=e.message;$('go').disabled=false}};
+</script></body></html>

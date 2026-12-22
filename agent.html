@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Agent numbers | Meghna Marketing</title>
+<style>
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:#fbf7f2;color:#1d1a17}
+  .wrap{max-width:520px;margin:0 auto;padding:28px 20px}
+  h1{font-size:24px;margin:0 0 4px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:20px 0}
+  .box{background:#fff;border:1px solid #ece4dc;border-radius:16px;padding:18px;text-align:center}
+  .box b{display:block;font-size:34px;color:#7A2E0E}
+  .link{background:#fff;border:1px solid #ece4dc;border-radius:14px;padding:14px;word-break:break-all}
+  .btn{display:block;text-align:center;margin-top:12px;padding:14px;border-radius:999px;background:#25D366;color:#fff;font-weight:700;text-decoration:none}
+  .muted{color:#6b625a;font-size:14px}
+</style>
+</head>
+<body>
+<div class="wrap" id="app">Loading…</div>
+<script>
+(function () {
+  var code = (new URLSearchParams(location.search).get('code') || '').toUpperCase();
+  var app = document.getElementById('app');
+  fetch('https://europe-west2-meghna-marketing.cloudfunctions.net/agentStats?code=' + encodeURIComponent(code))
+    .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(function (d) {
+      var link = 'https://meghna-marketing.web.app/?ref=' + code;
+      app.innerHTML = '';
+      var h = document.createElement('h1'); h.textContent = 'Hello ' + d.name; app.appendChild(h);
+      var p = document.createElement('div'); p.className = 'muted'; p.textContent = 'Your agent code: ' + code + ' · commission ' + d.commission + '%'; app.appendChild(p);
+      var g = document.createElement('div'); g.className = 'grid';
+      [['Businesses joined', d.signups], ['Paying', d.paying]].forEach(function (x) {
+        var b = document.createElement('div'); b.className = 'box';
+        var n = document.createElement('b'); n.textContent = x[1]; b.appendChild(n); b.appendChild(document.createTextNode(x[0])); g.appendChild(b);
+      });
+      app.appendChild(g);
+      var l = document.createElement('div'); l.className = 'link'; l.textContent = link; app.appendChild(l);
+      var w = document.createElement('a'); w.className = 'btn'; w.textContent = 'Share my link on WhatsApp';
+      w.href = 'https://wa.me/?text=' + encodeURIComponent('Get more customers from Google, Maps and WhatsApp. Free to start: ' + link);
+      app.appendChild(w);
+    })
+    .catch(function () { app.textContent = 'Agent code not found.'; });
+})();
+</script>
+</body>
+</html>
