@@ -2630,7 +2630,7 @@ async function listingsScanFor(ref, u) {
   const d = u.seoData || {};
   const name = String(d.name || u.seoBusiness || '').trim();
   const address = String(d.address || u.seoArea || '').trim();
-  const phone = String(d.phone || u.phone || '').trim();
+  const phone = String(u.bizPhone || d.phone || u.phone || '').trim();
   if (!name || !address) throw new Error('Run the Local SEO check first so we know your exact details.');
   const kind = String(d.kind || u.businessType || '').toLowerCase();
   const food = /restaurant|takeaway|cafe|food|bar|pub|bakery/.test(kind);
