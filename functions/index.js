@@ -2647,9 +2647,11 @@ async function listingsScanFor(ref, u) {
   const rows = {};
   const skipped = new Set();
   let done = 0;
-  for (let k = 0; k < sites.length; k += 5) {
-    const group = sites.slice(k, k + 5);
-    const res = await Promise.allSettled(group.map((x) => gemini(askOne(x), { search: true, temperature: 0.1, maxTokens: 2048 })));
+  // All sites at once, each with a time limit, so the whole check fits well inside the server's limit.
+  const limit = (pr, ms) => Promise.race([pr, new Promise((_, no) => setTimeout(() => no(new Error('took too long')), ms))]);
+  for (let k = 0; k < sites.length; k += 20) {
+    const group = sites.slice(k, k + 20);
+    const res = await Promise.allSettled(group.map((x) => limit(gemini(askOne(x), { search: true, temperature: 0.1, maxTokens: 4096 }), 150000)));
     res.forEach((a, n) => {
       const id = group[n][0];
       if (a.status !== 'fulfilled') { skipped.add(id); console.error('listings', id, a.reason && a.reason.message); return; }
