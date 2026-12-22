@@ -797,7 +797,7 @@ class _ClientHealthScreenState extends State<ClientHealthScreen> {
       }
       final conn = (d['connections'] as Map?) ?? const {};
       if (conn['google'] != true) items.add(const _HealthItem(2, 'Google profile not connected', 'Connect their Google Business Profile'));
-      if (conn['facebook'] != true) items.add(const _HealthItem(1, 'Facebook / Instagram not connected', 'Connect their Facebook and Instagram'));
+      if (conn['facebook'] != true && conn['meta'] != true) items.add(const _HealthItem(1, 'Facebook / Instagram not connected', 'Connect their Facebook and Instagram'));
       if ('${d['seoBusiness'] ?? ''}'.isEmpty || '${d['seoArea'] ?? ''}'.length < 2) {
         items.add(const _HealthItem(2, 'Local SEO not set up (business and area)', 'Set up Local SEO: business name and area'));
       } else {
@@ -825,6 +825,12 @@ class _ClientHealthScreenState extends State<ClientHealthScreen> {
       try {
         final p = await c.reference.collection('posts').where('date', isGreaterThanOrEqualTo: since).limit(1).get();
         if (p.docs.isEmpty) items.add(const _HealthItem(1, 'No posts in the last 14 days', 'Write and schedule posts for this week'));
+      } catch (_) {}
+      try {
+        // Posts only go out by themselves once approved.
+        final w = await c.reference.collection('posts').where('status', whereIn: ['draft', 'review']).limit(30).get();
+        final stuck = w.docs.where((x) => '${x.data()['date'] ?? ''}'.compareTo(day(now.add(const Duration(days: 3)))) <= 0).length;
+        if (stuck > 0) items.add(_HealthItem(1, '$stuck post${stuck == 1 ? '' : 's'} due soon but not approved, so ${stuck == 1 ? 'it' : 'they'} will not go out', 'Approve or fix $stuck waiting posts'));
       } catch (_) {}
       try {
         final l = await c.reference.collection('leads').where('stage', isEqualTo: 'new').limit(20).get();
@@ -898,7 +904,10 @@ class _ClientHealthScreenState extends State<ClientHealthScreen> {
                 child: ExpansionTile(
                   leading: CircleAvatar(backgroundColor: colors[c.level], radius: 8),
                   title: Text(c.name),
-                  subtitle: Text(c.items.isEmpty ? 'All good' : '${c.items.length} thing${c.items.length == 1 ? '' : 's'} to do'),
+                  subtitle: Text([
+                    if ('${c.data['email'] ?? ''}'.isNotEmpty) '${c.data['email']}',
+                    c.items.isEmpty ? 'All good' : '${c.items.length} thing${c.items.length == 1 ? '' : 's'} to do',
+                  ].join(' · ')),
                   initiallyExpanded: c.level == 2 && list.length <= 5,
                   children: [
                     for (final i in c.items)
@@ -913,7 +922,7 @@ class _ClientHealthScreenState extends State<ClientHealthScreen> {
                         alignment: Alignment.centerRight,
                         child: Padding(
                           padding: const EdgeInsets.fromLTRB(0, 0, 12, 8),
-                          child: TextButton.icon(onPressed: widget.onOpenCustomers, icon: const Icon(Icons.open_in_new, size: 18), label: const Text('Open in Customers')),
+                          child: TextButton.icon(onPressed: () { focusCustomer.value = c.id; widget.onOpenCustomers!(); }, icon: const Icon(Icons.open_in_new, size: 18), label: const Text('Open in Customers')),
                         ),
                       ),
                   ],

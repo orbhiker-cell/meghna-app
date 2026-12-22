@@ -264,6 +264,9 @@ String _fmt(DateTime d) {
 
 // --------------------------------------------------- Customers (admin only)
 
+/// Set by Client Health so Customers opens on just that client.
+final focusCustomer = ValueNotifier<String?>(null);
+
 class CustomersScreen extends StatefulWidget {
   const CustomersScreen({super.key});
 
@@ -274,6 +277,23 @@ class CustomersScreen extends StatefulWidget {
 class _CustomersScreenState extends State<CustomersScreen> {
   late Future<QuerySnapshot<Map<String, dynamic>>> _f = _load();
   Map<String, String> _team = {}; // email -> name
+
+  @override
+  void initState() {
+    super.initState();
+    focusCustomer.addListener(_refocus);
+  }
+
+  @override
+  void dispose() {
+    focusCustomer.removeListener(_refocus);
+    focusCustomer.value = null; // next visit shows everyone again
+    super.dispose();
+  }
+
+  void _refocus() {
+    if (mounted) setState(() {});
+  }
 
   Future<QuerySnapshot<Map<String, dynamic>>> _load() async {
     final team = TeamService.instance;
@@ -331,6 +351,8 @@ class _CustomersScreenState extends State<CustomersScreen> {
             final db = tb is Timestamp ? tb.toDate() : DateTime(2000);
             return db.compareTo(da);
           });
+        final focus = focusCustomer.value;
+        final shown = focus == null ? docs : docs.where((d) => d.id == focus).toList();
         final t = Theme.of(context).textTheme;
         return RefreshIndicator(
           onRefresh: () async => setState(() => _f = _load()),
@@ -363,7 +385,19 @@ class _CustomersScreenState extends State<CustomersScreen> {
                   ),
                 ),
               const SizedBox(height: 8),
-              for (final d in docs)
+              if (focus != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(children: [
+                    const Expanded(child: Text('Showing the client you opened from Client Health.')),
+                    TextButton.icon(
+                      onPressed: () => focusCustomer.value = null,
+                      icon: const Icon(Icons.groups_outlined),
+                      label: const Text('Show all'),
+                    ),
+                  ]),
+                ),
+              for (final d in shown)
                 Builder(builder: (context) {
                   final m = d.data();
                   final chosen =
