@@ -2637,22 +2637,29 @@ async function listingsScanFor(ref, u) {
   const iso = String(u.seoCountry || 'GB').toUpperCase();
   const sites = [...LISTING_GLOBAL, ...(LISTING_BY_COUNTRY[iso] || LISTING_BY_COUNTRY._)]
     .filter((x) => x[0] !== 'google' && (!x[3] || food));
-  const ask = (part) => `Use Google Search to find this exact business's listing page on each website below (the business is in country ${iso}).\n` +
-    `Business: ${name}\nAddress: ${address}\nPhone: ${phone || 'unknown'}\nWebsite: ${d.website || 'unknown'}\n\n` +
-    'Websites (id: site):\n' + part.map((x) => `${x[0]}: ${x[2]}`).join('\n') +
-    '\n\nFor each id, give the listing URL and the name, address and phone exactly as that listing shows them. ' +
-    'Only include a listing if you are confident it is this business at this address (an old address of the same business counts). ' +
-    'If you cannot find it, set found to false. Never invent details.\n' +
-    'Reply with a JSON array only: [{"id":"apple","found":true,"url":"...","name":"...","address":"...","phone":"..."}]';
-  // Smaller groups of sites, checked side by side: quicker, and each answer fits.
-  const parts = [];
-  for (let k = 0; k < sites.length; k += 6) parts.push(sites.slice(k, k + 6));
-  const answers = await Promise.allSettled(parts.map((part) => gemini(ask(part), { search: true, temperature: 0.1, maxTokens: 8192 })));
-  if (!answers.some((a) => a.status === 'fulfilled')) throw new Error(String((answers[0] || {}).reason || 'AI failed'));
+  const pc = postcodeOf(address);
+  const short = name.split(/\s+/).slice(0, 2).join(' ');
+  // One small search per site (a few at a time): far more reliable than asking about many sites at once.
+  const askOne = (x) => `Use Google Search to find this business's own page on ${x[2]} (${x[1]}). Try searches like: site:${x[2]} "${short}" ${pc || address}\n` +
+    `Business: ${name} (it may be listed under a shorter or older name, such as "${short}")\nAddress: ${address}\nPhone: ${phone || 'unknown'}\nWebsite: ${d.website || 'unknown'}\n\n` +
+    'Only count it if the page is on that website and is clearly this business at this address (an old address of the same business counts). Never invent details.\n' +
+    `Reply with JSON only: {"id":"${x[0]}","found":true,"url":"...","name":"...","address":"...","phone":"..."} using what the page shows, or {"id":"${x[0]}","found":false}`;
+  const rows = {};
   const skipped = new Set();
-  answers.forEach((a, k) => { if (a.status !== 'fulfilled') { console.error('listings part', a.reason && a.reason.message); parts[k].forEach((x) => skipped.add(x[0])); } });
-  const rows = Object.fromEntries(answers.flatMap((a) => (a.status === 'fulfilled' ? jsonList(a.value.text) : [])).filter((r) => r && r.id).map((r) => [String(r.id), r]));
-  const myPc = postcodeOf(address), myPhone = digitsTail(phone), myName = squash(name);
+  let done = 0;
+  for (let k = 0; k < sites.length; k += 5) {
+    const group = sites.slice(k, k + 5);
+    const res = await Promise.allSettled(group.map((x) => gemini(askOne(x), { search: true, temperature: 0.1, maxTokens: 2048 })));
+    res.forEach((a, n) => {
+      const id = group[n][0];
+      if (a.status !== 'fulfilled') { skipped.add(id); console.error('listings', id, a.reason && a.reason.message); return; }
+      done++;
+      const m = String(a.value.text).match(/\{[\s\S]*\}/);
+      try { const r = JSON.parse(m ? m[0] : '{}'); if (r && typeof r === 'object') rows[id] = { ...r, id }; } catch (_) { /* not found */ }
+    });
+  }
+  if (!done) throw new Error('AI failed for every site');
+  const myPc = pc, myPhone = digitsTail(phone), myName = squash(name);
   const existing = Object.fromEntries((await ref.collection('listings').get()).docs.map((x) => [x.id, x.data()]));
   const b = db.batch();
   const problems = [];
@@ -2664,7 +2671,7 @@ async function listingsScanFor(ref, u) {
     const data = { by: 'auto', at: admin.firestore.FieldValue.serverTimestamp() };
     if (!r || r.found === false || !cleanUrl(r.url)) {
       if (prev.status === 'listed' && prev.by && prev.by !== 'auto') continue; // the team confirmed it by hand
-      Object.assign(data, { status: 'missing', issue: 'Not found online. Add the business here.', url: '' });
+      Object.assign(data, { status: 'missing', issue: 'Our search could not find it. Tap the search icon to check by hand, then add it if it is really missing.', url: '' });
       missing++;
     } else {
       const issues = [];
