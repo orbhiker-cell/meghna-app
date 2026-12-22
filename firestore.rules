@@ -159,6 +159,11 @@ service cloud.firestore {
         && slugOk(uid, resource.data, request.resource.data)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contentLang', 'whatsappAlerts', 'liteMode', 'miniSite', 'brandKit', 'autoBlog']);
 
+      // The team can set the business phone used on listings.
+      allow update: if canWork(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['bizPhone'])
+        && request.resource.data.bizPhone is string && request.resource.data.bizPhone.size() <= 30;
+
       // The team can switch the automatic monthly report on or off.
       allow update: if canWork(uid)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['autoReport'])
