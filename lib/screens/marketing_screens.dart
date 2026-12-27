@@ -3428,9 +3428,40 @@ class UpcomingPostsCard extends StatelessWidget {
                   ),
                 if (next.any((d) => d.data()['status'] == 'review'))
                   const _Note('Posts marked "Waiting for approval" need your OK. Tap one to approve it or ask for changes.'),
+                _AutoApproveSwitch(uid: id),
               ],
             ]),
           ),
+        );
+      },
+    );
+  }
+}
+
+/// Client choice: posts our team made go out by themselves if not answered within 24 hours.
+class _AutoApproveSwitch extends StatelessWidget {
+  const _AutoApproveSwitch({required this.uid});
+  final String uid;
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(uid).snapshots(),
+      builder: (context, snap) {
+        final on = snap.data?.data()?['autoApprove'] == true;
+        return SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          value: on,
+          title: const Text('Auto-approve after 24 hours'),
+          subtitle: const Text('Posts our team writes go out on their date if you have not answered within 24 hours. '
+              'You can still edit or stop any post before then.'),
+          onChanged: (v) async {
+            try {
+              await _user(uid).set({'autoApprove': v}, SetOptions(merge: true));
+              await logActivity(uid, v ? 'Auto-approve switched on.' : 'Auto-approve switched off.');
+            } catch (e) {
+              if (context.mounted) _toast(context, _err(e));
+            }
+          },
         );
       },
     );
