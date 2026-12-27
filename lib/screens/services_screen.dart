@@ -2,7 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
-import 'connect_screen.dart' show connectPlatforms;
+import 'connect_screen.dart' show connectPlatforms, coreConnectPlatforms;
 import 'local_seo_screen.dart' show runLocalSeoFor, SeoHeatmap;
 import '../services/team.dart';
 import 'my_tasks_screen.dart' show setTaskDone;
@@ -435,18 +435,20 @@ class _CustomersScreenState extends State<CustomersScreen> {
                           const SizedBox(height: 10),
                           Builder(builder: (_) {
                             final c = (m['connections'] as Map?) ?? const {};
-                            final n = connectPlatforms
+                            final n = coreConnectPlatforms
                                 .where((p) => c[p.id] == true)
                                 .length;
+                            final shownP = connectPlatforms
+                                .where((p) => p.core || c[p.id] == true);
                             return Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                    'Accounts connected: $n of ${connectPlatforms.length}',
+                                    'Main accounts connected: $n of ${coreConnectPlatforms.length}',
                                     style: t.titleSmall),
                                 const SizedBox(height: 6),
                                 Wrap(spacing: 8, runSpacing: 8, children: [
-                                  for (final p in connectPlatforms)
+                                  for (final p in shownP)
                                     Chip(
                                       avatar: Icon(
                                           c[p.id] == true

@@ -21,9 +21,16 @@ class ConnectPlatform {
   final List<String> steps;
   /// Direct links to the exact access page inside each app.
   final List<(String, String)> links;
+  /// The main accounts every client connects. Others are "connect the ones you use".
+  final bool core;
+  /// Group heading for the optional tools.
+  final String group;
   const ConnectPlatform(this.id, this.name, this.icon, this.why, this.url,
-      this.button, this.steps, {this.links = const []});
+      this.button, this.steps, {this.links = const [], this.core = true, this.group = ''});
 }
+
+/// The main accounts (counted in "X of Y connected").
+List<ConnectPlatform> get coreConnectPlatforms => connectPlatforms.where((p) => p.core).toList();
 
 /// Our partner IDs. Leave empty until the business account exists;
 /// the app then says "we send it on WhatsApp".
@@ -133,6 +140,73 @@ const connectPlatforms = <ConnectPlatform>[
       'No website or not sure? Just tap "I\'ve done this" and tell us on WhatsApp.',
     ],
   ),
+  // ---------------- Optional tools: connect the ones the business uses ----------------
+  ConnectPlatform('pos_square', 'Square (till / POS)', Icons.point_of_sale, 'So we can see daily sales and best sellers, and show which marketing brought sales.',
+    'https://app.squareup.com/dashboard/team/team-members', 'Log in to Square', [
+      'Tap "Log in to Square", then Staff > Team members > Add team member.',
+      'Enter $adminEmail and give a role that can see Reports only.',
+      'Tap "I\'ve done this". Skip if you don\'t use Square.',
+    ], core: false, group: 'Sales and till (POS)'),
+  ConnectPlatform('pos_sumup', 'SumUp', Icons.point_of_sale, 'So we can see daily sales and link them to your marketing.',
+    'https://me.sumup.com/', 'Log in to SumUp', [
+      'Tap "Log in to SumUp", then Account > Team (or Employees) > Add.',
+      'Enter $adminEmail with sales-report access only.',
+      'Tap "I\'ve done this". Skip if you don\'t use SumUp.',
+    ], core: false, group: 'Sales and till (POS)'),
+  ConnectPlatform('pos_toast', 'Toast', Icons.point_of_sale, 'So we can see sales, covers per table and online orders.',
+    'https://www.toasttab.com/restaurants/admin/home', 'Log in to Toast', [
+      'Tap "Log in to Toast", then Employees > Add employee.',
+      'Enter $adminEmail and give a "Manager - Reports" style access (no payroll).',
+      'Tap "I\'ve done this". Skip if you don\'t use Toast.',
+    ], core: false, group: 'Sales and till (POS)'),
+  ConnectPlatform('pos_other', 'Other till (Lightspeed, Epos Now, Clover, Shopify POS)', Icons.point_of_sale,
+    'So we can see sales from any other till system.', 'https://www.google.com/search?q=add+user+to+my+POS', 'How to add a user', [
+      'In your till back office, open Users or Staff and add $adminEmail with reports access only.',
+      'Tap "I\'ve done this" and tell us on WhatsApp which system it is.',
+    ], core: false, group: 'Sales and till (POS)'),
+  ConnectPlatform('ads_google', 'Google Ads', Icons.ads_click, 'So we can run and improve your Google search and Maps ads.',
+    'https://ads.google.com/aw/accountaccess/users', 'Log in to Google Ads', [
+      'Tap "Log in to Google Ads", then Admin > Access and security > Users > +.',
+      'Enter $adminEmail and choose "Standard".',
+      'No Google Ads account yet? Tap "I\'ve done this" and we will set one up with you.',
+    ], core: false, group: 'Ads'),
+  ConnectPlatform('ads_meta', 'Meta ads account (Facebook & Instagram ads)', Icons.campaign_outlined,
+    'So we can run ads that reach hungry or nearby customers while they scroll.',
+    'https://business.facebook.com/latest/settings/ad_accounts', 'Log in to Meta', [
+      'Tap "Log in to Meta", then Settings > Accounts > Ad accounts.',
+      'Pick your ad account > Assign partner, and enter the Business ID we send you.',
+      'Give "Manage campaigns", then tap "I\'ve done this". You keep the payment card.',
+    ], core: false, group: 'Ads'),
+  ConnectPlatform('analytics', 'Google Analytics', Icons.bar_chart, 'So we can see website visitors and which pages bring orders or calls.',
+    'https://analytics.google.com/analytics/web/#/admin', 'Log in to Analytics', [
+      'Tap "Log in to Analytics", then Admin > Property access management > +.',
+      'Enter $adminEmail and choose "Editor".',
+      'Tap "I\'ve done this". Skip if you don\'t have Analytics.',
+    ], core: false, group: 'Website'),
+  ConnectPlatform('bookings', 'Bookings (OpenTable, ResDiary, SevenRooms, Fresha, Mindbody, Booksy)', Icons.event_available,
+    'So we can see bookings and no-shows and fill quiet times.', 'https://www.google.com/search?q=add+user+to+my+booking+system', 'How to add a user', [
+      'In your booking system, open Settings > Users (or Staff) and add $adminEmail with reports access.',
+      'Tap "I\'ve done this" and tell us on WhatsApp which system it is.',
+    ], core: false, group: 'Bookings'),
+  ConnectPlatform('email_tool', 'Email list (Mailchimp, Klaviyo, Brevo)', Icons.mark_email_read_outlined,
+    'So we can send offers, birthday and "we miss you" emails to your customers.', 'https://login.mailchimp.com/', 'Log in to Mailchimp', [
+      'Mailchimp: Account > Settings > Users > Invite a user > $adminEmail (Manager).',
+      'Klaviyo: Settings > Users > Add new user > $adminEmail (Manager).',
+      'Tap "I\'ve done this". Skip if you don\'t have an email list yet.',
+    ], core: false, group: 'Customer messages'),
+  ConnectPlatform('whatsapp', 'WhatsApp Business', Icons.chat_outlined,
+    'So customers can order, book and get offers on WhatsApp.', 'https://business.facebook.com/latest/whatsapp_manager', 'Log in to Meta', [
+      'Make sure your business number uses the WhatsApp Business app or platform.',
+      'In Meta Business Settings > Accounts > WhatsApp accounts, assign our partner Business ID.',
+      'Tap "I\'ve done this". We will finish the setup with you on a call.',
+    ], core: false, group: 'Customer messages'),
+  ConnectPlatform('reviews_more', 'More review sites (Tripadvisor, Trustpilot, Yelp)', Icons.reviews_outlined,
+    'So every review comes into one inbox and gets a reply.', 'https://www.tripadvisor.co.uk/Owners', 'Log in to Tripadvisor', [
+      'Tripadvisor: Management Center > Manage users > Add user > $adminEmail.',
+      'Trustpilot: Settings > Users > Invite user > $adminEmail.',
+      'Yelp for Business: Account settings > Users > Invite > $adminEmail.',
+      'Do the ones you use, then tap "I\'ve done this".',
+    ], core: false, group: 'Reviews'),
 ];
 
 /// Client screen: connect each account by logging in themselves (no passwords shared).
@@ -262,7 +336,7 @@ class _ConnectAccountsScreenState extends State<ConnectAccountsScreen> {
     if (_loading) return const Center(child: CircularProgressIndicator());
     final t = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
-    final count = connectPlatforms.where((p) => _done[p.id] == true).length;
+    final count = coreConnectPlatforms.where((p) => _done[p.id] == true).length;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -274,9 +348,9 @@ class _ConnectAccountsScreenState extends State<ConnectAccountsScreen> {
             'You can remove our access at any time.'),
         const SizedBox(height: 12),
         LinearProgressIndicator(
-            value: count / connectPlatforms.length, minHeight: 6),
+            value: count / coreConnectPlatforms.length, minHeight: 6),
         const SizedBox(height: 6),
-        Text('$count of ${connectPlatforms.length} connected',
+        Text('$count of ${coreConnectPlatforms.length} main accounts connected',
             style: t.bodySmall),
         if (_error != null) ...[
           const SizedBox(height: 8),
@@ -354,7 +428,16 @@ class _ConnectAccountsScreenState extends State<ConnectAccountsScreen> {
         const SizedBox(height: 4),
         Text('Or connect each account by hand:', style: t.bodySmall),
         const SizedBox(height: 8),
-        for (final p in connectPlatforms)
+        for (final p in connectPlatforms) ...[
+          if (!p.core && (connectPlatforms.indexOf(p) == 0 || connectPlatforms[connectPlatforms.indexOf(p) - 1].group != p.group))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 16, 4, 6),
+              child: Text(
+                  connectPlatforms.indexWhere((x) => !x.core) == connectPlatforms.indexOf(p)
+                      ? 'More tools — connect the ones you use\n${p.group}'
+                      : p.group,
+                  style: t.titleSmall),
+            ),
           Card(
             clipBehavior: Clip.antiAlias,
             child: ExpansionTile(
@@ -413,6 +496,7 @@ class _ConnectAccountsScreenState extends State<ConnectAccountsScreen> {
               ],
             ),
           ),
+        ],
         const SizedBox(height: 12),
         Text('Stuck? Call or WhatsApp 07429 993888 and we\'ll walk you through it.',
             style: t.bodySmall?.copyWith(color: scheme.primary)),
