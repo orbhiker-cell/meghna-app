@@ -925,9 +925,102 @@ class _AiSearchScreenState extends State<AiSearchScreen> {
                 : const Icon(Icons.auto_awesome),
             label: Text(_running ? 'Asking the AI... about 30 seconds' : 'Run AI search check'),
           ),
+          const SizedBox(height: 16),
+          _AiFixPack(uid: _id, fix: (snap.data?.data()?['aiFix'] as Map?) ?? const {}),
         ]);
       },
     );
+  }
+}
+
+/// The "fix pack": FAQs, website code, llms.txt and "best of" pages to get onto.
+class _AiFixPack extends StatefulWidget {
+  const _AiFixPack({required this.uid, required this.fix});
+  final String uid;
+  final Map fix;
+  @override
+  State<_AiFixPack> createState() => _AiFixPackState();
+}
+
+class _AiFixPackState extends State<_AiFixPack> {
+  bool _busy = false;
+
+  Future<void> _make() async {
+    setState(() => _busy = true);
+    try {
+      await _callApi('aiSearchFix', {'uid': widget.uid});
+      if (mounted) _toast(context, 'Fix pack ready.');
+    } catch (e) {
+      if (mounted) _toast(context, _err(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _copy(String label, String text, String hint) => ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.code),
+        title: Text(label),
+        subtitle: Text(hint),
+        trailing: IconButton(
+          tooltip: 'Copy',
+          icon: const Icon(Icons.copy),
+          onPressed: () {
+            Clipboard.setData(ClipboardData(text: text));
+            _toast(context, '$label copied.');
+          },
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final f = widget.fix;
+    final faqs = ((f['faqs'] as List?) ?? const []).map((e) => e as Map).toList();
+    final targets = ((f['targets'] as List?) ?? const []).map((e) => e as Map).toList();
+    return _Section('Fix pack: help AI tools recommend this business', icon: Icons.build_circle_outlined, [
+      const Text('Makes true FAQs, website code that AI tools read, an llms.txt file, and the "best of" pages '
+          'AI quotes for this area, with how to get on each one.'),
+      const SizedBox(height: 8),
+      if (f['at'] is Timestamp) _Note('Made ${_when(f['at'])}'),
+      if (faqs.isNotEmpty) ...[
+        Text('Questions customers ask (${faqs.length})', style: Theme.of(context).textTheme.titleSmall),
+        for (final q in faqs)
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text('${q['q']}'),
+            childrenPadding: const EdgeInsets.only(bottom: 8),
+            children: [Align(alignment: Alignment.centerLeft, child: SelectableText('${q['a']}'))],
+          ),
+        const SizedBox(height: 8),
+        _copy('FAQ section for the website', '${f['html'] ?? ''}', 'Paste on the home or FAQ page.'),
+        _copy('Website code (schema)', '${f['schema'] ?? ''}', 'Paste inside the page <head>, or ask the web person to.'),
+        _copy('llms.txt', '${f['llms'] ?? ''}', 'Save as llms.txt at the root of the website.'),
+      ],
+      if (targets.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Text('"Best of" pages AI tools read', style: Theme.of(context).textTheme.titleSmall),
+        for (final t in targets)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: Icon(t['listed'] == true ? Icons.check_circle : Icons.radio_button_unchecked,
+                color: t['listed'] == true ? Colors.green : null),
+            title: Text('${t['title']}'),
+            subtitle: Text(t['listed'] == true ? 'Already listed' : '${t['how']}'),
+            trailing: IconButton(
+              icon: const Icon(Icons.open_in_new),
+              onPressed: () => _openUrl(context, '${t['url']}'),
+            ),
+          ),
+      ],
+      const SizedBox(height: 8),
+      FilledButton.tonalIcon(
+        onPressed: _busy ? null : _make,
+        icon: _busy
+            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+            : const Icon(Icons.auto_fix_high),
+        label: Text(_busy ? 'Making the fix pack... about a minute' : (faqs.isEmpty ? 'Make fix pack' : 'Make it again')),
+      ),
+    ]);
   }
 }
 

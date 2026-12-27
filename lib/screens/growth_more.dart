@@ -934,3 +934,180 @@ class _ClientHealthScreenState extends State<ClientHealthScreen> {
     );
   }
 }
+
+// ---------------------------------------------------------------------------
+// Results: tracked links. One short link per post, ad, QR or message, and a
+// count of clicks by channel next to online-order sales.
+class ResultsLinksScreen extends StatefulWidget {
+  const ResultsLinksScreen({super.key, this.uid});
+  final String? uid;
+  @override
+  State<ResultsLinksScreen> createState() => _ResultsLinksScreenState();
+}
+
+class _ResultsLinksScreenState extends State<ResultsLinksScreen> {
+  String get _id => widget.uid ?? _me();
+  static const _channels = {
+    'instagram': 'Instagram', 'facebook': 'Facebook', 'tiktok': 'TikTok', 'google': 'Google profile',
+    'whatsapp': 'WhatsApp', 'email': 'Email', 'sms': 'Text message', 'qr': 'QR code', 'flyer': 'Flyer',
+    'ads': 'Paid ads', 'website': 'Website', 'other': 'Other',
+  };
+
+  Future<void> _new(Map<String, dynamic> u) async {
+    final label = TextEditingController();
+    final target = TextEditingController(text: '${(u['seoData'] as Map?)?['website'] ?? ''}');
+    var channel = 'instagram';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          title: const Text('New tracked link'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextField(controller: label, decoration: const InputDecoration(labelText: 'What is it for?', hintText: 'e.g. Boxing Day Reel')),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                value: channel,
+                decoration: const InputDecoration(labelText: 'Where it will be used'),
+                items: [for (final e in _channels.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+                onChanged: (v) => set(() => channel = v ?? 'other'),
+              ),
+              const SizedBox(height: 8),
+              TextField(controller: target, decoration: const InputDecoration(labelText: 'Where the link goes',
+                  helperText: 'Order page, booking page or website (https://...)')),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Make link')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    try {
+      final j = await _callApi('trackLink', {'uid': _id, 'label': label.text.trim(), 'channel': channel, 'target': target.text.trim()});
+      await Clipboard.setData(ClipboardData(text: '${j['url']}'));
+      if (mounted) _toast(context, 'Link made and copied. Use it in the post, ad or QR.');
+    } catch (e) {
+      if (mounted) _toast(context, _err(e));
+    }
+  }
+
+  void _qr(String url, String label) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(label),
+        content: SizedBox(width: 240, height: 240, child: QrImageView(data: url, backgroundColor: Colors.white)),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final since = DateTime.now().subtract(const Duration(days: 30)).toIso8601String().substring(0, 10);
+    final t = Theme.of(context).textTheme;
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(_id).snapshots(),
+      builder: (context, uSnap) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+        stream: _user(_id).collection('links').orderBy('createdAt', descending: true).limit(100).snapshots(),
+        builder: (context, lSnap) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: _user(_id).collection('linkDays').where('date', isGreaterThanOrEqualTo: since).snapshots(),
+          builder: (context, dSnap) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+            stream: _user(_id).collection('orderDays').where('date', isGreaterThanOrEqualTo: since).snapshots(),
+            builder: (context, oSnap) {
+              final links = lSnap.data?.docs ?? const [];
+              final byCh = <String, int>{};
+              var clicks = 0;
+              for (final d in dSnap.data?.docs ?? const []) {
+                d.data().forEach((k, v) {
+                  if (k == 'total' && v is num) clicks += v.toInt();
+                  if (_channels.containsKey(k) && v is num) byCh[k] = (byCh[k] ?? 0) + v.toInt();
+                });
+              }
+              var orders = 0;
+              num sales = 0;
+              for (final d in oSnap.data?.docs ?? const []) {
+                orders += ((d.data()['orders'] as num?) ?? 0).toInt();
+                sales += (d.data()['sales'] as num?) ?? 0;
+              }
+              final ch = byCh.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+              final maxV = ch.isEmpty ? 1 : ch.first.value;
+              return ListView(padding: const EdgeInsets.all(16), children: [
+                const Text('Give every post, ad, QR code and message its own tracked link. '
+                    'Then you can see which channel brings people to order or book.'),
+                const SizedBox(height: 12),
+                Wrap(spacing: 12, runSpacing: 12, children: [
+                  for (final m in [
+                    ('Link clicks (30 days)', '$clicks'),
+                    ('Online orders (30 days)', '$orders'),
+                    ('Online sales (30 days)', '£${sales.toStringAsFixed(0)}'),
+                  ])
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(m.$1, style: t.labelMedium),
+                          Text(m.$2, style: t.headlineSmall),
+                        ]),
+                      ),
+                    ),
+                ]),
+                const SizedBox(height: 12),
+                if (ch.isNotEmpty) ...[
+                  Text('Clicks by channel', style: t.titleSmall),
+                  const SizedBox(height: 6),
+                  for (final e in ch)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 3),
+                      child: Row(children: [
+                        SizedBox(width: 120, child: Text(_channels[e.key] ?? e.key)),
+                        Expanded(child: LinearProgressIndicator(value: e.value / maxV, minHeight: 10)),
+                        SizedBox(width: 44, child: Text('  ${e.value}')),
+                      ]),
+                    ),
+                  const SizedBox(height: 12),
+                ],
+                FilledButton.icon(
+                  onPressed: () => _new(uSnap.data?.data() ?? {}),
+                  icon: const Icon(Icons.add_link),
+                  label: const Text('New tracked link'),
+                ),
+                const SizedBox(height: 12),
+                if (links.isEmpty) const Text('No tracked links yet.'),
+                for (final d in links)
+                  Card(
+                    child: ListTile(
+                      leading: CircleAvatar(child: Text('${d.data()['clicks'] ?? 0}')),
+                      title: Text('${d.data()['label'] ?? 'Link'}'),
+                      subtitle: Text('${_channels[d.data()['channel']] ?? 'Other'} · ${d.data()['target'] ?? ''}',
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                      trailing: Wrap(children: [
+                        IconButton(
+                          tooltip: 'QR code',
+                          icon: const Icon(Icons.qr_code),
+                          onPressed: () => _qr('$_goUrl?c=${d.id}', '${d.data()['label'] ?? 'Link'}'),
+                        ),
+                        IconButton(
+                          tooltip: 'Copy link',
+                          icon: const Icon(Icons.copy),
+                          onPressed: () {
+                            Clipboard.setData(ClipboardData(text: '$_goUrl?c=${d.id}'));
+                            _toast(context, 'Link copied.');
+                          },
+                        ),
+                      ]),
+                    ),
+                  ),
+              ]);
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+const _goUrl = 'https://europe-west2-meghna-marketing.cloudfunctions.net/go';

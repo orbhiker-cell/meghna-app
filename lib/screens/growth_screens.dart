@@ -397,6 +397,7 @@ class ClientToolsRow extends StatelessWidget {
             ('Search Console', Icons.query_stats, Scaffold(body: ListView(padding: const EdgeInsets.all(16), children: [SearchConsoleCard(uid: uid)]))),
             ('Website visitors', Icons.bar_chart, Scaffold(body: ListView(padding: const EdgeInsets.all(16), children: [Ga4Card(uid: uid)]))),
             ('Proof of work', Icons.insights, ProofScreen(uid: uid)),
+            ('Tracked links', Icons.add_link, ResultsLinksScreen(uid: uid)),
             ('Sales report', Icons.point_of_sale, OnlineOrdersScreen(uid: uid)),
             ('Social report', Icons.insights, SocialReportScreen(uid: uid)),
             ('Make a report', Icons.description_outlined, ReportBuilderScreen(uid: uid)),
