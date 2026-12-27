@@ -3476,3 +3476,122 @@ functions.http('blogWrite', async (req, res) => {
     return res.status(500).json({ error: 'Could not write the article right now. Please try again.' });
   }
 });
+
+// ===========================================================================
+// Proof of results: tracked links. Each post, ad, QR or message gets its own
+// short link, so we can show which channel brings clicks to orders/bookings.
+// POST trackLink { uid, label, channel, target } -> { code, url }
+// GET  go?c=<code> -> counts the click and sends the person on.
+// ===========================================================================
+const GO_URL = 'https://europe-west2-meghna-marketing.cloudfunctions.net/go';
+const LINK_CHANNELS = ['instagram', 'facebook', 'tiktok', 'google', 'whatsapp', 'email', 'sms', 'qr', 'flyer', 'ads', 'website', 'other'];
+
+functions.http('trackLink', async (req, res) => {
+  aiUid = null;
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  const target = cleanUrl(x.b.target);
+  if (!target) return res.status(400).json({ error: 'Paste the full web address, starting with https://' });
+  if (!(await underLimit(`lnk_${x.ref.id}`, 50))) return res.status(429).json({ error: 'You can make 50 links a day.' });
+  const label = String(x.b.label || 'Link').trim().slice(0, 80) || 'Link';
+  const channel = LINK_CHANNELS.includes(String(x.b.channel)) ? String(x.b.channel) : 'other';
+  let code = '';
+  for (let i = 0; i < 5 && !code; i++) {
+    const c = Math.random().toString(36).slice(2, 9);
+    if (!(await db.collection('links').doc(c).get()).exists) code = c;
+  }
+  if (!code) return res.status(500).json({ error: 'Please try again.' });
+  const now = admin.firestore.FieldValue.serverTimestamp();
+  await db.collection('links').doc(code).set({ uid: x.ref.id, target, label, channel, clicks: 0, createdAt: now });
+  await x.ref.collection('links').doc(code).set({ target, label, channel, clicks: 0, createdAt: now });
+  await logActivity(x.ref, `Tracked link made: ${label} (${channel}).`);
+  return res.json({ ok: true, code, url: `${GO_URL}?c=${code}` });
+});
+
+functions.http('go', async (req, res) => {
+  const code = String(req.query.c || '').replace(/[^a-z0-9]/gi, '').slice(0, 12);
+  let d = null;
+  try { d = code ? await db.collection('links').doc(code).get() : null; } catch (_) { d = null; }
+  if (!d || !d.exists) return res.redirect(302, 'https://meghna-marketing.web.app/');
+  const L = d.data();
+  const ua = String(req.get('user-agent') || '');
+  // Link previews and bots don't count as people.
+  if (ua && !/bot|crawl|spider|preview|facebookexternalhit|slack|telegram|discord|headless/i.test(ua)) {
+    const day = new Date().toISOString().slice(0, 10);
+    const inc = admin.firestore.FieldValue.increment(1);
+    const uref = db.collection('users').doc(L.uid);
+    await Promise.all([
+      d.ref.update({ clicks: inc }),
+      uref.collection('links').doc(code).set({ clicks: inc, lastClick: admin.firestore.FieldValue.serverTimestamp() }, { merge: true }),
+      uref.collection('linkDays').doc(day).set({ date: day, total: inc, [L.channel || 'other']: inc }, { merge: true }),
+    ]).catch((e) => console.error('go count', e.message));
+  }
+  res.set('Cache-Control', 'no-store');
+  return res.redirect(302, L.target);
+});
+
+// ===========================================================================
+// AI search fix pack: what to add so ChatGPT, Gemini and Google AI Mode can
+// find and recommend the business. FAQs, website code (schema), llms.txt and
+// the "best of" pages AI tools quote for this area.
+// POST aiSearchFix { uid } -> saves users/{uid}.aiFix
+// ===========================================================================
+functions.http('aiSearchFix', async (req, res) => {
+  aiUid = null;
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  if (planBlock(res, x, 'aiSearch')) return;
+  const { biz, area, type } = bizInfo(x.u);
+  if (!area) return res.status(400).json({ error: 'Add the business area in Local SEO first.' });
+  if (!(await underLimit(`aif_${x.ref.id}`, 3))) return res.status(429).json({ error: 'You can make this 3 times a day. Please try tomorrow.' });
+  const d = x.u.seoData || {};
+  const phone = String(x.u.bizPhone || d.phone || x.u.phone || '');
+  const facts = [
+    `Business: ${biz}`, `Type: ${type}`, `Area: ${area}`,
+    d.address ? `Address: ${d.address}` : '', phone ? `Phone: ${phone}` : '',
+    d.website ? `Website: ${d.website}` : '', (d.hours || []).length ? `Hours: ${d.hours.join('; ')}` : '',
+    d.about ? `About: ${d.about}` : '',
+  ].filter(Boolean).join('\n');
+  try {
+    const cited = aiCitedSites(x.u).map((s) => s.site);
+    const [faqR, tgtR] = await Promise.all([
+      gemini(`Use Google Search to learn about this business, then write 8 short FAQ questions and answers that customers ask AI tools before choosing a ${type} in ${area}.\n${facts}\n` +
+        'Answers must be true for this business (use only facts you found or were given; if unsure, keep the answer general and honest). Each answer 1-3 sentences and mention the business name or area where natural.\n' +
+        'Reply with a JSON array only: [{"q":"...","a":"..."}]', { search: true, temperature: 0.3, maxTokens: 4096 }),
+      gemini(`Use Google Search to find up to 8 real web pages that rank or are quoted by AI tools for "best ${type} in ${area}" or "${type} near ${area}" (guides, "best of" lists, local blogs, directories).` +
+        (cited.length ? ` AI tools already quote these sites for this area: ${cited.join(', ')}.` : '') +
+        ` Say whether ${biz} is already on each page, and one line on how a business can get included (submit form, contact the writer, claim listing).\n` +
+        'Reply with a JSON array only: [{"title":"...","url":"https://...","listed":false,"how":"..."}]', { search: true, temperature: 0.2, maxTokens: 4096 }),
+    ]);
+    const faqs = jsonList(faqR.text).filter((f) => f && f.q && f.a).slice(0, 10)
+      .map((f) => ({ q: String(f.q).slice(0, 200), a: String(f.a).slice(0, 600) }));
+    const targets = jsonList(tgtR.text).filter((t) => t && cleanUrl(t.url)).slice(0, 8)
+      .map((t) => ({ title: String(t.title || t.url).slice(0, 120), url: cleanUrl(t.url), listed: t.listed === true, how: String(t.how || '').slice(0, 200) }));
+    const food = /restaurant|takeaway|cafe|food|bar|pub|bakery/i.test(type);
+    const ld = {
+      '@context': 'https://schema.org', '@type': food ? 'Restaurant' : 'LocalBusiness', name: biz,
+      ...(d.address ? { address: d.address } : {}), ...(phone ? { telephone: phone } : {}), ...(d.website ? { url: d.website } : {}),
+      ...(d.about ? { description: d.about } : {}), ...((d.hours || []).length ? { openingHours: d.hours } : {}),
+      ...(d.placeId ? { hasMap: `https://www.google.com/maps/place/?q=place_id:${d.placeId}` } : {}),
+      ...(d.rating && d.reviews ? { aggregateRating: { '@type': 'AggregateRating', ratingValue: d.rating, reviewCount: d.reviews } } : {}),
+    };
+    const faqLd = faqs.length ? { '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: faqs.map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })) } : null;
+    const schema = `<script type="application/ld+json">\n${JSON.stringify(ld, null, 2)}\n</script>` +
+      (faqLd ? `\n<script type="application/ld+json">\n${JSON.stringify(faqLd, null, 2)}\n</script>` : '');
+    const llms = [`# ${biz}`, '', `> ${d.about || `${type} in ${area}`}`, '', '## Key facts', ...facts.split('\n').map((l) => `- ${l}`), '',
+      '## Questions customers ask', ...faqs.map((f) => `- **${f.q}** ${f.a}`)].join('\n');
+    const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    const html = '<section id="faq">\n<h2>Frequently asked questions</h2>\n' +
+      faqs.map((f) => `<h3>${esc(f.q)}</h3>\n<p>${esc(f.a)}</p>`).join('\n') + '\n</section>';
+    await x.ref.set({ aiFix: { at: admin.firestore.FieldValue.serverTimestamp(), faqs, targets, schema, llms, html } }, { merge: true });
+    await logActivity(x.ref, `AI search fix pack made: ${faqs.length} FAQs, ${targets.length} "best of" pages.`);
+    return res.json({ ok: true, faqs: faqs.length, targets: targets.length });
+  } catch (e) {
+    console.error('aiSearchFix', e.message);
+    return res.status(500).json({ error: 'Could not make the fix pack right now. Please try again later.' });
+  }
+});
