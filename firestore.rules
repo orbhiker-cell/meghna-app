@@ -55,7 +55,7 @@ service cloud.firestore {
                'seoRequested', 'seoReport', 'seoReportAt', 'assignedTo',
                'seoLastRun', 'seoData', 'seoAlerts', 'plan', 'paused', 'managed', 'businessType', 'postEvery', 'seoCountry', 'group',
                'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'onboardSeen', 'orderApps', 'metaPage', 'seoKeywordList', 'seoKeywordsAuto', 'prData', 'autoReport', 'siteAudit', 'listingsScan', 'stripeCustomer', 'stripeSub', 'pausedReason', 'aiOwn',
-               'contentLang', 'whatsappAlerts', 'liteMode', 'miniSite', 'referredBy', 'brandKit', 'autoBlog', 'caseStudy', 'bizPhone', 'aiFix', 'tools', 'emailList'])
+               'contentLang', 'whatsappAlerts', 'liteMode', 'miniSite', 'referredBy', 'brandKit', 'autoBlog', 'caseStudy', 'bizPhone', 'aiFix', 'tools', 'emailList', 'autoApprove'])
         && (!('bizPhone' in d) || (d.bizPhone is string && d.bizPhone.size() <= 30))
         && (!('caseStudy' in d) || (d.caseStudy is map && d.caseStudy.keys().hasOnly(['on', 'quote'])
              && d.caseStudy.get('on', false) is bool && d.caseStudy.get('quote', '').size() <= 300))
@@ -67,6 +67,7 @@ service cloud.firestore {
         && okString(d, 'whatsappAlerts', 16)
         && okString(d, 'referredBy', 12)
         && (!('liteMode' in d) || d.liteMode is bool)
+        && (!('autoApprove' in d) || d.autoApprove is bool)
         && (!('miniSite' in d) || (d.miniSite is map && d.miniSite.keys().hasOnly(['on', 'slug', 'about', 'hours', 'whatsapp', 'offer', 'photo', 'color', 'menu', 'orders', 'booking', 'currency', 'vouchers'])
              && (!('menu' in d.miniSite) || (d.miniSite.menu is list && d.miniSite.menu.size() <= 200))
              && d.miniSite.get('about', '').size() <= 800 && d.miniSite.get('hours', '').size() <= 400
