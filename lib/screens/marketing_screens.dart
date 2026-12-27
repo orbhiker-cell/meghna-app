@@ -6480,6 +6480,163 @@ class _OwnAiCardState extends State<OwnAiCard> {
   }
 }
 
+/// Client: connect till (Square, SumUp) and email-list tools (Mailchimp, Klaviyo, Brevo) with an API key.
+/// The key goes straight to the server, is tested, and is never shown again (only the last 4 characters).
+class ToolKeysCard extends StatefulWidget {
+  const ToolKeysCard({super.key, required this.uid});
+  final String uid;
+  @override
+  State<ToolKeysCard> createState() => _ToolKeysCardState();
+}
+
+class _ToolKeysCardState extends State<ToolKeysCard> {
+  // id: (name, what we use it for, where to get the key, how)
+  static const _tools = {
+    'square': ('Square', 'Daily till sales', 'https://developer.squareup.com/apps',
+        'Open Square Developer, tap "+" to make an app (any name), switch to Production and copy the "Production access token".'),
+    'sumup': ('SumUp', 'Daily card sales', 'https://me.sumup.com/settings/api-keys',
+        'In the SumUp dashboard go to Settings > For developers > API keys, create a key and copy it.'),
+    'mailchimp': ('Mailchimp', 'Email list size and offers', 'https://admin.mailchimp.com/account/api/',
+        'Profile > Extras > API keys > Create a key. Copy the whole key, including the end like -us21.'),
+    'klaviyo': ('Klaviyo', 'Email list size and offers', 'https://www.klaviyo.com/settings/account/api-keys',
+        'Settings > API keys > Create Private API Key. Choose "Read-only" (or Full if you want us to send offers).'),
+    'brevo': ('Brevo', 'Email list size and offers', 'https://app.brevo.com/settings/keys/api',
+        'Settings > SMTP & API > API keys > Generate a new API key and copy it.'),
+  };
+  String _p = 'square';
+  final _key = TextEditingController();
+  String? _busy;
+
+  @override
+  void dispose() {
+    _key.dispose();
+    super.dispose();
+  }
+
+  Future<void> _call(String tool, {bool remove = false, bool sync = false}) async {
+    setState(() => _busy = tool);
+    try {
+      final body = <String, dynamic>{'uid': widget.uid, 'tool': tool};
+      if (remove) {
+        body['remove'] = true;
+      } else if (sync) {
+        body['sync'] = true;
+      } else {
+        body['key'] = _key.text.trim();
+      }
+      final r = await _callApi('toolKeySave', body);
+      if (!remove && !sync) _key.clear();
+      if (mounted) {
+        _toast(context, remove
+            ? '${_tools[tool]!.$1} disconnected.'
+            : sync
+                ? 'Updated: ${r['summary'] ?? ''}'
+                : 'Connected: ${r['account'] ?? _tools[tool]!.$1}. ${r['summary'] ?? ''}');
+      }
+    } catch (e) {
+      if (mounted) _toast(context, _err(e));
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(widget.uid).snapshots(),
+      builder: (context, snap) {
+        final tools = (snap.data?.data()?['tools'] as Map?) ?? const {};
+        final free = _tools.keys.where((k) => tools[k] == null).toList();
+        if (!free.contains(_p) && free.isNotEmpty) _p = free.first;
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                const Icon(Icons.vpn_key_outlined),
+                const SizedBox(width: 8),
+                Expanded(child: Text('Connect your till and email list', style: t.titleMedium)),
+              ]),
+              const SizedBox(height: 6),
+              const Text('Paste a key from Square, SumUp, Mailchimp, Klaviyo or Brevo. Every night the app '
+                  'brings in your sales and list size, so you can see which marketing brings money.'),
+              const SizedBox(height: 4),
+              Text('Your key is tested, kept locked on our server and never shown again. '
+                  'Never send a key by WhatsApp or email. You can disconnect or delete the key in that app any time.',
+                  style: t.bodySmall),
+              for (final e in _tools.entries)
+                if (tools[e.key] is Map) ...[
+                  const Divider(height: 20),
+                  Builder(builder: (_) {
+                    final m = tools[e.key] as Map;
+                    final ok = m['ok'] != false;
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(ok ? Icons.check_circle : Icons.error_outline,
+                          color: ok ? Colors.green : Theme.of(context).colorScheme.error),
+                      title: Text('${e.value.$1}${'${m['account'] ?? ''}'.isNotEmpty ? ' · ${m['account']}' : ''}'),
+                      subtitle: Text('Key ending ${m['last4'] ?? '…'}'
+                          '${m['summary'] != null ? '\n${m['summary']}' : ''}'
+                          '${m['lastSync'] is Timestamp ? '\nUpdated ${_when(m['lastSync'] as Timestamp)}' : ''}'
+                          '${!ok && m['error'] != null ? '\nProblem: ${m['error']}' : ''}'),
+                    );
+                  }),
+                  Wrap(spacing: 8, children: [
+                    OutlinedButton.icon(
+                      onPressed: _busy != null ? null : () => _call(e.key, sync: true),
+                      icon: _busy == e.key
+                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.sync),
+                      label: const Text('Update now'),
+                    ),
+                    TextButton.icon(
+                      onPressed: _busy != null ? null : () => _call(e.key, remove: true),
+                      icon: const Icon(Icons.link_off),
+                      label: const Text('Disconnect'),
+                    ),
+                  ]),
+                ],
+              if (free.isNotEmpty) ...[
+                const Divider(height: 20),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (final k in free)
+                    ChoiceChip(label: Text(_tools[k]!.$1), selected: _p == k, onSelected: (_) => setState(() => _p = k)),
+                ]),
+                const SizedBox(height: 8),
+                Text('${_tools[_p]!.$2}. ${_tools[_p]!.$4}', style: t.bodySmall),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _key,
+                  obscureText: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: InputDecoration(labelText: 'Paste your ${_tools[_p]!.$1} key', border: const OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  FilledButton.icon(
+                    onPressed: _busy != null ? null : () => _call(_p),
+                    icon: _busy == _p
+                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.link),
+                    label: const Text('Test and connect'),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => launchUrl(Uri.parse(_tools[_p]!.$3), mode: LaunchMode.externalApplication),
+                    icon: const Icon(Icons.open_in_new, size: 18),
+                    label: const Text('Get the key'),
+                  ),
+                ]),
+              ],
+            ]),
+          ),
+        );
+      },
+    );
+  }
+}
+
 /// Owner: which AI the app uses for clients without their own key.
 class AiEngineCard extends StatefulWidget {
   const AiEngineCard({super.key});

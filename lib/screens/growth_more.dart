@@ -1054,6 +1054,7 @@ class _ResultsLinksScreenState extends State<ResultsLinksScreen> {
                         ]),
                       ),
                     ),
+                 _TillSalesTile(uid: _id, since: since),
                 ]),
                 const SizedBox(height: 12),
                 if (ch.isNotEmpty) ...[
@@ -1111,3 +1112,41 @@ class _ResultsLinksScreenState extends State<ResultsLinksScreen> {
 }
 
 const _goUrl = 'https://europe-west2-meghna-marketing.cloudfunctions.net/go';
+
+
+/// Till / card-reader sales (Square, SumUp) for the last 30 days. Hidden if nothing is connected.
+class _TillSalesTile extends StatelessWidget {
+  const _TillSalesTile({required this.uid, required this.since});
+  final String uid;
+  final String since;
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _user(uid).collection('salesDays').where('date', isGreaterThanOrEqualTo: since).snapshots(),
+      builder: (context, snap) {
+        final docs = snap.data?.docs ?? const [];
+        if (docs.isEmpty) return const SizedBox.shrink();
+        num sales = 0;
+        var orders = 0;
+        var cur = '';
+        for (final d in docs) {
+          sales += (d.data()['sales'] as num?) ?? 0;
+          orders += ((d.data()['orders'] as num?) ?? 0).toInt();
+          if (cur.isEmpty) cur = '${d.data()['currency'] ?? ''}';
+        }
+        final sym = {'GBP': '£', 'USD': r'$', 'EUR': '€', 'INR': '₹', 'AUD': r'$', 'CAD': r'$'}[cur] ?? (cur.isEmpty ? '' : '$cur ');
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Till sales (30 days)', style: t.labelMedium),
+              Text('$sym${sales.toStringAsFixed(0)}', style: t.headlineSmall),
+              Text('$orders payments', style: t.bodySmall),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+}
