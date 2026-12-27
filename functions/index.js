@@ -1037,6 +1037,40 @@ async function findLocation(at, sec, u) {
   throw new Error('No matching Business Profile location found');
 }
 
+// Posts the team made wait for the client's OK (status 'review').
+// - Nudge once (bell + WhatsApp if set) when a waiting post is due within 2 days.
+// - If the client switched on autoApprove, a post waiting 24 hours or more is approved for them.
+async function approvalSweep(today) {
+  const soon = new Date(Date.now() + 2 * 86400000).toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
+  const dayAgo = Date.now() - 86400000;
+  const users = await db.collection('users').select('autoApprove', 'paused').get();
+  for (const u of users.docs) {
+    if (u.get('paused') === true) continue;
+    const waiting = (await u.ref.collection('posts').where('status', '==', 'review').get()).docs;
+    if (!waiting.length) continue;
+    const auto = u.get('autoApprove') === true;
+    const approved = [];
+    const nudge = [];
+    for (const d of waiting) {
+      const p = d.data();
+      const made = p.createdAt && p.createdAt.toMillis ? p.createdAt.toMillis() : 0;
+      if (auto && made && made <= dayAgo) {
+        await d.ref.update({ status: 'approved', autoApproved: true, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+        approved.push(String(p.topic || 'post').slice(0, 60));
+      } else if (!p.nudged && String(p.date || '') <= soon) {
+        await d.ref.update({ nudged: true });
+        nudge.push(String(p.topic || 'post').slice(0, 60));
+      }
+    }
+    if (approved.length) {
+      await logActivity(u.ref, `Auto-approved ${approved.length} post${approved.length > 1 ? 's' : ''} (no answer in 24 hours): ${approved.join('; ')}.`);
+    }
+    if (nudge.length) {
+      await addAlerts(u.ref, [`${nudge.length} post${nudge.length > 1 ? 's are' : ' is'} waiting for your OK and due soon: ${nudge.join('; ')}. Open Content Calendar to approve${auto ? '' : ', or switch on auto-approve'}.`], 'post');
+    }
+  }
+}
+
 functions.http('publishPosts', async (req, res) => {
   aiUid = null;
   await refreshLaunch();
@@ -1050,6 +1084,7 @@ functions.http('publishPosts', async (req, res) => {
     const t = String(d.get('time') || '10:00');
     return t <= nowHm;
   };
+  try { await approvalSweep(today); } catch (e) { console.error('approvalSweep', e.message); }
   const secure = await db.collection('secure').get();
   let posted = 0, skipped = 0, failed = 0;
   for (const s of secure.docs) {
@@ -1799,13 +1834,18 @@ async function monthSummary(ref, u, month) {
   const start = `${month}-01`;
   const endD = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 1));
   const end = endD.toISOString().slice(0, 10);
-  const [hist, posts, cust, orders, fb] = await Promise.all([
+  const [hist, posts, cust, orders, fb, clicks, till] = await Promise.all([
     ref.collection('seoHistory').orderBy('at').get(),
     ref.collection('posts').where('date', '>=', start).where('date', '<', end).get(),
     ref.collection('customers').where('at', '>=', new Date(`${start}T00:00:00Z`)).where('at', '<', endD).get(),
     ref.collection('orderDays').where('date', '>=', start).where('date', '<', end).get(),
     ref.collection('feedback').where('at', '>=', new Date(`${start}T00:00:00Z`)).where('at', '<', endD).get(),
+    ref.collection('linkDays').where('date', '>=', start).where('date', '<', end).get(),
+    ref.collection('salesDays').where('date', '>=', start).where('date', '<', end).get(),
   ]);
+  let linkClicks = 0, tillSales = 0, tillPayments = 0, tillCurrency = '';
+  clicks.forEach((x) => { linkClicks += x.get('total') || 0; });
+  till.forEach((x) => { tillSales += x.get('sales') || 0; tillPayments += x.get('orders') || 0; tillCurrency = tillCurrency || x.get('currency') || ''; });
   const inMonth = hist.docs.map((h) => h.data()).filter((h) => h.at && h.at.toDate() >= new Date(`${start}T00:00:00Z`) && h.at.toDate() < endD);
   const first = inMonth[0], last = inMonth[inMonth.length - 1];
   let o = 0, s = 0;
@@ -1819,9 +1859,11 @@ async function monthSummary(ref, u, month) {
     mapScore: last ? last.mapScore : null,
     mapChange: first && last ? (last.mapScore || 0) - (first.mapScore || 0) : null,
     posts: posts.docs.filter((p) => ['approved', 'posted'].includes(p.get('status'))).length,
+    published: posts.docs.filter((p) => p.get('status') === 'posted').length,
     newCustomers: cust.size,
     orders: o, sales: Math.round(s * 100) / 100,
     nps, feedback: scores.length,
+    linkClicks, tillSales: Math.round(tillSales * 100) / 100, tillPayments, tillCurrency,
   };
 }
 
@@ -2546,6 +2588,25 @@ async function runClientJob(job, ref, payload = {}) {
     lines.push(`📅 ${m.posts} posts approved or published. 🎉 ${m.newCustomers} new customers joined your list.`);
     if (m.orders) lines.push(`🛵 Online orders: ${m.orders}, sales ${m.sales.toFixed(2)}.`);
     if (m.nps != null) lines.push(`💬 Customer score (NPS) ${m.nps} from ${m.feedback} answers.`);
+    // Proof: this month against last month.
+    try {
+      const pd = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 2, 1)).toISOString().slice(0, 7);
+      const p = await monthSummary(ref, u, pd);
+      const vs = (now, before, money = '') => {
+        const f = (n) => (money ? `${money}${Number(n).toFixed(0)}` : `${n}`);
+        if (!before) return f(now);
+        const pc = Math.round(((now - before) / before) * 100);
+        return `${f(now)} (${pc >= 0 ? '+' : ''}${pc}% vs last month)`;
+      };
+      const proof = [];
+      if (m.linkClicks || p.linkClicks) proof.push(`🔗 Tracked link clicks: ${vs(m.linkClicks, p.linkClicks)}`);
+      if (m.tillSales || p.tillSales) proof.push(`💷 Till sales: ${vs(m.tillSales, p.tillSales, `${m.tillCurrency || p.tillCurrency} `)}`);
+      if (m.sales || p.sales) proof.push(`🛵 Online sales: ${vs(m.sales, p.sales)}`);
+      if (m.published || p.published) proof.push(`📣 Posts published: ${vs(m.published, p.published)}`);
+      if (m.newCustomers || p.newCustomers) proof.push(`🎉 New customers on your list: ${vs(m.newCustomers, p.newCustomers)}`);
+      if (proof.length) lines.push('', 'Proof of results:', ...proof);
+      m.prev = { month: pd, linkClicks: p.linkClicks, tillSales: p.tillSales, sales: p.sales, published: p.published, newCustomers: p.newCustomers };
+    } catch (e) { console.error('monthly proof', ref.id, e.message); }
     lines.push('Open Monthly Report for the full report and PDF.');
     await ref.set({ lastMonthly: { ...m, month, at: admin.firestore.FieldValue.serverTimestamp() } }, { merge: true });
     await ref.collection('messages').add({
