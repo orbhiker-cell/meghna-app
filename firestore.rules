@@ -86,7 +86,7 @@ service cloud.firestore {
         && okString(d, 'seoStatus', 20)
         && okString(d, 'seoReport', 20000)
         && (!('services' in d) || (d.services is list && d.services.size() <= 30))
-        && (!('connections' in d) || (d.connections is map && d.connections.size() <= 20))
+        && (!('connections' in d) || (d.connections is map && d.connections.size() <= 40))
         && (!('themeColor' in d) || d.themeColor is int)
         && (!('themeDark' in d) || d.themeDark is bool)
         && (!('plan' in d) || d.plan in ['none', 'basic', 'growth', 'pro'])
