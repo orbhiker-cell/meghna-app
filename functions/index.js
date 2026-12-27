@@ -3595,3 +3595,221 @@ functions.http('aiSearchFix', async (req, res) => {
     return res.status(500).json({ error: 'Could not make the fix pack right now. Please try again later.' });
   }
 });
+
+
+// ===================== Client tool keys (Square, SumUp, Mailchimp, Klaviyo, Brevo) =====================
+// The client pastes the key in the app. It is tested, then kept in secure/{uid} (server only).
+// The user doc only shows the tool name, last 4 characters and the last sync.
+const TOOL_KEYS = {
+  square: 'Square', sumup: 'SumUp', mailchimp: 'Mailchimp', klaviyo: 'Klaviyo', brevo: 'Brevo',
+};
+const SALES_TOOLS = ['square', 'sumup'];
+
+async function toolFetch(url, opt = {}) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 30000);
+  try {
+    const r = await fetch(url, { ...opt, signal: ctl.signal });
+    const txt = await r.text();
+    let j = {};
+    try { j = txt ? JSON.parse(txt) : {}; } catch (_) { j = { raw: txt.slice(0, 200) }; }
+    if (!r.ok) {
+      const msg = (j.errors && j.errors[0] && (j.errors[0].detail || j.errors[0].message)) || j.detail || j.message || j.error_message || j.title || `error ${r.status}`;
+      throw new Error(`${r.status}: ${String(msg).slice(0, 160)}`);
+    }
+    return j;
+  } finally { clearTimeout(t); }
+}
+
+function dayIn(tz, d) {
+  try { return new Date(d).toLocaleDateString('en-CA', { timeZone: tz || 'Europe/London' }); } catch (_) { return new Date(d).toISOString().slice(0, 10); }
+}
+
+const SQ_HEAD = (k) => ({ Authorization: `Bearer ${k}`, 'Square-Version': '2024-10-17', 'Content-Type': 'application/json' });
+const MC_DC = (k) => (String(k).split('-')[1] || '').replace(/[^a-z0-9]/g, '');
+const MC_HEAD = (k) => ({ Authorization: `Basic ${Buffer.from(`app:${k}`).toString('base64')}` });
+const KL_HEAD = (k) => ({ Authorization: `Klaviyo-API-Key ${k}`, revision: '2024-10-15', accept: 'application/json' });
+
+// Returns { name } if the key works.
+async function toolTest(tool, key) {
+  if (tool === 'square') {
+    const j = await toolFetch('https://connect.squareup.com/v2/locations', { headers: SQ_HEAD(key) });
+    const locs = (j.locations || []).filter((l) => l.status === 'ACTIVE');
+    if (!locs.length) throw new Error('No active Square location on this account.');
+    return { name: locs.map((l) => l.name).slice(0, 3).join(', ') };
+  }
+  if (tool === 'sumup') {
+    const j = await toolFetch('https://api.sumup.com/v0.1/me', { headers: { Authorization: `Bearer ${key}` } });
+    return { name: (j.merchant_profile && j.merchant_profile.company_name) || 'SumUp account' };
+  }
+  if (tool === 'mailchimp') {
+    if (!MC_DC(key)) throw new Error('A Mailchimp key ends with -us1, -us21 or similar. Copy the whole key.');
+    const j = await toolFetch(`https://${MC_DC(key)}.api.mailchimp.com/3.0/`, { headers: MC_HEAD(key) });
+    return { name: j.account_name || 'Mailchimp account' };
+  }
+  if (tool === 'klaviyo') {
+    await toolFetch('https://a.klaviyo.com/api/lists/?page[size]=1', { headers: KL_HEAD(key) });
+    return { name: 'Klaviyo account' };
+  }
+  if (tool === 'brevo') {
+    const j = await toolFetch('https://api.brevo.com/v3/account', { headers: { 'api-key': key, accept: 'application/json' } });
+    return { name: j.companyName || 'Brevo account' };
+  }
+  throw new Error('Unknown tool.');
+}
+
+// Sales per day for the last `days` days -> { days: { 'yyyy-mm-dd': { sales, orders } }, currency }.
+async function toolSales(tool, key, days, tz) {
+  const out = {};
+  const add = (date, amount) => {
+    const o = out[date] || (out[date] = { sales: 0, orders: 0 });
+    o.sales += amount; if (amount >= 0) o.orders += 1;
+  };
+  const start = new Date(Date.now() - days * 86400000).toISOString();
+  const end = new Date().toISOString();
+  let currency = '';
+  if (tool === 'square') {
+    const locs = ((await toolFetch('https://connect.squareup.com/v2/locations', { headers: SQ_HEAD(key) })).locations || [])
+      .filter((l) => l.status === 'ACTIVE').slice(0, 10);
+    const ltz = (locs[0] && locs[0].timezone) || tz;
+    let cursor;
+    for (let page = 0; page < 40; page++) {
+      const j = await toolFetch('https://connect.squareup.com/v2/orders/search', {
+        method: 'POST', headers: SQ_HEAD(key),
+        body: JSON.stringify({
+          location_ids: locs.map((l) => l.id), limit: 500, cursor,
+          query: { filter: { state_filter: { states: ['COMPLETED'] }, date_time_filter: { closed_at: { start_at: start, end_at: end } } }, sort: { sort_field: 'CLOSED_AT' } },
+        }),
+      });
+      for (const o of j.orders || []) {
+        const m = o.total_money || {};
+        currency = currency || m.currency || '';
+        add(dayIn(ltz, o.closed_at), (m.amount || 0) / 100);
+      }
+      cursor = j.cursor;
+      if (!cursor) break;
+    }
+  } else if (tool === 'sumup') {
+    const base = 'https://api.sumup.com/v0.1/me/transactions/history';
+    let url = `${base}?limit=100&order=descending&statuses[]=SUCCESSFUL&oldest_time=${encodeURIComponent(start)}&newest_time=${encodeURIComponent(end)}`;
+    for (let page = 0; page < 40 && url; page++) {
+      const j = await toolFetch(url, { headers: { Authorization: `Bearer ${key}` } });
+      for (const t of j.items || []) {
+        currency = currency || t.currency || '';
+        const amt = Number(t.amount) || 0;
+        add(dayIn(tz, t.timestamp), t.type === 'REFUND' ? -amt : amt);
+      }
+      const next = (j.links || []).find((l) => l.rel === 'next');
+      url = next && next.href ? `${base}?${String(next.href).split('?')[1] || ''}` : '';
+    }
+  }
+  return { days: out, currency };
+}
+
+async function toolListSize(tool, key) {
+  if (tool === 'mailchimp') {
+    const j = await toolFetch(`https://${MC_DC(key)}.api.mailchimp.com/3.0/lists?count=20&fields=lists.stats.member_count`, { headers: MC_HEAD(key) });
+    return (j.lists || []).reduce((n, l) => n + ((l.stats && l.stats.member_count) || 0), 0);
+  }
+  if (tool === 'klaviyo') {
+    const lists = ((await toolFetch('https://a.klaviyo.com/api/lists/?page[size]=10', { headers: KL_HEAD(key) })).data || []).slice(0, 5);
+    let n = 0;
+    for (const l of lists) {
+      const j = await toolFetch(`https://a.klaviyo.com/api/lists/${l.id}/?additional-fields[list]=profile_count`, { headers: KL_HEAD(key) });
+      n = Math.max(n, (j.data && j.data.attributes && j.data.attributes.profile_count) || 0);
+    }
+    return n;
+  }
+  if (tool === 'brevo') {
+    const j = await toolFetch('https://api.brevo.com/v3/contacts?limit=1', { headers: { 'api-key': key, accept: 'application/json' } });
+    return j.count || 0;
+  }
+  return 0;
+}
+
+// Pull fresh numbers for one client and one tool. Returns a short summary.
+async function toolSync(uid, tool, key, days) {
+  const ref = db.collection('users').doc(uid);
+  const u = (await ref.get()).data() || {};
+  const now = admin.firestore.FieldValue.serverTimestamp();
+  try {
+    let summary = '';
+    if (SALES_TOOLS.includes(tool)) {
+      const { days: d, currency } = await toolSales(tool, key, days, u.timezone);
+      const b = db.batch();
+      let total = 0;
+      for (const [date, v] of Object.entries(d)) {
+        total += v.sales;
+        b.set(ref.collection('salesDays').doc(`${tool}_${date}`), { date, source: tool, sales: Math.round(v.sales * 100) / 100, orders: v.orders, currency, at: now });
+      }
+      await b.commit();
+      summary = `${Object.keys(d).length} days of sales, ${currency} ${total.toFixed(2)}`;
+    } else {
+      const count = await toolListSize(tool, key);
+      await ref.set({ emailList: { source: tool, count, at: now } }, { merge: true });
+      summary = `${count} people on the email list`;
+    }
+    await ref.set({ tools: { [tool]: { ok: true, error: admin.firestore.FieldValue.delete(), lastSync: now, summary } } }, { merge: true });
+    return summary;
+  } catch (e) {
+    console.error('toolSync', tool, e.message);
+    await ref.set({ tools: { [tool]: { ok: false, error: String(e.message).slice(0, 200), lastSync: now } } }, { merge: true });
+    throw e;
+  }
+}
+
+// Client: save + test a key, sync now, or remove it.
+functions.http('toolKeySave', async (req, res) => {
+  aiUid = null;
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  const x = await clientFor(req, res);
+  if (!x) return;
+  const tool = String(x.b.tool || '');
+  if (!TOOL_KEYS[tool]) return res.status(400).json({ error: 'Choose a tool.' });
+  const sref = db.collection('secure').doc(x.ref.id);
+  if (x.b.remove === true) {
+    await sref.set({ tools: { [tool]: admin.firestore.FieldValue.delete() } }, { merge: true });
+    await x.ref.set({ tools: { [tool]: admin.firestore.FieldValue.delete() } }, { merge: true });
+    await logActivity(x.ref, `${TOOL_KEYS[tool]} disconnected.`);
+    return res.json({ ok: true });
+  }
+  if (!(await underLimit(`toolkey_${x.ref.id}`, 20))) return res.status(429).json({ error: 'Too many tries today. Please try tomorrow.' });
+  if (x.b.sync === true) {
+    const saved = (((await sref.get()).data() || {}).tools || {})[tool];
+    if (!saved) return res.status(400).json({ error: 'Connect it first.' });
+    try { return res.json({ ok: true, summary: await toolSync(x.ref.id, tool, saved, 3) }); } catch (e) {
+      return res.status(400).json({ error: `Could not get the numbers: ${String(e.message).slice(0, 160)}` });
+    }
+  }
+  const key = String(x.b.key || '').trim();
+  if (key.length < 16 || key.length > 400 || /\s/.test(key)) return res.status(400).json({ error: 'Paste the full key, with no spaces.' });
+  let info;
+  try { info = await toolTest(tool, key); } catch (e) {
+    return res.status(400).json({ error: `That key did not work: ${String(e.message).slice(0, 160)}` });
+  }
+  await sref.set({ tools: { [tool]: key } }, { merge: true });
+  await x.ref.set({
+    tools: { [tool]: { name: TOOL_KEYS[tool], account: String(info.name || '').slice(0, 80), last4: key.slice(-4), ok: true, at: admin.firestore.FieldValue.serverTimestamp() } },
+    connections: { [SALES_TOOLS.includes(tool) ? `pos_${tool}` : 'email_tool']: true },
+  }, { merge: true });
+  await logActivity(x.ref, `${TOOL_KEYS[tool]} connected by key (${info.name}).`);
+  let summary = '';
+  try { summary = await toolSync(x.ref.id, tool, key, 30); } catch (e) { summary = `Connected, but the first sync failed: ${String(e.message).slice(0, 120)}`; }
+  return res.json({ ok: true, account: info.name, summary });
+});
+
+// Nightly (Cloud Scheduler, private): refresh every client's tools, last 3 days of sales.
+functions.http('toolSyncAll', async (req, res) => {
+  aiUid = null;
+  const snap = await db.collection('secure').get();
+  let ok = 0, bad = 0;
+  for (const d of snap.docs) {
+    const tools = d.get('tools') || {};
+    for (const [tool, key] of Object.entries(tools)) {
+      if (!TOOL_KEYS[tool] || typeof key !== 'string') continue;
+      try { await toolSync(d.id, tool, key, 3); ok++; } catch (_) { bad++; }
+    }
+  }
+  return res.json({ ok, bad });
+});
