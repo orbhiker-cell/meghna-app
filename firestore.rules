@@ -55,7 +55,7 @@ service cloud.firestore {
                'seoRequested', 'seoReport', 'seoReportAt', 'assignedTo',
                'seoLastRun', 'seoData', 'seoAlerts', 'plan', 'paused', 'managed', 'businessType', 'postEvery', 'seoCountry', 'group',
                'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'onboardSeen', 'orderApps', 'metaPage', 'seoKeywordList', 'seoKeywordsAuto', 'prData', 'autoReport', 'siteAudit', 'listingsScan', 'stripeCustomer', 'stripeSub', 'pausedReason', 'aiOwn',
-               'contentLang', 'whatsappAlerts', 'liteMode', 'miniSite', 'referredBy', 'brandKit', 'autoBlog', 'caseStudy', 'bizPhone'])
+               'contentLang', 'whatsappAlerts', 'liteMode', 'miniSite', 'referredBy', 'brandKit', 'autoBlog', 'caseStudy', 'bizPhone', 'aiFix'])
         && (!('bizPhone' in d) || (d.bizPhone is string && d.bizPhone.size() <= 30))
         && (!('caseStudy' in d) || (d.caseStudy is map && d.caseStudy.keys().hasOnly(['on', 'quote'])
              && d.caseStudy.get('on', false) is bool && d.caseStudy.get('quote', '').size() <= 300))
@@ -129,7 +129,7 @@ service cloud.firestore {
         && slugOk(uid, {}, request.resource.data)
         && request.resource.data.get('email', myEmail()).lower() == myEmail()
         && !request.resource.data.keys().hasAny(['caseStudy', 'managed', 'assignedTo', 'seoLastRun', 'seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'plan', 'paused', 'pausedReason', 'group',
-             'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'metaPage', 'prData', 'siteAudit', 'listingsScan', 'stripeCustomer', 'stripeSub', 'aiOwn']);
+             'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'metaPage', 'prData', 'siteAudit', 'listingsScan', 'stripeCustomer', 'stripeSub', 'aiOwn', 'aiFix']);
       allow update: if isOwner(uid) && verified() && validUser(request.resource.data)
         && slugOk(uid, resource.data, request.resource.data)
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['email'])
@@ -137,7 +137,7 @@ service cloud.firestore {
         && (resource.data.get('referredBy', '') == '' || request.resource.data.get('referredBy', '') == resource.data.get('referredBy', ''))
         && !request.resource.data.diff(resource.data).affectedKeys()
              .hasAny(['caseStudy', 'managed', 'assignedTo', 'seoLastRun', 'seoReport', 'seoReportAt', 'seoData', 'seoAlerts', 'plan', 'paused', 'pausedReason', 'group',
-                      'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'metaPage', 'prData', 'siteAudit', 'listingsScan', 'stripeCustomer', 'stripeSub', 'aiOwn']);
+                      'aiVisibility', 'aiProfile', 'actionPlan', 'lastMonthly', 'digestState', 'gscData', 'ga4Data', 'trialEnds', 'paid', 'onboard', 'metaPage', 'prData', 'siteAudit', 'listingsScan', 'stripeCustomer', 'stripeSub', 'aiOwn', 'aiFix']);
 
       // The team can send a client their Local SEO report (only these fields).
       allow update: if canWork(uid)
@@ -452,6 +452,16 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['status', 'by', 'at'])
           && request.resource.data.status in ['listed', 'fix', 'missing', 'unknown']
           && request.resource.data.by == myEmail();
+      }
+
+      // Tracked links and their daily clicks, written only by the server.
+      match /links/{id} {
+        allow read: if isOwner(uid) || canWork(uid);
+        allow write: if false;
+      }
+      match /linkDays/{day} {
+        allow read: if isOwner(uid) || canWork(uid);
+        allow write: if false;
       }
 
       // Weekly Local SEO history, written only by the server.
