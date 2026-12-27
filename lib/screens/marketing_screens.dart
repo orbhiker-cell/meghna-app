@@ -4810,6 +4810,8 @@ class _SocialReportScreenState extends State<SocialReportScreen> {
               ]),
             ),
             const SizedBox(height: 12),
+            _ReachTrend(uid: widget.uid, selected: _month, onPick: (m) => setState(() => _month = m)),
+            const SizedBox(height: 12),
             Text('All platforms · ${_monthLong(_month)}', style: t.titleMedium),
             const SizedBox(height: 6),
             _Metrics([
@@ -4876,6 +4878,138 @@ class _SocialReportScreenState extends State<SocialReportScreen> {
           ]);
         },
       ),
+    );
+  }
+}
+
+/// Month-by-month comparison for the last 12 months: one bar per month, split by platform,
+/// with the change against the month before. Tap a month to open its details below.
+class _ReachTrend extends StatefulWidget {
+  const _ReachTrend({required this.uid, required this.selected, required this.onPick});
+  final String uid;
+  final String selected;
+  final ValueChanged<String> onPick;
+  @override
+  State<_ReachTrend> createState() => _ReachTrendState();
+}
+
+class _ReachTrendState extends State<_ReachTrend> {
+  String _metric = 'reach';
+  static const _metrics = {
+    'reach': 'Reach / views',
+    'engagement': 'Engagement',
+    'clicks': 'Clicks',
+    'followers': 'Followers',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final now = DateTime.now();
+    final months = [for (var i = 11; i >= 0; i--) _ymOf(DateTime(now.year, now.month - i, 1))];
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: _user(widget.uid).collection('socialStats').where('month', isGreaterThanOrEqualTo: months.first).snapshots(),
+      builder: (context, snap) {
+        // month -> platform -> value
+        final data = <String, Map<String, num>>{};
+        for (final d in snap.data?.docs ?? const []) {
+          final m = d.data();
+          final v = m[_metric];
+          if (v is num && socialPlatforms.containsKey(m['platform'])) {
+            (data['${m['month']}'] ??= {})['${m['platform']}'] = v;
+          }
+        }
+        num total(String ym) => (data[ym] ?? const {}).values.fold<num>(0, (a, b) => a + b);
+        final shown = months.where((m) => data.containsKey(m)).toList();
+        final maxV = shown.isEmpty ? 1 : shown.map(total).reduce((a, b) => a > b ? a : b);
+        final used = socialPlatforms.keys.where((k) => data.values.any((m) => m.containsKey(k))).toList();
+        String fmt(num n) => n >= 10000 ? '${(n / 1000).toStringAsFixed(n >= 100000 ? 0 : 1)}k' : '${n.round()}';
+
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Month by month', style: t.titleMedium),
+              const SizedBox(height: 6),
+              Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final e in _metrics.entries)
+                  ChoiceChip(label: Text(e.value), selected: _metric == e.key, onSelected: (_) => setState(() => _metric = e.key)),
+              ]),
+              const SizedBox(height: 10),
+              if (shown.isEmpty)
+                Text('No ${_metrics[_metric]!.toLowerCase()} numbers yet. They fill in by themselves each week once '
+                    'Google, Facebook or Instagram is connected, or add them by hand below.', style: t.bodySmall)
+              else ...[
+                for (final ym in months.reversed)
+                  if (data.containsKey(ym))
+                    Builder(builder: (_) {
+                      final v = total(ym);
+                      final before = total(_prevYm(ym));
+                      final pc = data.containsKey(_prevYm(ym)) && before > 0 ? ((v - before) / before * 100).round() : null;
+                      final sel = ym == widget.selected;
+                      return InkWell(
+                        onTap: () => widget.onPick(ym),
+                        borderRadius: BorderRadius.circular(6),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
+                          decoration: sel
+                              ? BoxDecoration(color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.5), borderRadius: BorderRadius.circular(6))
+                              : null,
+                          child: Row(children: [
+                            SizedBox(width: 64, child: Text('${const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][int.parse(ym.substring(5, 7)) - 1]} ${ym.substring(2, 4)}', style: t.bodySmall)),
+                            Expanded(
+                              child: LayoutBuilder(builder: (context, c) {
+                                final w = c.maxWidth * (maxV == 0 ? 0 : v / maxV);
+                                return Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(4),
+                                    child: SizedBox(
+                                      width: w < 2 ? 2.0 : w,
+                                      height: 16,
+                                      child: Row(children: [
+                                        for (final k in used)
+                                          if ((data[ym]![k] ?? 0) > 0)
+                                            Expanded(
+                                              flex: ((data[ym]![k]! / (v == 0 ? 1 : v)) * 1000).round().clamp(1, 1000).toInt(),
+                                              child: Container(color: socialPlatforms[k]!.$3),
+                                            ),
+                                      ]),
+                                    ),
+                                  ),
+                                );
+                              }),
+                            ),
+                            SizedBox(
+                              width: 92,
+                              child: Text(
+                                '${fmt(v)}${pc == null ? '' : '  ${pc >= 0 ? '▲' : '▼'}${pc.abs()}%'}',
+                                textAlign: TextAlign.right,
+                                style: t.bodySmall?.copyWith(
+                                    fontWeight: sel ? FontWeight.bold : null,
+                                    color: pc == null ? null : (pc >= 0 ? Colors.green.shade700 : Colors.red.shade700)),
+                              ),
+                            ),
+                          ]),
+                        ),
+                      );
+                    }),
+                const SizedBox(height: 8),
+                Wrap(spacing: 10, runSpacing: 4, children: [
+                  for (final k in used)
+                    Row(mainAxisSize: MainAxisSize.min, children: [
+                      Container(width: 10, height: 10, decoration: BoxDecoration(color: socialPlatforms[k]!.$3, borderRadius: BorderRadius.circular(2))),
+                      const SizedBox(width: 4),
+                      Text(socialPlatforms[k]!.$1, style: t.bodySmall),
+                    ]),
+                ]),
+                const SizedBox(height: 4),
+                Text('▲▼ = change against the month before. Tap a month to see its details.', style: t.bodySmall),
+              ],
+            ]),
+          ),
+        );
+      },
     );
   }
 }
