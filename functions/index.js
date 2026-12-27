@@ -822,10 +822,18 @@ async function metaSync(uref) {
   const sec = (await db.collection('secure').doc(uref.id).get()).data() || {};
   const page = (sec.metaPages || []).find((p) => p.id === sec.metaPageId);
   if (!page || !page.token) return 'not connected';
+  // This month so far; in the first 7 days of a month also finish last month, so every month has full numbers.
   const now = new Date();
-  const month = now.toISOString().slice(0, 7);
-  const since = Math.floor(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1) / 1000);
-  const until = Math.floor(now.getTime() / 1000);
+  const ranges = [[now.toISOString().slice(0, 7), Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1), now.getTime()]];
+  if (now.getUTCDate() <= 7) {
+    const ps = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1);
+    ranges.push([new Date(ps).toISOString().slice(0, 7), ps, Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)]);
+  }
+  for (const [month, s, e] of ranges) await metaSyncMonth(uref, page, month, Math.floor(s / 1000), Math.floor(e / 1000));
+  return 'ok';
+}
+
+async function metaSyncMonth(uref, page, month, since, until) {
   const sumMetric = async (path, token, metric, extra = {}) => {
     try {
       const j = await graph(path, token, { metric, period: 'day', since: String(since), until: String(until), ...extra });
@@ -837,7 +845,8 @@ async function metaSync(uref) {
   };
   const save = async (platform, f) => {
     const doc = { month, platform, by: 'auto', at: admin.firestore.FieldValue.serverTimestamp() };
-    for (const [k, v] of Object.entries(f)) if (typeof v === 'number') doc[k] = Math.round(v);
+    const past = month !== new Date().toISOString().slice(0, 7); // follower count is "now", keep last month's as it was
+    for (const [k, v] of Object.entries(f)) if (typeof v === 'number' && !(past && k === 'followers')) doc[k] = Math.round(v);
     await uref.collection('socialStats').doc(`${month}_${platform}`).set(doc, { merge: true });
   };
   // Facebook Page
@@ -854,6 +863,49 @@ async function metaSync(uref) {
     const eng = await sumMetric(`${page.igId}/insights`, page.token, 'total_interactions', { metric_type: 'total_value' });
     const clicks = await sumMetric(`${page.igId}/insights`, page.token, 'profile_links_taps', { metric_type: 'total_value' });
     await save('instagram', { followers: ig.followers_count, reach, engagement: eng, clicks });
+  }
+}
+
+// Google Business Profile views and actions per month -> socialStats/{month}_google.
+const GBP_VIEWS = ['BUSINESS_IMPRESSIONS_DESKTOP_MAPS', 'BUSINESS_IMPRESSIONS_DESKTOP_SEARCH', 'BUSINESS_IMPRESSIONS_MOBILE_MAPS', 'BUSINESS_IMPRESSIONS_MOBILE_SEARCH'];
+const GBP_ACTIONS = ['WEBSITE_CLICKS', 'CALL_CLICKS', 'BUSINESS_DIRECTION_REQUESTS'];
+async function googleReachSync(uref, u) {
+  const sec = (await db.collection('secure').doc(uref.id).get()).data() || {};
+  if (!sec.googleRefreshToken) return 'not connected';
+  const at = await googleAccess(sec.googleRefreshToken);
+  const { location } = await findLocation(at, sec, u);
+  const locId = String(location).split('/').pop();
+  const now = new Date();
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (now.getUTCDate() <= 7 ? 1 : 0), 1));
+  const q = new URLSearchParams();
+  for (const m of [...GBP_VIEWS, ...GBP_ACTIONS]) q.append('dailyMetrics', m);
+  q.set('dailyRange.start_date.year', String(start.getUTCFullYear()));
+  q.set('dailyRange.start_date.month', String(start.getUTCMonth() + 1));
+  q.set('dailyRange.start_date.day', '1');
+  q.set('dailyRange.end_date.year', String(now.getUTCFullYear()));
+  q.set('dailyRange.end_date.month', String(now.getUTCMonth() + 1));
+  q.set('dailyRange.end_date.day', String(now.getUTCDate()));
+  const r = await fetch(`https://businessprofileperformance.googleapis.com/v1/locations/${locId}:fetchMultiDailyMetricsTimeSeries?${q}`, {
+    headers: { Authorization: `Bearer ${at}` },
+  });
+  if (!r.ok) throw new Error(`gbp performance ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  const j = await r.json();
+  const byMonth = {};
+  for (const block of j.multiDailyMetricTimeSeries || []) {
+    for (const s of block.dailyMetricTimeSeries || []) {
+      const kind = GBP_VIEWS.includes(s.dailyMetric) ? 'reach' : 'clicks';
+      for (const v of (s.timeSeries || {}).datedValues || []) {
+        const d = v.date || {};
+        const ym = `${d.year}-${String(d.month).padStart(2, '0')}`;
+        const o = byMonth[ym] || (byMonth[ym] = { reach: 0, clicks: 0 });
+        o[kind] += Number(v.value) || 0;
+      }
+    }
+  }
+  for (const [month, v] of Object.entries(byMonth)) {
+    await uref.collection('socialStats').doc(`${month}_google`).set({
+      month, platform: 'google', reach: Math.round(v.reach), clicks: Math.round(v.clicks), by: 'auto', at: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
   }
   return 'ok';
 }
@@ -2542,6 +2594,7 @@ async function runClientJob(job, ref, payload = {}) {
     if (u.seoBusiness && planAllows(u, 'aiPr')) {
       try { await prMonitorFor(ref, u); } catch (e) { console.error('pr weekly', ref.id, e.message); }
     }
+    try { await googleReachSync(ref, u); } catch (e) { console.error('gbp reach weekly', ref.id, e.message); }
     if (u.connections && u.connections.google) {
       try { await gscFor(ref, u); } catch (e) { console.error('gsc weekly', ref.id, e.message); }
       try { await ga4For(ref, u); } catch (e) { console.error('ga4 weekly', ref.id, e.message); }
