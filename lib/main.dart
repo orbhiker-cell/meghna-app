@@ -233,6 +233,7 @@ final List<AppSection> sections = [
   AppSection('Seasonal Campaigns', Icons.celebration_outlined,
       (_) => const PlanGate(feature: 'customers', child: SeasonalCampaignsScreen())),
   AppSection('Map Grid', Icons.grid_on, (_) => const PlanGate(feature: 'reachMap', child: MapGridScreen())),
+  AppSection('Tracked links', Icons.add_link, (_) => const ResultsLinksScreen()),
   AppSection('AI Search', Icons.auto_awesome, (_) => const PlanGate(feature: 'aiSearch', child: AiSearchScreen())),
   AppSection('Competitors', Icons.leaderboard_outlined,
       (_) => const PlanGate(feature: 'competitors', child: CompetitorWatchScreen())),
