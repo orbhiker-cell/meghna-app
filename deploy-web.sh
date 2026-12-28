@@ -14,6 +14,13 @@ cat > fbhosting.json <<'EOF'
     "ignore": ["**/.*"],
     "rewrites": [{ "source": "**", "destination": "/index.html" }],
     "headers": [
+      { "source": "**", "headers": [
+        { "key": "Strict-Transport-Security", "value": "max-age=31536000; includeSubDomains" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "X-Frame-Options", "value": "SAMEORIGIN" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+        { "key": "Permissions-Policy", "value": "camera=(self), microphone=(), geolocation=(self), payment=(self), usb=(), interest-cohort=()" }
+      ] },
       { "source": "**/*.@(js|wasm|json|png|jpg|svg|otf|ttf|woff2)", "headers": [{ "key": "Cache-Control", "value": "public, max-age=3600" }] },
       { "source": "/@(index.html|flutter_bootstrap.js|flutter_service_worker.js|version.json)", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }
     ]
