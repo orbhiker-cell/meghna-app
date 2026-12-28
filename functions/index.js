@@ -414,6 +414,8 @@ function cors(req, res, methods = 'POST, OPTIONS', anyOrigin = false) {
 async function caller(req) {
   const idToken = (req.get('Authorization') || '').replace(/^Bearer\s+/i, '');
   const c = await admin.auth().verifyIdToken(idToken);
+  // Demo visitors (anonymous sign-in) can look around but never run anything on the server.
+  if (c.firebase && c.firebase.sign_in_provider === 'anonymous') throw new Error('This is a demo. Sign up free to use this.');
   return { uid: c.uid, email: (c.email || '').toLowerCase(), verified: !!c.email_verified };
 }
 
@@ -1095,9 +1097,9 @@ async function findLocation(at, sec, u) {
 async function approvalSweep(today) {
   const soon = new Date(Date.now() + 2 * 86400000).toLocaleDateString('en-CA', { timeZone: 'Europe/London' });
   const dayAgo = Date.now() - 86400000;
-  const users = await db.collection('users').select('autoApprove', 'paused').get();
+  const users = await db.collection('users').select('autoApprove', 'paused', 'demo').get();
   for (const u of users.docs) {
-    if (u.get('paused') === true) continue;
+    if (u.get('paused') === true || u.get('demo') === true) continue;
     const waiting = (await u.ref.collection('posts').where('status', '==', 'review').get()).docs;
     if (!waiting.length) continue;
     const auto = u.get('autoApprove') === true;
@@ -2568,6 +2570,7 @@ async function runClientJob(job, ref, payload = {}) {
   const snap = await ref.get();
   if (!snap.exists) return 'gone';
   const u = snap.data();
+  if (u.demo === true) return 'demo skipped';
   if (job === 'onboard' || job === 'onboardWork') {
     if (u.paused === true || trialEnded(u)) return 'skipped';
     return job === 'onboard' ? onboardRead(ref, u) : onboardWork(ref);
@@ -2680,7 +2683,9 @@ functions.http('clientTask', async (req, res) => {
     return res.status(400).json({ error: 'bad task' });
   }
   try {
-    const result = await runClientJob(b.job, db.collection('users').doc(uid), b);
+    const uref = db.collection('users').doc(uid);
+    if ((await uref.get()).get('demo') === true) return res.json({ ok: true, result: 'demo skipped' });
+    const result = await runClientJob(b.job, uref, b);
     return res.json({ ok: true, result });
   } catch (e) {
     console.error('clientTask failed', b.job, uid, e.message);
@@ -3913,9 +3918,98 @@ functions.http('toolKeySave', async (req, res) => {
   return res.json({ ok: true, account: info.name, summary });
 });
 
+// ===================== Demo (try the app without signing up) =====================
+// A visitor signs in anonymously; this fills a made-up business into their own record.
+// Anonymous users can read only their own record (rules) and can't call any other
+// server function (caller() refuses them). Demo records are deleted after 24 hours.
+const DEMO_HOURS = 24;
+async function demoSeed(ref) {
+  const now = new Date();
+  const ym = (i) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1)).toISOString().slice(0, 7);
+  const day = (i) => new Date(Date.now() - i * 86400000).toISOString().slice(0, 10);
+  const ts = admin.firestore.FieldValue.serverTimestamp();
+  const rnd = (a, b) => Math.round(a + Math.random() * (b - a));
+  await ref.set({
+    name: 'Demo visitor',
+    seoBusiness: 'Spice Garden (demo)', seoArea: 'Leeds', businessType: 'Restaurant', seoCountry: 'GB',
+    plan: 'pro', paid: true, demo: true, demoAt: ts, onboardSeen: true, autoApprove: true,
+    services: ['social', 'seo', 'reviews', 'website', 'reports'],
+    connections: { google: true, facebook: true, instagram: true, tiktok: true, website: true },
+    tools: { square: { name: 'Square', account: 'Spice Garden', last4: 'DEMO', ok: true, summary: '30 days of sales' } },
+    seoData: { rating: 4.6, reviews: 412, mapScore: 78 },
+  });
+  const b = db.batch();
+  // 12 months of reach growing slowly.
+  for (let i = 0; i < 12; i++) {
+    const g = 1 + (11 - i) * 0.06;
+    const m = ym(i);
+    b.set(ref.collection('socialStats').doc(`${m}_google`), { month: m, platform: 'google', reach: Math.round(rnd(5200, 6400) * g), clicks: Math.round(rnd(380, 460) * g), by: 'auto', at: ts });
+    b.set(ref.collection('socialStats').doc(`${m}_instagram`), { month: m, platform: 'instagram', followers: Math.round(1800 * g), reach: Math.round(rnd(3000, 4200) * g), engagement: Math.round(rnd(260, 380) * g), clicks: rnd(40, 90), by: 'auto', at: ts });
+    b.set(ref.collection('socialStats').doc(`${m}_facebook`), { month: m, platform: 'facebook', followers: Math.round(950 * g), reach: Math.round(rnd(1500, 2300) * g), engagement: Math.round(rnd(90, 160) * g), by: 'auto', at: ts });
+  }
+  // 30 days of tracked link clicks and till sales.
+  const ch = ['instagram', 'google', 'whatsapp', 'qr'];
+  for (let i = 0; i < 30; i++) {
+    const d = day(i);
+    const clicks = {};
+    let total = 0;
+    for (const c of ch) { clicks[c] = rnd(1, 12); total += clicks[c]; }
+    b.set(ref.collection('linkDays').doc(d), { date: d, total, ...clicks });
+    b.set(ref.collection('salesDays').doc(`square_${d}`), { date: d, source: 'square', sales: rnd(900, 2100), orders: rnd(40, 95), currency: 'GBP', at: ts });
+  }
+  // Posts: some published, some waiting, some planned.
+  const topics = ['Weekend biryani special', 'Meet our chef', 'Lunch deal £9.95', 'Customer review of the week', 'New dosa menu', 'Diwali party bookings', 'Behind the tandoor', 'Family Sunday feast'];
+  topics.forEach((t, i) => {
+    const off = i * 3 - 9;
+    const date = new Date(Date.now() + off * 86400000).toISOString().slice(0, 10);
+    b.set(ref.collection('posts').doc(`demo${i}`), {
+      topic: t, date, time: '12:00', channels: ['google', 'instagram', 'facebook'],
+      text: `${t} at Spice Garden. Book a table or order online today.`,
+      status: off < 0 ? 'posted' : (i % 2 ? 'review' : 'approved'), createdAt: ts,
+    });
+  });
+  await b.commit();
+}
+
+functions.http('demoStart', async (req, res) => {
+  aiUid = null;
+  if (cors(req, res)) return res.status(204).send('');
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+  let c;
+  try { c = await admin.auth().verifyIdToken((req.get('Authorization') || '').replace(/^Bearer\s+/i, '')); } catch (_) {
+    return res.status(401).json({ error: 'Please try again.' });
+  }
+  if (!c.firebase || c.firebase.sign_in_provider !== 'anonymous') return res.status(400).json({ error: 'Demo only.' });
+  const ref = db.collection('users').doc(c.uid);
+  if ((await ref.get()).exists) return res.json({ ok: true });
+  const ip = (req.get('x-forwarded-for') || req.ip || 'x').split(',')[0].trim();
+  if (!(await underLimit(`demo_${ip}`, 5)) || !(await underLimit('demo_all', 300))) {
+    return res.status(429).json({ error: 'The demo is busy right now. Please try again tomorrow.' });
+  }
+  await demoSeed(ref);
+  return res.json({ ok: true });
+});
+
+// Deletes demo records and their anonymous logins after DEMO_HOURS (called from the nightly job).
+async function demoCleanup() {
+  const cutoff = new Date(Date.now() - DEMO_HOURS * 3600000);
+  const all = await db.collection('users').where('demo', '==', true).select('demoAt').get();
+  const old = { docs: all.docs.filter((d) => { const t = d.get('demoAt'); return !t || t.toDate() < cutoff; }).slice(0, 400) };
+  old.size = old.docs.length;
+  for (const d of old.docs) {
+    try {
+      await db.recursiveDelete(d.ref);
+      await admin.auth().deleteUser(d.id).catch(() => {});
+    } catch (e) { console.error('demoCleanup', d.id, e.message); }
+  }
+  return old.size;
+}
+
 // Nightly (Cloud Scheduler, private): refresh every client's tools, last 3 days of sales.
 functions.http('toolSyncAll', async (req, res) => {
   aiUid = null;
+  let demos = 0;
+  try { demos = await demoCleanup(); } catch (e) { console.error('demoCleanup', e.message); }
   const snap = await db.collection('secure').get();
   let ok = 0, bad = 0;
   for (const d of snap.docs) {
@@ -3925,5 +4019,5 @@ functions.http('toolSyncAll', async (req, res) => {
       try { await toolSync(d.id, tool, key, 3); ok++; } catch (_) { bad++; }
     }
   }
-  return res.json({ ok, bad });
+  return res.json({ ok, bad, demos });
 });
