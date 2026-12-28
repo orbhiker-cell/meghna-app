@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -29,6 +32,9 @@ class AuthGate extends StatelessWidget {
       builder: (context, snap) {
         final user = snap.data;
         if (user == null) return const LoginScreen();
+        if (user.isAnonymous) {
+          return DemoFrame(key: ValueKey(user.uid), child: signedIn);
+        }
         if (auth.needsEmailConfirmation(user)) {
           return ConfirmEmailScreen(email: user.email ?? '');
         }
@@ -37,6 +43,101 @@ class AuthGate extends StatelessWidget {
           user: user,
           signedIn: signedIn,
         );
+      },
+    );
+  }
+}
+
+/// Demo visitors: fills a made-up business, then shows the client app with a banner.
+/// Nothing can be saved or run (the database rules and the server refuse demo logins).
+class DemoFrame extends StatefulWidget {
+  const DemoFrame({super.key, required this.child});
+  final Widget child;
+  @override
+  State<DemoFrame> createState() => _DemoFrameState();
+}
+
+class _DemoFrameState extends State<DemoFrame> {
+  late Future<void> _ready = _start();
+
+  Future<void> _start() async {
+    final u = FirebaseAuth.instance.currentUser!;
+    final res = await http.post(
+      Uri.parse('https://europe-west2-meghna-marketing.cloudfunctions.net/demoStart'),
+      headers: {'Authorization': 'Bearer ${await u.getIdToken()}', 'Content-Type': 'application/json'},
+      body: '{}',
+    );
+    if (res.statusCode != 200) {
+      String msg = 'The demo could not start. Please try again later.';
+      try {
+        final j = jsonDecode(res.body);
+        if (j is Map && j['error'] is String) msg = j['error'] as String;
+      } catch (_) {}
+      throw Exception(msg);
+    }
+  }
+
+  Future<void> _leave() async {
+    try {
+      await FirebaseAuth.instance.signOut();
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<void>(
+      future: _ready,
+      builder: (context, snap) {
+        if (snap.connectionState != ConnectionState.done) {
+          return const Scaffold(
+            body: Center(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                CircularProgressIndicator(),
+                SizedBox(height: 16),
+                Text('Setting up the demo business...'),
+              ]),
+            ),
+          );
+        }
+        if (snap.hasError) {
+          return Scaffold(
+            body: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  Text('${snap.error}'.replaceFirst('Exception: ', ''), textAlign: TextAlign.center),
+                  const SizedBox(height: 12),
+                  FilledButton(onPressed: () => setState(() => _ready = _start()), child: const Text('Try again')),
+                  TextButton(onPressed: _leave, child: const Text('Back to sign in')),
+                ]),
+              ),
+            ),
+          );
+        }
+        final scheme = Theme.of(context).colorScheme;
+        return Column(children: [
+          Material(
+            color: scheme.tertiaryContainer,
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+                child: Row(children: [
+                  Icon(Icons.visibility_outlined, size: 18, color: scheme.onTertiaryContainer),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text('Demo: "Spice Garden" is a made-up business. Look around freely; nothing is saved.',
+                        style: TextStyle(color: scheme.onTertiaryContainer, fontSize: 13)),
+                  ),
+                  FilledButton(onPressed: _leave, child: const Text('Sign up free')),
+                ]),
+              ),
+            ),
+          ),
+          Expanded(
+            child: MediaQuery.removePadding(context: context, removeTop: true, child: widget.child),
+          ),
+        ]);
       },
     );
   }
@@ -271,6 +372,14 @@ class _LoginScreenState extends State<LoginScreen> {
                         padding: EdgeInsets.symmetric(vertical: 12),
                         child: Text('Continue with Google (Gmail)'),
                       ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton.icon(
+                      onPressed: _busy
+                          ? null
+                          : () => _run(() => FirebaseAuth.instance.signInAnonymously()),
+                      icon: const Icon(Icons.play_circle_outline),
+                      label: const Text('Just looking? Try the demo (no sign-up)'),
                     ),
                     const SizedBox(height: 20),
                     const Row(children: [

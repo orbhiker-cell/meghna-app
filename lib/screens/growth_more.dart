@@ -778,7 +778,7 @@ class _ClientHealthScreenState extends State<ClientHealthScreen> {
     final users = await db.collection('users').get();
     final clients = users.docs.where((d) {
       final e = '${d.data()['email'] ?? ''}'.toLowerCase();
-      return e != adminEmail && !team.contains(e);
+      return e != adminEmail && !team.contains(e) && d.data()['demo'] != true;
     }).toList();
     final now = DateTime.now();
     String day(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';

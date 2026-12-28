@@ -43,6 +43,7 @@ Future<void> _sendSms(BuildContext context, String phone, String text) =>
 Future<Map<String, dynamic>> _callApi(String fn, Map<String, dynamic> body) async {
   final user = FirebaseAuth.instance.currentUser;
   if (user == null) throw Exception('Please sign in again.');
+  if (user.isAnonymous) throw Exception(_demoMsg);
   final res = await http.post(Uri.parse('$_api/$fn'),
       headers: {
         'Authorization': 'Bearer ${await user.getIdToken()}',
@@ -56,7 +57,12 @@ Future<Map<String, dynamic>> _callApi(String fn, Map<String, dynamic> body) asyn
   return (j as Map).cast<String, dynamic>();
 }
 
-String _err(Object e) => '$e'.replaceFirst('Exception: ', '');
+const _demoMsg = 'This is the demo, so nothing is saved or sent. Tap "Sign up free" at the top to use it for real.';
+
+String _err(Object e) {
+  if (FirebaseAuth.instance.currentUser?.isAnonymous == true) return _demoMsg;
+  return '$e'.replaceFirst('Exception: ', '');
+}
 
 String _reviewLinkOf(Map<String, dynamic> u) {
   final d = (u['seoData'] as Map?) ?? const {};

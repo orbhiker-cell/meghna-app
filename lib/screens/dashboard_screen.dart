@@ -46,7 +46,7 @@ class DashboardScreen extends StatelessWidget {
                 final clients = (snap.data?.docs ?? const [])
                     .where((d) {
                       final e = '${d.data()['email'] ?? ''}'.toLowerCase();
-                      return e != adminEmail && !team.contains(e);
+                      return e != adminEmail && !team.contains(e) && d.data()['demo'] != true;
                     })
                     .toList();
                 final paying = clients

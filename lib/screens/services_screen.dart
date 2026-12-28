@@ -342,7 +342,8 @@ class _CustomersScreenState extends State<CustomersScreen> {
         final docs = snap.data!.docs
             .where((d) =>
                 !_team.containsKey('${d.data()['email'] ?? ''}'.toLowerCase()) &&
-                '${d.data()['email'] ?? ''}'.toLowerCase() != me)
+                '${d.data()['email'] ?? ''}'.toLowerCase() != me &&
+                d.data()['demo'] != true)
             .toList()
           ..sort((a, b) {
             final ta = a.data()['servicesUpdated'];
