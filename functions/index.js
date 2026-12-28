@@ -19,7 +19,7 @@ const db = admin.firestore();
 const gauth = new GoogleAuth({ scopes: ['https://www.googleapis.com/auth/cloud-platform'] });
 
 const OWNER = 'orbhiker@gmail.com';
-const ALLOWED_ORIGINS = ['https://orbhiker-cell.github.io', 'http://localhost:5050'];
+const ALLOWED_ORIGINS = ['https://orbhiker-cell.github.io', 'https://meghna-marketing.web.app', 'https://meghna-marketing.firebaseapp.com', 'http://localhost:5050'];
 const SEARCH = 'https://places.googleapis.com/v1/places:searchText';
 const GRID = 5;
 const HALF_MI = 1.0;
