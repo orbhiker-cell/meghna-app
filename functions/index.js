@@ -406,7 +406,7 @@ function cors(req, res, methods = 'POST, OPTIONS', anyOrigin = false) {
     res.set('Access-Control-Allow-Origin', anyOrigin ? '*' : origin);
     res.set('Vary', 'Origin');
   }
-  res.set('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+  res.set('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Firebase-AppCheck');
   res.set('Access-Control-Allow-Methods', methods);
   return req.method === 'OPTIONS';
 }
@@ -414,6 +414,18 @@ function cors(req, res, methods = 'POST, OPTIONS', anyOrigin = false) {
 async function caller(req) {
   const idToken = (req.get('Authorization') || '').replace(/^Bearer\s+/i, '');
   const c = await admin.auth().verifyIdToken(idToken);
+  // App Check: proves the call comes from the real app. Watch mode for now (logs only);
+  // set APPCHECK_ENFORCE=1 on the functions to refuse calls without a valid token.
+  {
+    // Sent in the JSON body (_ac) so no endpoint needs extra CORS headers; header also accepted.
+    const ac = (req.body && typeof req.body._ac === 'string' && req.body._ac) || req.get('X-Firebase-AppCheck');
+    let status = 'missing';
+    if (ac) {
+      try { await admin.appCheck().verifyToken(ac); status = 'ok'; } catch (_) { status = 'bad'; }
+    }
+    console.log(`appcheck=${status}`);
+    if (status !== 'ok' && process.env.APPCHECK_ENFORCE === '1') throw new Error('Please refresh the app and try again.');
+  }
   // Demo visitors (anonymous sign-in) can look around but never run anything on the server.
   if (c.firebase && c.firebase.sign_in_provider === 'anonymous') throw new Error('This is a demo. Sign up free to use this.');
   return { uid: c.uid, email: (c.email || '').toLowerCase(), verified: !!c.email_verified };
