@@ -44,12 +44,17 @@ Future<Map<String, dynamic>> _callApi(String fn, Map<String, dynamic> body) asyn
   final user = FirebaseAuth.instance.currentUser;
   if (user == null) throw Exception('Please sign in again.');
   if (user.isAnonymous) throw Exception(_demoMsg);
+  // App Check token: proves the call comes from this real app (checked on the server).
+  String? ac;
+  try {
+    ac = await FirebaseAppCheck.instance.getToken();
+  } catch (_) {}
   final res = await http.post(Uri.parse('$_api/$fn'),
       headers: {
         'Authorization': 'Bearer ${await user.getIdToken()}',
         'Content-Type': 'application/json',
       },
-      body: jsonEncode(body));
+      body: jsonEncode({...body, if (ac != null) '_ac': ac}));
   final j = jsonDecode(res.body);
   if (res.statusCode != 200) {
     throw Exception(j is Map && j['error'] != null ? j['error'] : 'Something went wrong.');
