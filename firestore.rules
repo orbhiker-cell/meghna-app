@@ -264,7 +264,8 @@ service cloud.firestore {
       match /posts/{id} {
         function validPost(d) {
           return d.keys().hasOnly(['topic', 'caption', 'date', 'status', 'clientNote',
-                   'createdBy', 'createdAt', 'updatedAt', 'approvedAt', 'photoUrl', 'time', 'channels', 'postedTo'])
+                   'createdBy', 'createdAt', 'updatedAt', 'approvedAt', 'photoUrl', 'time', 'channels', 'postedTo',
+                   'nudged', 'autoApproved'])
             && okString(d, 'photoUrl', 1500)
             && okString(d, 'time', 5)
             && (!('channels' in d) || (d.channels is list && d.channels.size() <= 6))
@@ -468,6 +469,18 @@ service cloud.firestore {
       match /salesDays/{day} {
         allow read: if isOwner(uid) || canWork(uid);
         allow write: if false;
+      }
+      // Ad spend per month (entered by the client or team) for ROAS / cost per order.
+      match /adSpend/{month} {
+        allow read: if isOwner(uid) || canWork(uid);
+        allow write: if ((isOwner(uid) && verified()) || canWork(uid))
+          && request.resource.data.keys().hasOnly(['month', 'spend', 'clicks', 'impressions', 'currency', 'by', 'at'])
+          && request.resource.data.month == month && month.matches('^[0-9]{4}-[0-9]{2}$')
+          && request.resource.data.spend is number && request.resource.data.spend >= 0 && request.resource.data.spend < 10000000
+          && (!('clicks' in request.resource.data) || request.resource.data.clicks is int)
+          && (!('impressions' in request.resource.data) || request.resource.data.impressions is int)
+          && okString(request.resource.data, 'currency', 3)
+          && okString(request.resource.data, 'by', 200);
       }
 
       // Weekly Local SEO history, written only by the server.
