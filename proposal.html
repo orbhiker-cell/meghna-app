@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proposal – Meghna Marketing</title><meta name="robots" content="noindex">
+<style>
+:root{--brand:#7A2E0E;--bg:#faf7f2}*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:#1d1b19;line-height:1.55}
+header{background:linear-gradient(135deg,var(--brand),#4a1a07);color:#fff;padding:36px 20px 60px;text-align:center}header h1{margin:6px 0;font-size:clamp(22px,6vw,34px)}
+main{max-width:680px;margin:-34px auto 40px;padding:0 16px}.card{background:#fff;border-radius:18px;padding:24px;box-shadow:0 6px 24px rgba(0,0,0,.08);margin-bottom:16px}
+.price{font-size:34px;font-weight:800;color:var(--brand)}ul{padding-left:20px}li{margin:6px 0}
+input[type=text]{width:100%;padding:13px;border:1px solid #d9d2c8;border-radius:12px;font-size:17px;font-family:"Brush Script MT","Segoe Script",cursive}
+.go{width:100%;margin-top:16px;padding:14px;border:0;border-radius:999px;background:var(--brand);color:#fff;font-size:16px;font-weight:600;cursor:pointer}
+.err{color:#b3261e;margin-top:8px}.ok{background:#e8f5e9;border-radius:12px;padding:14px}.muted{color:#6b645d;font-size:13px}.hidden{display:none}
+</style></head><body>
+<header><div>Meghna Marketing</div><h1 id="h">Your marketing proposal</h1><p id="hs"></p></header>
+<main><div class="card"><div class="muted">Plan</div><h2 id="plan" style="margin:4px 0"></h2><div class="price" id="price"></div><div class="muted">per month, cancel with 30 days' notice</div>
+<h3>What's included</h3><ul id="sv"></ul><div id="nt"></div></div>
+<div class="card" id="sign"><h3 style="margin-top:0">Accept and sign</h3>
+<label for="nm">Type your full name</label><input type="text" id="nm" maxlength="80" autocomplete="name">
+<p><label><input type="checkbox" id="ag"> I agree to this proposal and the <a href="terms.html" target="_blank">Terms of Service</a> on behalf of <b id="bz"></b>.</label></p>
+<button class="go" id="go">Accept proposal</button><div class="err" id="err"></div>
+<p class="muted">Signing records your name, the date and time, and your device details.</p></div>
+<div class="card hidden" id="done"><div class="ok" id="dm"></div><p>We'll be in touch to get started. Questions? Email <a href="mailto:orbhiker@gmail.com">orbhiker@gmail.com</a> or call 07429 993888.</p></div></main>
+<script>
+const API='https://europe-west2-meghna-marketing.cloudfunctions.net/proposal';const p=new URLSearchParams(location.search).get('p')||'';const $=i=>document.getElementById(i);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function show(j){$('h').textContent='Proposal for '+j.business;$('hs').textContent=j.contactName?'Prepared for '+j.contactName:'';$('plan').textContent=j.plan;$('price').textContent=j.currency+Number(j.price).toLocaleString('en-GB');
+$('sv').innerHTML=(j.services||[]).map(s=>'<li>'+esc(s)+'</li>').join('');$('nt').innerHTML=j.notes?'<h3>Notes</h3><p>'+esc(j.notes).replace(/\n/g,'<br>')+'</p>':'';$('bz').textContent=j.business;
+if(j.status==='accepted'){$('sign').classList.add('hidden');$('done').classList.remove('hidden');$('dm').textContent='✅ Accepted by '+j.acceptedName+(j.acceptedAt?' on '+new Date(j.acceptedAt).toLocaleString('en-GB'):'')+'.'}}
+if(!p){$('err').textContent='This link is not complete.'}else fetch(API+'?p='+encodeURIComponent(p)).then(r=>r.json()).then(j=>{if(j.error)$('err').textContent=j.error;else show(j)});
+$('go').onclick=async()=>{$('err').textContent='';$('go').disabled=true;try{const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p,name:$('nm').value,agree:$('ag').checked})});const j=await r.json();if(!r.ok)throw new Error(j.error||'Something went wrong.');show(j)}catch(e){$('err').textContent=e.message;$('go').disabled=false}};
+</script></body></html>

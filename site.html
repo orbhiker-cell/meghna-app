@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loading…</title>
+<style>
+  :root{--c:#7A2E0E}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",Arial,sans-serif;color:#1d1a17;background:#faf7f3;line-height:1.5}
+  .hero{background:var(--c);color:#fff;padding:36px 20px 28px;text-align:center}
+  .hero img{width:100%;max-width:720px;max-height:300px;object-fit:cover;border-radius:16px;margin:0 auto 18px;display:block}
+  h1{margin:0 0 6px;font-size:32px;line-height:1.15}
+  .kind{opacity:.9}
+  .stars{margin-top:8px;font-weight:700}
+  .wrap{max-width:720px;margin:0 auto;padding:20px}
+  .btns{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:-22px auto 8px;max-width:720px;padding:0 20px}
+  .btn{display:flex;align-items:center;justify-content:center;gap:8px;padding:14px;border-radius:14px;font-weight:700;text-decoration:none;color:#fff;background:#25D366;box-shadow:0 6px 16px rgba(0,0,0,.12)}
+  .btn.call{background:#1d1a17}
+  .btn.map{background:#fff;color:#1d1a17;grid-column:1/-1}
+  .card{background:#fff;border-radius:16px;padding:18px;margin:12px 0;border:1px solid #eee}
+  .card h2{margin:0 0 6px;font-size:18px}
+  .card > div{white-space:pre-line}
+  .offer{background:#fff4e5;border:2px dashed var(--c);text-align:center;font-weight:700;font-size:18px}
+  .muted{color:#6b625a}
+  footer{text-align:center;color:#8a8079;font-size:13px;padding:24px}
+  footer a{color:inherit}
+  .err{text-align:center;padding:80px 20px}
+</style>
+</head>
+<body>
+<div id="app"><p class="err">Loading…</p></div>
+<script>
+(function () {
+  var s = new URLSearchParams(location.search).get('s') || '';
+  var app = document.getElementById('app');
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function card(title, body) { var c = el('div', 'card'); c.appendChild(el('h2', '', title)); c.appendChild(el('div', '', body)); return c; }
+  fetch('https://europe-west2-meghna-marketing.cloudfunctions.net/publicSite?s=' + encodeURIComponent(s))
+    .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(function (d) {
+      document.title = d.name + (d.kind ? ' | ' + d.kind : '');
+      document.documentElement.lang = d.lang || 'en';
+      if (/^[0-9a-fA-F]{6}$/.test(d.color || '')) document.documentElement.style.setProperty('--c', '#' + d.color);
+      var m = document.createElement('meta'); m.name = 'description'; m.content = (d.about || d.name + ' in ' + d.address).slice(0, 160); document.head.appendChild(m);
+      app.innerHTML = '';
+      var hero = el('div', 'hero');
+      if (d.photo) { var img = document.createElement('img'); img.src = d.photo; img.alt = d.name; hero.appendChild(img); }
+      if (d.logo) { var lg = document.createElement('img'); lg.src = d.logo; lg.alt = d.name + ' logo'; lg.style.cssText = 'width:84px;height:84px;object-fit:contain;background:#fff;border-radius:16px;padding:6px;margin:0 auto 12px;display:block'; hero.appendChild(lg); }
+      hero.appendChild(el('h1', '', d.name));
+      if (d.kind) hero.appendChild(el('div', 'kind', d.kind));
+      if (d.tagline) hero.appendChild(el('div', 'kind', d.tagline)).style.fontStyle = 'italic';
+      if (d.rating) hero.appendChild(el('div', 'stars', '★ ' + d.rating + (d.reviews ? ' · ' + d.reviews + ' Google reviews' : '')));
+      app.appendChild(hero);
+      var btns = el('div', 'btns');
+      if (d.whatsapp) { var w = el('a', 'btn', 'WhatsApp us'); w.href = 'https://wa.me/' + d.whatsapp; btns.appendChild(w); }
+      if (d.phone) { var c = el('a', 'btn call', 'Call'); c.href = 'tel:' + d.phone.replace(/[^0-9+]/g, ''); btns.appendChild(c); }
+      var mp = el('a', 'btn map', 'Directions on Google Maps'); mp.href = d.mapsUrl; mp.target = '_blank'; mp.rel = 'noopener'; btns.appendChild(mp);
+      app.appendChild(btns);
+      var wrap = el('div', 'wrap');
+      if (d.article) {
+        // One article page: simple Markdown (headings, lists, bold, paragraphs).
+        document.title = d.article.title + ' | ' + d.name;
+        if (d.article.meta) { var mm = document.createElement('meta'); mm.name = 'description'; mm.content = d.article.meta; document.head.appendChild(mm); }
+        var art = el('div', 'card'); art.style.whiteSpace = 'normal';
+        var lines = d.article.body.split('\n'), list = null;
+        function inline(node, text) {
+          text.split(/(\*\*[^*]+\*\*)/).forEach(function (part) {
+            if (/^\*\*[^*]+\*\*$/.test(part)) node.appendChild(el('strong', '', part.slice(2, -2)));
+            else node.appendChild(document.createTextNode(part));
+          });
+        }
+        lines.forEach(function (ln) {
+          var tl = ln.trim();
+          if (!tl) { list = null; return; }
+          var hm = tl.match(/^(#{1,3})\s+(.*)$/);
+          if (hm) { list = null; var h = el(hm[1].length === 1 ? 'h1' : 'h2'); h.style.fontSize = hm[1].length === 1 ? '26px' : '19px'; inline(h, hm[2]); art.appendChild(h); return; }
+          var lm = tl.match(/^[-*]\s+(.*)$/);
+          if (lm) { if (!list) { list = el('ul'); art.appendChild(list); } var li = el('li'); inline(li, lm[1]); list.appendChild(li); return; }
+          list = null; var pp = el('p'); inline(pp, tl); art.appendChild(pp);
+        });
+        wrap.appendChild(art);
+        var back = el('a', '', '← ' + d.name); back.href = 'site.html?s=' + encodeURIComponent(s); back.style.color = 'var(--c)';
+        wrap.appendChild(back);
+        app.appendChild(wrap);
+        return;
+      }
+      if (d.offer) wrap.appendChild(el('div', 'card offer', d.offer));
+      if (d.about) wrap.appendChild(card('About us', d.about));
+      if (d.hours) wrap.appendChild(card('Opening hours', d.hours));
+      // Menu with ordering and booking straight to WhatsApp (no commission).
+      var cart = {};
+      var cur = d.currency || '';
+      function money(v) { return cur + (Math.round(v * 100) / 100).toFixed(v % 1 ? 2 : 0); }
+      function waSend(text) {
+        var to = d.whatsapp || '';
+        location.href = 'https://wa.me/' + to + '?text=' + encodeURIComponent(text);
+      }
+      // Save it in the business's Leads inbox too.
+      function lead(kind, name, note, value) {
+        try {
+          fetch('https://europe-west2-meghna-marketing.cloudfunctions.net/siteLead', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, keepalive: true,
+            body: JSON.stringify({ s: s, kind: kind, name: name || '', note: note || '', value: value == null ? null : value })
+          }).catch(function () {});
+        } catch (e) {}
+      }
+      if (d.menu && d.menu.length) {
+        var mc = el('div', 'card'); mc.id = 'menu';
+        mc.appendChild(el('h2', '', 'Menu'));
+        var groups = {};
+        d.menu.forEach(function (m, i) { var c = m.cat || ''; (groups[c] = groups[c] || []).push(i); });
+        Object.keys(groups).forEach(function (c) {
+          if (c) { var h = el('h3', '', c); h.style.margin = '14px 0 6px'; h.style.fontSize = '16px'; mc.appendChild(h); }
+          groups[c].forEach(function (i) {
+            var m = d.menu[i];
+            var row = el('div'); row.style.cssText = 'display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid #f0ebe5';
+            var info = el('div'); info.style.flex = '1';
+            info.appendChild(el('div', '', m.name)).style.fontWeight = '600';
+            if (m.desc) info.appendChild(el('div', 'muted', m.desc)).style.fontSize = '13px';
+            row.appendChild(info);
+            if (m.price != null) row.appendChild(el('div', '', money(m.price))).style.fontWeight = '700';
+            if (d.orders && d.whatsapp) {
+              var q = el('span', '', ''); q.style.cssText = 'min-width:18px;text-align:center;font-weight:700';
+              var add = el('button', '', '+'); add.style.cssText = 'border:0;background:var(--c);color:#fff;width:32px;height:32px;border-radius:50%;font-size:18px;cursor:pointer';
+              add.onclick = function () { cart[i] = (cart[i] || 0) + 1; q.textContent = cart[i]; drawBar(); };
+              row.appendChild(q); row.appendChild(add);
+            }
+            mc.appendChild(row);
+          });
+        });
+        wrap.appendChild(mc);
+      }
+      var bar = el('div'); bar.style.cssText = 'display:none;position:fixed;left:12px;right:12px;bottom:12px;max-width:696px;margin:0 auto;background:#25D366;color:#fff;border-radius:14px;padding:14px 18px;font-weight:700;cursor:pointer;box-shadow:0 8px 20px rgba(0,0,0,.2);text-align:center';
+      document.body.appendChild(bar);
+      function totals() {
+        var n = 0, t = 0, lines = [];
+        Object.keys(cart).forEach(function (i) { var m = d.menu[i], k = cart[i]; n += k; if (m.price != null) t += k * m.price; lines.push(k + ' x ' + m.name + (m.price != null ? ' (' + money(k * m.price) + ')' : '')); });
+        return { n: n, t: t, lines: lines };
+      }
+      function drawBar() { var x = totals(); bar.style.display = x.n ? 'block' : 'none'; bar.textContent = 'Send order on WhatsApp · ' + x.n + ' item' + (x.n > 1 ? 's' : '') + (x.t ? ' · ' + money(x.t) : ''); }
+      bar.onclick = function () {
+        var x = totals();
+        var name = prompt('Your name');
+        if (name === null) return;
+        var how = prompt('Pickup or delivery? (for delivery, add your address)', 'Pickup');
+        if (how === null) return;
+        lead('order', name, x.lines.join('\n') + '\n' + how, x.t || null);
+        waSend('Hello ' + d.name + ', I would like to order:\n' + x.lines.join('\n') + (x.t ? '\nTotal: ' + money(x.t) : '') + '\nName: ' + name + '\n' + how);
+      };
+      if (d.booking && d.whatsapp) {
+        var bc = el('div', 'card'); bc.id = 'book';
+        bc.appendChild(el('h2', '', 'Book a table'));
+        var f = el('div'); f.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:8px';
+        function inp(type, ph) { var x = document.createElement('input'); x.type = type; x.placeholder = ph; x.style.cssText = 'padding:12px;border:1px solid #ddd;border-radius:10px;font:inherit;width:100%'; f.appendChild(x); return x; }
+        var bd = inp('date', 'Date'), bt = inp('time', 'Time'), bp = inp('number', 'People'), bn = inp('text', 'Your name');
+        bp.min = 1;
+        bc.appendChild(f);
+        var bb = el('a', 'btn', 'Send booking on WhatsApp'); bb.href = '#book'; bb.style.marginTop = '10px';
+        bb.onclick = function (e) {
+          e.preventDefault();
+          if (!bd.value || !bt.value || !bp.value || !bn.value) { alert('Please fill in the date, time, people and your name.'); return; }
+          lead('booking', bn.value, bd.value + ' ' + bt.value + ', ' + bp.value + ' people', null);
+          waSend('Hello ' + d.name + ', I would like to book a table.\nDate: ' + bd.value + '\nTime: ' + bt.value + '\nPeople: ' + bp.value + '\nName: ' + bn.value);
+        };
+        bc.appendChild(bb);
+        wrap.appendChild(bc);
+      }
+      if (d.vouchers && d.vouchers.length && d.whatsapp) {
+        var vc = el('div', 'card'); vc.id = 'vouchers';
+        vc.appendChild(el('h2', '', 'Gift vouchers'));
+        vc.appendChild(el('div', 'muted', 'A perfect present. Choose an amount and we will send it to you.'));
+        var vr = el('div'); vr.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin-top:10px';
+        d.vouchers.forEach(function (v) {
+          var vb = el('button', '', money(v)); vb.style.cssText = 'border:2px solid var(--c);background:#fff;color:var(--c);padding:12px 20px;border-radius:12px;font-weight:800;font-size:16px;cursor:pointer';
+          vb.onclick = function () {
+            var who = prompt('Your name');
+            if (who === null) return;
+            var forWho = prompt('Who is it for? (name, optional)', '') || '';
+            lead('voucher', who, 'Gift voucher ' + money(v) + (forWho ? ' for ' + forWho : ''), v);
+            waSend('Hello ' + d.name + ', I would like a ' + money(v) + ' gift voucher' + (forWho ? ' for ' + forWho : '') + '.\nName: ' + who);
+          };
+          vr.appendChild(vb);
+        });
+        vc.appendChild(vr);
+        wrap.appendChild(vc);
+      }
+      if (d.articles && d.articles.length) {
+        var ac = el('div', 'card'); ac.id = 'articles';
+        ac.appendChild(el('h2', '', 'News and guides'));
+        d.articles.forEach(function (a) {
+          var al = el('a', '', a.title); al.href = 'site.html?s=' + encodeURIComponent(s) + '&a=' + encodeURIComponent(a.id);
+          al.style.cssText = 'display:block;padding:8px 0;color:var(--c);font-weight:600';
+          ac.appendChild(al);
+        });
+        wrap.appendChild(ac);
+      }
+      if (d.address) wrap.appendChild(card('Find us', d.address + (d.phone ? '\n' + d.phone : '')));
+      if (d.website) { var ws = el('a', '', 'Visit our other website'); ws.href = d.website; ws.rel = 'noopener'; ws.target = '_blank'; var cc = el('div', 'card'); cc.appendChild(ws); wrap.appendChild(cc); }
+      app.appendChild(wrap);
+      var f = el('footer'); f.appendChild(document.createTextNode('Free website by ')); var a = el('a', '', 'Meghna Marketing'); a.href = 'home.html'; f.appendChild(a);
+      app.appendChild(f);
+      if (location.hash) { var target = document.querySelector(location.hash); if (target) target.scrollIntoView(); }
+      // Business details for Google.
+      var ld = document.createElement('script'); ld.type = 'application/ld+json';
+      ld.textContent = JSON.stringify({ '@context': 'https://schema.org', '@type': 'LocalBusiness', name: d.name, address: d.address, telephone: d.phone || undefined,
+        image: d.photo || undefined, url: location.href, aggregateRating: d.rating ? { '@type': 'AggregateRating', ratingValue: d.rating, reviewCount: d.reviews || 1 } : undefined });
+      document.head.appendChild(ld);
+    })
+    .catch(function () { app.innerHTML = ''; app.appendChild(el('p', 'err', 'This page is not available.')); document.title = 'Not found'; });
+})();
+</script>
+</body>
+</html>
