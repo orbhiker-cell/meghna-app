@@ -1057,6 +1057,8 @@ class _ResultsLinksScreenState extends State<ResultsLinksScreen> {
                  _TillSalesTile(uid: _id, since: since),
                 ]),
                 const SizedBox(height: 12),
+                _AdMoneyCard(uid: _id),
+                const SizedBox(height: 12),
                 if (ch.isNotEmpty) ...[
                   Text('Clicks by channel', style: t.titleSmall),
                   const SizedBox(height: 6),
@@ -1144,6 +1146,157 @@ class _TillSalesTile extends StatelessWidget {
               Text('$sym${sales.toStringAsFixed(0)}', style: t.headlineSmall),
               Text('$orders payments', style: t.bodySmall),
             ]),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Ad spend for a month and what it brought back: ROAS, cost per order,
+/// cost per new customer and cost per click. Uses online orders, till sales
+/// and new customers already in the app.
+class _AdMoneyCard extends StatefulWidget {
+  const _AdMoneyCard({required this.uid});
+  final String uid;
+  @override
+  State<_AdMoneyCard> createState() => _AdMoneyCardState();
+}
+
+class _AdMoneyCardState extends State<_AdMoneyCard> {
+  late String _month = _ymOf(DateTime.now());
+  final _spend = TextEditingController();
+  final _clicks = TextEditingController();
+  String? _loadedFor;
+  bool _busy = false;
+
+  @override
+  void dispose() {
+    _spend.dispose();
+    _clicks.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final spend = double.tryParse(_spend.text.replaceAll(RegExp(r'[^0-9.]'), ''));
+    if (spend == null) {
+      _toast(context, 'Type how much was spent on ads, for example 150.');
+      return;
+    }
+    final clicks = int.tryParse(_clicks.text.replaceAll(RegExp(r'[^0-9]'), ''));
+    setState(() => _busy = true);
+    try {
+      await _user(widget.uid).collection('adSpend').doc(_month).set({
+        'month': _month,
+        'spend': spend,
+        if (clicks != null) 'clicks': clicks,
+        'by': '${FirebaseAuth.instance.currentUser?.email ?? ''}',
+        'at': FieldValue.serverTimestamp(),
+      });
+      if (mounted) _toast(context, 'Ad spend saved.');
+    } catch (e) {
+      if (mounted) _toast(context, _err(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final now = DateTime.now();
+    final months = [_ymOf(now), _ymOf(DateTime(now.year, now.month - 1, 1)), _ymOf(DateTime(now.year, now.month - 2, 1))];
+    final start = '$_month-01';
+    final next = _ymOf(DateTime(int.parse(_month.substring(0, 4)), int.parse(_month.substring(5, 7)) + 1, 1));
+    final end = '$next-01';
+    final u = _user(widget.uid);
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: u.collection('adSpend').doc(_month).snapshots(),
+      builder: (context, aSnap) {
+        final a = aSnap.data?.data();
+        if (aSnap.hasData && _loadedFor != _month) {
+          _loadedFor = _month;
+          _spend.text = a?['spend'] == null ? '' : '${a!['spend']}';
+          _clicks.text = a?['clicks'] == null ? '' : '${a!['clicks']}';
+        }
+        return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+          stream: u.collection('orderDays').where('date', isGreaterThanOrEqualTo: start).where('date', isLessThan: end).snapshots(),
+          builder: (context, oSnap) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+            stream: u.collection('salesDays').where('date', isGreaterThanOrEqualTo: start).where('date', isLessThan: end).snapshots(),
+            builder: (context, sSnap) => StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+              stream: u
+                  .collection('customers')
+                  .where('at', isGreaterThanOrEqualTo: Timestamp.fromDate(DateTime.parse('${start}T00:00:00Z')))
+                  .where('at', isLessThan: Timestamp.fromDate(DateTime.parse('${end}T00:00:00Z')))
+                  .snapshots(),
+              builder: (context, cSnap) {
+                num sales = 0;
+                var orders = 0;
+                for (final d in [...?oSnap.data?.docs, ...?sSnap.data?.docs]) {
+                  sales += (d.data()['sales'] as num?) ?? 0;
+                  orders += ((d.data()['orders'] as num?) ?? 0).toInt();
+                }
+                final newCust = cSnap.data?.size ?? 0;
+                final spend = (a?['spend'] as num?) ?? 0;
+                final clicks = (a?['clicks'] as num?) ?? 0;
+                String money(num n) => '£${n.toStringAsFixed(n < 10 ? 2 : 0)}';
+                final rows = <(String, String, String)>[
+                  ('ROAS', spend > 0 ? '${(sales / spend).toStringAsFixed(1)}×' : '—', 'Sales ÷ ad spend. 3× or more is healthy for most local businesses.'),
+                  ('Cost per order', spend > 0 && orders > 0 ? money(spend / orders) : '—', 'Ad spend ÷ orders and till payments.'),
+                  ('Cost per new customer', spend > 0 && newCust > 0 ? money(spend / newCust) : '—', 'Ad spend ÷ people who joined your offers list.'),
+                  ('Cost per click', spend > 0 && clicks > 0 ? money(spend / clicks) : '—', 'Ad spend ÷ ad clicks (from Meta or Google Ads).'),
+                ];
+                return Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('Ads: money in vs money out', style: t.titleMedium),
+                      const SizedBox(height: 6),
+                      Wrap(spacing: 6, children: [
+                        for (final m in months)
+                          ChoiceChip(
+                            label: Text(_monthLong(m)),
+                            selected: _month == m,
+                            onSelected: (_) => setState(() => _month = m),
+                          ),
+                      ]),
+                      const SizedBox(height: 8),
+                      Row(children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _spend,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: const InputDecoration(labelText: 'Ad spend this month (£)', isDense: true),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: _clicks,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(labelText: 'Ad clicks (optional)', isDense: true),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(onPressed: _busy ? null : _save, child: const Text('Save')),
+                      ]),
+                      const SizedBox(height: 10),
+                      Text('${_monthLong(_month)}: ${money(sales)} sales from $orders orders/payments, $newCust new customers.',
+                          style: t.bodySmall),
+                      const SizedBox(height: 6),
+                      for (final r in rows)
+                        ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(r.$1),
+                          subtitle: Text(r.$3),
+                          trailing: Text(r.$2, style: t.titleMedium),
+                        ),
+                    ]),
+                  ),
+                );
+              },
+            ),
           ),
         );
       },

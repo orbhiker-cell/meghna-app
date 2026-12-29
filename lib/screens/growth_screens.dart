@@ -1050,6 +1050,12 @@ class _PostEditorState extends State<_PostEditor> {
             decoration: const InputDecoration(
                 labelText: 'Caption', border: OutlineInputBorder()),
           ),
+          ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _caption,
+            builder: (_, v, __) => _PostCheck(
+                uid: widget.uid, caption: v.text, hasPhoto: _photo.isNotEmpty, channels: _channels),
+          ),
+          const SizedBox(height: 8),
           if (widget.id != null && _clientView) ...[
             TextField(
               controller: _note,
@@ -2719,6 +2725,90 @@ class _ListingsScanButtonState extends State<_ListingsScanButton> {
           ),
         ]),
       ),
+    );
+  }
+}
+
+/// Quick quality check for a post before it is approved: hook, call to action,
+/// local search words, photo, length and hashtags. Shows a score out of 100.
+class _PostCheck extends StatelessWidget {
+  const _PostCheck({required this.uid, required this.caption, required this.hasPhoto, required this.channels});
+  final String uid;
+  final String caption;
+  final bool hasPhoto;
+  final Set<String> channels;
+
+  static final _cta = RegExp(
+      r'\b(order|book|call|visit|reserve|tap|link in bio|click|save|share|comment|dm|message|try|join|get yours|grab|come)\b',
+      caseSensitive: false);
+
+  @override
+  Widget build(BuildContext context) {
+    final text = caption.trim();
+    if (text.isEmpty) return const SizedBox.shrink();
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _user(uid).snapshots(),
+      builder: (context, snap) {
+        final u = snap.data?.data() ?? const {};
+        final area = '${u['seoArea'] ?? ''}'.trim();
+        final type = '${u['businessType'] ?? ''}'.trim();
+        final lower = text.toLowerCase();
+        final firstLine = text.split('\n').first.trim();
+        final tags = RegExp(r'#\w+').allMatches(text).length;
+        final social = channels.any((c) => const {'instagram', 'facebook', 'tiktok'}.contains(c));
+        final words = [
+          ...area.toLowerCase().split(RegExp(r'[,\s]+')).where((w) => w.length > 3),
+          ...type.toLowerCase().split(RegExp(r'[,\s]+')).where((w) => w.length > 3),
+        ];
+        // (passed?, label, tip if not passed)
+        final checks = <(bool, String, String)>[
+          (firstLine.length >= 10 && firstLine.length <= 90, 'Strong first line',
+              'Start with a short hook (10–90 characters) — only the first line shows before "more".'),
+          (_cta.hasMatch(text), 'Clear call to action',
+              'Tell people what to do: order, book, call, visit, save or share.'),
+          (words.isEmpty || words.any(lower.contains), 'Local search words',
+              'Mention the area or what you sell (e.g. "${area.isEmpty ? 'your town' : area}") so people searching find it.'),
+          (hasPhoto, 'Photo or video added', 'Posts with a real photo get far more views. Add one.'),
+          (text.length >= 40 && text.length <= 1500, 'Good length',
+              text.length < 40 ? 'A bit short — add one detail people care about.' : 'Keep it under 1,500 characters (Google cuts longer posts).'),
+          if (social) (tags >= 1 && tags <= 6, 'Hashtags (1–6)',
+              tags == 0 ? 'Add 3–5 hashtags people search, e.g. #${(area.isEmpty ? 'local' : area.split(RegExp(r'[,\s]')).first).toLowerCase()}food.' : 'Too many hashtags look like spam. Keep 3–5.'),
+        ];
+        final passed = checks.where((c) => c.$1).length;
+        final score = (passed * 100 / checks.length).round();
+        final colour = score >= 80 ? Colors.green : (score >= 50 ? Colors.orange : Colors.red);
+        return Card(
+          margin: const EdgeInsets.only(top: 4),
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Icon(Icons.fact_check_outlined, color: colour),
+                const SizedBox(width: 8),
+                Expanded(child: Text('Post check: $score/100', style: Theme.of(context).textTheme.titleSmall)),
+                Text(score >= 80 ? 'Ready' : (score >= 50 ? 'Could be better' : 'Needs work'),
+                    style: TextStyle(color: colour, fontWeight: FontWeight.w600)),
+              ]),
+              const SizedBox(height: 4),
+              for (final c in checks)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Icon(c.$1 ? Icons.check_circle : Icons.info_outline, size: 18, color: c.$1 ? Colors.green : Colors.orange),
+                    const SizedBox(width: 6),
+                    Expanded(child: Text(c.$1 ? c.$2 : c.$3, style: Theme.of(context).textTheme.bodySmall)),
+                  ]),
+                ),
+              if (channels.contains('instagram') || channels.contains('tiktok'))
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text('Size tip: 4:5 for the feed, 9:16 for Reels, Stories and TikTok.',
+                      style: Theme.of(context).textTheme.bodySmall),
+                ),
+            ]),
+          ),
+        );
+      },
     );
   }
 }
