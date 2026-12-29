@@ -1909,6 +1909,8 @@ async function monthSummary(ref, u, month) {
     ref.collection('linkDays').where('date', '>=', start).where('date', '<', end).get(),
     ref.collection('salesDays').where('date', '>=', start).where('date', '<', end).get(),
   ]);
+  const adDoc = await ref.collection('adSpend').doc(month).get().catch(() => null);
+  const adSpend = (adDoc && adDoc.exists && Number(adDoc.get('spend'))) || 0;
   let linkClicks = 0, tillSales = 0, tillPayments = 0, tillCurrency = '';
   clicks.forEach((x) => { linkClicks += x.get('total') || 0; });
   till.forEach((x) => { tillSales += x.get('sales') || 0; tillPayments += x.get('orders') || 0; tillCurrency = tillCurrency || x.get('currency') || ''; });
@@ -1930,6 +1932,9 @@ async function monthSummary(ref, u, month) {
     orders: o, sales: Math.round(s * 100) / 100,
     nps, feedback: scores.length,
     linkClicks, tillSales: Math.round(tillSales * 100) / 100, tillPayments, tillCurrency,
+    adSpend,
+    roas: adSpend > 0 ? Math.round(((s + tillSales) / adSpend) * 10) / 10 : null,
+    costPerOrder: adSpend > 0 && (o + tillPayments) > 0 ? Math.round((adSpend / (o + tillPayments)) * 100) / 100 : null,
   };
 }
 
@@ -2672,6 +2677,7 @@ async function runClientJob(job, ref, payload = {}) {
       if (m.sales || p.sales) proof.push(`🛵 Online sales: ${vs(m.sales, p.sales)}`);
       if (m.published || p.published) proof.push(`📣 Posts published: ${vs(m.published, p.published)}`);
       if (m.newCustomers || p.newCustomers) proof.push(`🎉 New customers on your list: ${vs(m.newCustomers, p.newCustomers)}`);
+      if (m.roas != null) proof.push(`📈 Ads: £${m.adSpend.toFixed(0)} spent, ${m.roas}× back in sales${m.costPerOrder != null ? `, £${m.costPerOrder.toFixed(2)} per order` : ''}`);
       if (proof.length) lines.push('', 'Proof of results:', ...proof);
       m.prev = { month: pd, linkClicks: p.linkClicks, tillSales: p.tillSales, sales: p.sales, published: p.published, newCustomers: p.newCustomers };
     } catch (e) { console.error('monthly proof', ref.id, e.message); }
@@ -3976,7 +3982,7 @@ async function demoSeed(ref) {
     const date = new Date(Date.now() + off * 86400000).toISOString().slice(0, 10);
     b.set(ref.collection('posts').doc(`demo${i}`), {
       topic: t, date, time: '12:00', channels: ['google', 'instagram', 'facebook'],
-      text: `${t} at Spice Garden. Book a table or order online today.`,
+      caption: `${t} at Spice Garden, Leeds 🍛\nFresh from our kitchen this week. Book a table or order online today!\n#leedsfood #indianfood #spicegarden`,
       status: off < 0 ? 'posted' : (i % 2 ? 'review' : 'approved'), createdAt: ts,
     });
   });
